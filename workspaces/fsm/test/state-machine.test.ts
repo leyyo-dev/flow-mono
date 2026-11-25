@@ -3,6 +3,7 @@ import { strict as assert } from 'node:assert';
 import type { DeveloperError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import {
+  EventNotAllowedError,
   stateMachines,
   TransitionNotAllowedError,
   TransitionRefusedError,
@@ -284,5 +285,96 @@ describe('JSON', () => {
       (e: unknown) =>
         (e as DeveloperError).params['problem'] === 'the move a -> b is neither true nor a rule',
     );
+  });
+});
+
+describe('events', () => {
+  const eventMachine = stateMachines.define<BikeState, RentalBike>()({
+    name: 'velo.rental.BikeEvents',
+    states: BikeStateItems,
+    initial: 'available',
+    guards: { isCharged: ({ doc }) => doc.batteryPercent >= 20 },
+    actions: {
+      charge: ({ doc }) => {
+        doc.batteryPercent = 100;
+      },
+    },
+    transitions: {
+      available: { rented: { guard: 'isCharged' }, 'in-repair': true },
+      rented: { available: true, 'in-repair': true },
+      'in-repair': { available: { action: 'charge' } },
+    },
+    events: {
+      rent: { available: 'rented' },
+      'report-damage': { available: 'in-repair', rented: 'in-repair' },
+      fix: { 'in-repair': 'available' },
+    },
+  });
+
+  test('[flow-t46] send makes the move of the event from the state, with its guard and action', async () => {
+    const fixed = await eventMachine.send({
+      event: 'fix',
+      from: 'in-repair',
+      doc: { ...bike(), batteryPercent: 3 },
+    });
+    assert.deepEqual([fixed.to, fixed.doc.batteryPercent], ['available', 100]);
+    const error = await testTool.rejectionOf(
+      eventMachine.send({
+        event: 'rent',
+        from: 'available',
+        doc: { ...bike(), batteryPercent: 5 },
+      }),
+    );
+    assert.ok(error instanceof TransitionRefusedError);
+  });
+
+  test('[flow-t47] an event without a move from the state throws EventNotAllowedError', async () => {
+    assert.deepEqual(eventMachine.listEvents('available'), ['rent', 'report-damage']);
+    assert.deepEqual(eventMachine.listEvents('retired'), []);
+    const error = await testTool.rejectionOf(
+      eventMachine.send({ event: 'fix', from: 'rented', doc: bike() }),
+    );
+    assert.ok(error instanceof EventNotAllowedError);
+    assert.deepEqual([error.params['event'], error.params['from']], ['fix', 'rented']);
+  });
+
+  test('[flow-t48] an event whose move is not in the matrix is a developer error', () => {
+    assert.throws(
+      () =>
+        stateMachines.define<'a' | 'b' | 'c', object>()({
+          name: 'velo.test.BadEvent',
+          states: ['a', 'b', 'c'],
+          initial: 'a',
+          transitions: { a: { b: true } },
+          events: { go: { a: 'c' } },
+        }),
+      (e: unknown) =>
+        (e as DeveloperError).params['problem'] ===
+        'the event go moves a -> c, which is not a move',
+    );
+  });
+
+  test('[flow-t49] extend adds events and removes the move of one with false', () => {
+    const extended = eventMachine.extend()({
+      name: 'velo.rental.BikeEventsExtended',
+      events: {
+        'report-damage': { rented: false },
+        retire: { available: 'in-repair' },
+      },
+    });
+    assert.deepEqual(extended.listEvents('rented'), []);
+    assert.deepEqual(extended.listEvents('available'), ['rent', 'report-damage', 'retire']);
+    assert.deepEqual(eventMachine.listEvents('rented'), ['report-damage']);
+  });
+
+  test('[flow-t50] events go into the JSON and come back with fromJson', async () => {
+    const json = JSON.parse(JSON.stringify(eventMachine)) as StateMachineJson;
+    assert.deepEqual(json.events?.['fix'], { 'in-repair': 'available' });
+    const restored = stateMachines.fromJson<BikeState, RentalBike>(json, {
+      guards: { isCharged: () => true },
+      actions: { charge: () => undefined },
+    });
+    const result = await restored.send({ event: 'rent', from: 'available', doc: bike() });
+    assert.equal(result.to, 'rented');
   });
 });

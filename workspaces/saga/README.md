@@ -67,19 +67,28 @@ export const placeOrder = sagas.define<PlaceOrderData>({
   steps: [
     {
       name: 'reserve-stock',
-      run: (data, ctx) => ReserveStock.of({ orderId: data.orderId, key: ctx.key }),
+      run: (data, ctx) =>
+        Object.assign(new ReserveStock(), { orderId: data.orderId, key: ctx.key }),
       compensate: (data, results) =>
-        ReleaseStock.of({ reservationId: results['reserve-stock'] as string }),
+        Object.assign(new ReleaseStock(), { reservationId: results['reserve-stock'] as string }),
     },
     {
       name: 'charge',
       run: (data, ctx) =>
-        ChargeCard.of({ orderId: data.orderId, amount: data.amount, key: ctx.key }),
-      compensate: (data, results) => RefundCard.of({ paymentId: results['charge'] as string }),
+        Object.assign(new ChargeCard(), {
+          orderId: data.orderId,
+          amount: data.amount,
+          key: ctx.key,
+        }),
+      compensate: (data, results) =>
+        Object.assign(new RefundCard(), { paymentId: results['charge'] as string }),
       retry: { times: 5, delayMs: 500 },
       timeoutMs: 10_000,
     },
-    { name: 'ship', run: (data, ctx) => ShipOrder.of({ orderId: data.orderId, key: ctx.key }) },
+    {
+      name: 'ship',
+      run: (data, ctx) => Object.assign(new ShipOrder(), { orderId: data.orderId, key: ctx.key }),
+    },
   ],
 });
 

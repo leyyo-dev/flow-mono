@@ -69,6 +69,14 @@ export type TransitionMatrix<
   readonly [F in S]?: Readonly<Partial<Record<Exclude<S, F>, true | TransitionRule<G, A, H>>>>;
 };
 
+/**
+ * The moves an event name makes, by the state the document is in: `approve: { draft: 'active',
+ * review: 'published' }`. Each one must be a move of the matrix, which keeps its guard and functions.
+ */
+export type EventMoves<S extends string> = {
+  readonly [F in S]?: Exclude<S, F>;
+};
+
 /** The hooks that run on every move of a machine. */
 export interface MachineDefaults<H extends string = string> {
   /** Runs first, before the `before` hook of the move. */
@@ -100,6 +108,7 @@ export interface MachineSpec<
   G extends string,
   A extends string,
   H extends string,
+  V extends string = never,
 > extends MachineFunctions<S, D, G, A, H> {
   /** The name of the machine, in errors and logs; an FQN (`velo.catalog.BikeStatus`). */
   readonly name: string;
@@ -111,6 +120,8 @@ export interface MachineSpec<
   readonly defaults?: MachineDefaults<NoInfer<H>>;
   /** The moves. */
   readonly transitions: TransitionMatrix<NoInfer<S>, NoInfer<G>, NoInfer<A>, NoInfer<H>>;
+  /** Optional names for moves, for `send`; a move without one is reached by its target state. */
+  readonly events?: Readonly<Record<V, EventMoves<NoInfer<S>>>>;
   /**
    * Copies the document into the draft that the action changes; `structuredClone` by default,
    * which keeps plain data only (no class instances, no functions).
@@ -129,6 +140,7 @@ export interface MachineExtension<
   G2 extends string,
   A2 extends string,
   H2 extends string,
+  V2 extends string = never,
 > extends MachineFunctions<S | E, D, G2, A2, H2> {
   /** The name of the new machine. */
   readonly name: string;
@@ -152,6 +164,13 @@ export interface MachineExtension<
       >
     >;
   };
+  /**
+   * Events added or changed, merged with the machine's by the state they start from; `false`
+   * removes the move of an event from that state.
+   */
+  readonly events?: Readonly<
+    Record<V2, { readonly [F in NoInfer<S | E>]?: Exclude<NoInfer<S | E>, F> | false }>
+  >;
   /** The copy of the document, when it changes. */
   readonly clone?: (doc: D) => D;
 }
@@ -166,6 +185,18 @@ export interface TransitionInput<S extends string, D> {
    * The document. The machine never changes it: the action works on a copy. Guards and `before`
    * hooks read this object itself, typed read-only but not frozen, so they must not change it.
    */
+  readonly doc: D;
+  /** Anything the guards, actions and hooks need from the caller. */
+  readonly payload?: unknown;
+}
+
+/** One move asked of a machine by its event name. */
+export interface EventInput<S extends string, V extends string, D> {
+  /** The name of the move. */
+  readonly event: V;
+  /** The state the document is in, as it was read. */
+  readonly from: S;
+  /** The document, as in `TransitionInput`. */
   readonly doc: D;
   /** Anything the guards, actions and hooks need from the caller. */
   readonly payload?: unknown;
@@ -193,6 +224,8 @@ export interface StateMachineJson {
   readonly defaults?: MachineDefaults;
   /** The moves, with the functions by name. */
   readonly transitions: Readonly<Record<string, Readonly<Record<string, true | TransitionRule>>>>;
+  /** The event names of moves, by the state they start from. */
+  readonly events?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
 /**
@@ -206,6 +239,7 @@ export interface StateMachine<
   G extends string = string,
   A extends string = string,
   H extends string = string,
+  V extends string = string,
 > {
   /** The name of the machine. */
   readonly name: string;
@@ -227,6 +261,14 @@ export interface StateMachine<
    * @throws {TransitionRefusedError} when the guard of the move said no.
    */
   transition(input: TransitionInput<S, D>): Promise<TransitionResult<S, D>>;
+  /** The event names that have a move from `from`, guards not asked. */
+  listEvents(from: S): V[];
+  /**
+   * Makes the move of an event from the document's state, like `transition` to its target.
+   * @throws {EventNotAllowedError} when the event has no move from `from`.
+   * @throws {TransitionRefusedError} when the guard of the move said no.
+   */
+  send(input: EventInput<S, V, D>): Promise<TransitionResult<S, D>>;
   /**
    * A new machine with more states, more functions and changed moves; this machine stays as it
    * is. Called as `machine.extend<NewDoc>()({ ... })`, so the new names are inferred.
@@ -236,9 +278,10 @@ export interface StateMachine<
     G2 extends string = never,
     A2 extends string = never,
     H2 extends string = never,
+    V2 extends string = never,
   >(
-    spec: MachineExtension<S, E, D2, G, A, H, G2, A2, H2>,
-  ) => StateMachine<S | E, D2, G | G2, A | A2, H | H2>;
+    spec: MachineExtension<S, E, D2, G, A, H, G2, A2, H2, V2>,
+  ) => StateMachine<S | E, D2, G | G2, A | A2, H | H2, V | V2>;
   /** The machine without its functions, for `stateMachines.fromJson`. */
   toJSON(): StateMachineJson;
 }
@@ -250,15 +293,16 @@ export interface StateMachines {
    * `stateMachines.define<State, Doc>()({ ... })`: the states and the document are given, the names
    * of the functions are inferred, so a move can name only a function that exists.
    * @throws {DeveloperError} `leyyo.flow.fsm.invalid-machine` for a spec that names something
-   * missing, repeats a state or moves a state to itself.
+   * missing, repeats a state, moves a state to itself or gives an event a move the matrix lacks.
    */
   define<S extends string, D>(): <
     G extends string = never,
     A extends string = never,
     H extends string = never,
+    V extends string = never,
   >(
-    spec: MachineSpec<S, D, G, A, H>,
-  ) => StateMachine<S, D, G, A, H>;
+    spec: MachineSpec<S, D, G, A, H, V>,
+  ) => StateMachine<S, D, G, A, H, V>;
   /**
    * Makes a machine of its JSON (`StateMachine.toJSON`) and the functions it names, e.g. a machine
    * kept in a database. The JSON is checked like a spec.

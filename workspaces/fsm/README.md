@@ -42,5 +42,8 @@ const { to, doc } = await bikeMachine.transition({ from: bike.state, to: 'rented
 - `TransitionNotAllowedError` for a move the machine lacks, `TransitionRefusedError` when the guard
   says no; both are `409`.
 - `listTargets(from)`, `listAllowed(from, doc)`, `isAllowed(input)` answer what is possible.
+- Optional event names: `events: { 'report-damage': { available: 'in-repair' } }`, then
+  `machine.send({ event: 'report-damage', from, doc })`; `listEvents(from)` lists them and
+  `EventNotAllowedError` refuses an event without a move from the state.
 - `machine.extend<Doc>()({ ... })` adds states and functions and changes moves (`false` removes one).
 - `machine.toJSON()` and `stateMachines.fromJson(json, functions)` keep a machine in a database.

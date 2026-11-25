@@ -294,7 +294,10 @@ it; a person may rename it once in a draft, and a published version keeps its na
 
 The moves of `flow-fsm` may have optional event names (`approve: { draft: 'active', review:
 'published' }`, then `send('approve')`), added beside the matrix without changing it; a move
-without one is reached by its target state as today.
+without one is reached by its target state as today. Built on 2026-11-25 in `@leyyo/flow-fsm`: `send({ event,
+from, doc, payload })`, `listEvents(from)`, `EventNotAllowedError`; every event names a move of the
+matrix, so it keeps the move's guard and functions; extensions merge events and remove a move with
+`false`; the JSON carries them.
 
 ## 5. Sagas (`@leyyo/flow-saga`)
 

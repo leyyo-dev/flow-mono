@@ -1,10 +1,13 @@
 import './guard.ts';
 
+export { EventNotAllowedError } from './errors/event-not-allowed.error.ts';
 export { TransitionNotAllowedError } from './errors/transition-not-allowed.error.ts';
 export { TransitionRefusedError } from './errors/transition-refused.error.ts';
 export { stateMachines } from './state-machines.ts';
 export type {
   DeepReadonly,
+  EventInput,
+  EventMoves,
   MachineDefaults,
   MachineExtension,
   MachineFunctions,

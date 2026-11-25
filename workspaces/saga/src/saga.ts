@@ -30,8 +30,8 @@ export interface SagaStepContext {
  * ```ts
  * {
  *   name: 'reserve-stock',
- *   run: (data, ctx) => ReserveStock.of({ orderId: data.orderId, key: ctx.key }),
- *   compensate: (data, results) => ReleaseStock.of({ reservationId: results['reserve-stock'] }),
+ *   run: (data, ctx) => Object.assign(new ReserveStock(), { orderId: data.orderId, key: ctx.key }),
+ *   compensate: (data, results) => Object.assign(new ReleaseStock(), { reservationId: results['reserve-stock'] }),
  * }
  * ```
  */

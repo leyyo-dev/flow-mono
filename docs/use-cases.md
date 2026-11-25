@@ -85,6 +85,29 @@ names a missing function fails at start, not on the first move.
 
 **flow-u26** flow-t13, flow-t14, flow-t15, flow-t45
 
+## Moves by their names: events (2026-11-25)
+
+**Situation.** The fleet's app has a "Report damage" button on a rented bike and on an available
+one. The button should not know that both lead to `in-repair`, and a new state between them
+(`inspection`) should not change every screen that reports damage.
+
+**In NestJS.** The button calls an endpoint that sets the status by hand, or an XState machine
+that the team wires to the status field itself.
+
+**What Leyyo offers.** A machine may name its moves: `events: { 'report-damage': { available:
+'in-repair', rented: 'in-repair' } }`, then `machine.send({ event: 'report-damage', from: bike.state,
+doc: bike })`. Every event names a move of the matrix, so the move keeps its guard, action and
+hooks; `listEvents(from)` gives the buttons of a state. Names are optional: a machine without
+events works by target states as before.
+
+**What it brings.**
+
+- A screen and an API speak of what happens (`report-damage`), not of where the document lands.
+- An event without a move from the state fails with `EventNotAllowedError` (a `409`).
+- Extensions add events or take a move away with `false`, and the JSON keeps them.
+
+**flow-u51** flow-t46, flow-t47, flow-t48, flow-t49, flow-t50
+
 ## Placing an order over stock, payment and shipping: a saga (2026-11-18)
 
 **Situation.** Placing an order touches three services: the stock service reserves the items, the
@@ -110,17 +133,27 @@ export const placeOrder = sagas.define<PlaceOrderData>({
   steps: [
     {
       name: 'reserve-stock',
-      run: (data, ctx) => ReserveStock.of({ orderId: data.orderId, key: ctx.key }),
-      compensate: (data, results) => ReleaseStock.of({ reservationId: results['reserve-stock'] }),
+      run: (data, ctx) =>
+        Object.assign(new ReserveStock(), { orderId: data.orderId, key: ctx.key }),
+      compensate: (data, results) =>
+        Object.assign(new ReleaseStock(), { reservationId: results['reserve-stock'] }),
     },
     {
       name: 'charge',
       run: (data, ctx) =>
-        ChargeCard.of({ orderId: data.orderId, amount: data.amount, key: ctx.key }),
-      compensate: (data, results) => RefundCard.of({ paymentId: results['charge'] }),
+        Object.assign(new ChargeCard(), {
+          orderId: data.orderId,
+          amount: data.amount,
+          key: ctx.key,
+        }),
+      compensate: (data, results) =>
+        Object.assign(new RefundCard(), { paymentId: results['charge'] }),
       retry: { times: 5, delayMs: 500 },
     },
-    { name: 'ship', run: (data, ctx) => ShipOrder.of({ orderId: data.orderId, key: ctx.key }) },
+    {
+      name: 'ship',
+      run: (data, ctx) => Object.assign(new ShipOrder(), { orderId: data.orderId, key: ctx.key }),
+    },
   ],
 });
 
