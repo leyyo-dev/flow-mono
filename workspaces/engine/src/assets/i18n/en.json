@@ -11,5 +11,15 @@
     "neutral": "Neutral",
     "warning": "Warning",
     "error": "Error"
+  },
+  "leyyo.flow.engine.RunStatus": {
+    "running": "Running",
+    "waiting": "Waiting",
+    "completed": "Completed",
+    "failed": "Failed"
+  },
+  "leyyo.flow.engine.error": {
+    "RunChangedError": "The run {{id}} changed since revision {{revision}}",
+    "RunStepLimitError": "The run {{id}} took more than {{maxSteps}} steps"
   }
 }

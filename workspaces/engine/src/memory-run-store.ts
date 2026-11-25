@@ -1,0 +1,76 @@
+import type { BlueprintJson } from '@leyyo/flow-types';
+import { RunChangedError } from './errors/run-changed.error.ts';
+import type { BlueprintStore, FlowRun, RunStore } from './run-types.ts';
+
+/** Runs in the memory of one process: for tests and flows that need not survive a restart. */
+class MemoryRunStore implements RunStore {
+  private readonly _runs = new Map<string, string>();
+
+  insert(run: FlowRun): Promise<void> {
+    this._runs.set(run.id, JSON.stringify(run));
+    return Promise.resolve();
+  }
+
+  find(id: string): Promise<FlowRun | undefined> {
+    const json = this._runs.get(id);
+    return Promise.resolve(json === undefined ? undefined : (JSON.parse(json) as FlowRun));
+  }
+
+  async update(run: FlowRun): Promise<FlowRun> {
+    const stored = await this.find(run.id);
+    if (stored?.revision !== run.revision) {
+      throw new RunChangedError({ id: run.id, revision: run.revision });
+    }
+    const next: FlowRun = { ...run, revision: run.revision + 1 };
+    this._runs.set(run.id, JSON.stringify(next));
+    return JSON.parse(JSON.stringify(next)) as FlowRun;
+  }
+
+  findWaiting(signal: { readonly name: string; readonly key: string }): Promise<FlowRun[]> {
+    return Promise.resolve(
+      this._all().filter((r) =>
+        r.waits.some((w) => w.signal?.name === signal.name && w.signal.key === signal.key),
+      ),
+    );
+  }
+
+  findStale(now: string): Promise<FlowRun[]> {
+    return Promise.resolve(
+      this._all().filter(
+        (r) => r.status === 'running' && r.leaseUntil !== undefined && r.leaseUntil < now,
+      ),
+    );
+  }
+
+  private _all(): FlowRun[] {
+    return [...this._runs.values()].map((json) => JSON.parse(json) as FlowRun);
+  }
+}
+
+/** Blueprints in the memory of one process. */
+class MemoryBlueprintStore implements BlueprintStore {
+  private readonly _blueprints = new Map<string, string>();
+
+  save(blueprint: BlueprintJson): Promise<void> {
+    this._blueprints.set(
+      `${blueprint.fqn}@${String(blueprint.version)}`,
+      JSON.stringify(blueprint),
+    );
+    return Promise.resolve();
+  }
+
+  find(ref: string): Promise<BlueprintJson | undefined> {
+    const json = this._blueprints.get(ref);
+    return Promise.resolve(json === undefined ? undefined : (JSON.parse(json) as BlueprintJson));
+  }
+}
+
+/** A new store of runs in memory; its runs are lost on restart. */
+export function memoryRunStore(): RunStore {
+  return new MemoryRunStore();
+}
+
+/** A new store of blueprints in memory; its blueprints are lost on restart. */
+export function memoryBlueprintStore(): BlueprintStore {
+  return new MemoryBlueprintStore();
+}

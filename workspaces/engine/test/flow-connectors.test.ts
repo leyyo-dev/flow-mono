@@ -49,7 +49,7 @@ afterEach(() => {
 describe('attach and describe', () => {
   test('[flow-t70] describe gives the ports, the schemas from the DTOs and the hints', () => {
     flowConnectors.attach(sendEmail);
-    const [descriptor] = flowConnectors.describe();
+    const descriptor = flowConnectors.describe().find((d) => d.fqn === 'velo.notify.SendEmail');
     assert.deepEqual(descriptor?.ports, [
       { name: 'default', kind: 'neutral' },
       { name: 'error', kind: 'error' },
@@ -74,7 +74,7 @@ describe('attach and describe', () => {
       sideEffects: false,
       listen: () => Promise.resolve(() => Promise.resolve()),
     });
-    const [descriptor] = flowConnectors.describe();
+    const descriptor = flowConnectors.describe().find((d) => d.kind === 'trigger');
     assert.deepEqual(descriptor?.ports, [{ name: 'default', kind: 'neutral' }]);
     assert.deepEqual(descriptor.output, {
       type: 'object',

@@ -1,4 +1,4 @@
-import type { LocalText } from './connector.ts';
+import type { LocalText, PortJson } from './connector.ts';
 
 /** A node of a blueprint: a connector with its input. */
 export interface NodeJson {
@@ -7,6 +7,11 @@ export interface NodeJson {
   /** The connector, `fqn@version` (`velo.notify.SendEmail@2`). */
   readonly connector: string;
   readonly label?: LocalText;
+  /**
+   * The node's own ports, for a connector with `dynamicPorts` (the cases of a switch, the buttons
+   * of a task); besides the connector's ports.
+   */
+  readonly ports?: readonly PortJson[];
   /** The input of the connector; strings may hold references to earlier outputs. */
   readonly inputs: Readonly<Record<string, unknown>>;
   /** Where an editor draws it; leyyo keeps it and reads nothing of it. */

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-types",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Types of the flows of the Leyyo platform for Node.js and front ends alike: blueprints (nodes, ports, edges) and connector descriptors as plain JSON",
   "keywords": [
     "leyyo",

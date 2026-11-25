@@ -19,6 +19,19 @@ export interface PortSpec {
   readonly color?: string;
 }
 
+/** The node a step runs for: its own ports and its share of the run. */
+export interface NodeContext {
+  readonly id: string;
+  /** The names of the node's own ports (`NodeJson.ports`). */
+  readonly ports: readonly string[];
+  /** What the node kept in the run on its earlier visits (`ConnectorResult.state`). */
+  readonly state: unknown;
+  /** The node whose edge led here this time; missing at the start. */
+  readonly from?: string;
+  /** How many edges enter the node. */
+  readonly incoming: number;
+}
+
 /** What a step of a connector gets. */
 export interface ConnectorContext<I> {
   /** The input, cast and checked by its DTO's rules when the connector gives a DTO. */
@@ -27,12 +40,32 @@ export interface ConnectorContext<I> {
   readonly secrets: Readonly<Record<string, string>>;
   /** The same on every try of the step: the idempotency key of its work. */
   readonly stepKey: string;
+  /** The node; missing when the step runs outside a run. */
+  readonly node?: NodeContext;
 }
 
 /** What a step of a connector answers: the port it leaves by (`default`) and its output. */
 export interface ConnectorResult<O> {
   readonly port?: string;
   readonly output?: O;
+  /** What the node keeps in the run for its next visits (a merge's arrivals); JSON. */
+  readonly state?: unknown;
+  /** The run goes on by no edge of this node this time (a merge still waiting). */
+  readonly isHeld?: boolean;
+  /** The node waits for a time, a signal or both; the run goes on by `onTime` or `onSignal`. */
+  readonly wait?: StepWait;
+}
+
+/** What a waiting node waits for, and the ports it leaves by. */
+export interface StepWait {
+  /** How long it waits; with a signal, the time after which it gives up. */
+  readonly delayMs?: number;
+  /** The signal that ends the wait: a name and a correlation key (an order id). */
+  readonly signal?: { readonly name: string; readonly key: string };
+  /** The port when the time passed; `default` when missing. */
+  readonly onTime?: string;
+  /** The port when the signal came; `default` when missing. */
+  readonly onSignal?: string;
 }
 
 /** What a trigger gets to start runs. */
@@ -59,6 +92,8 @@ export interface ConnectorSpec<I = unknown, O = unknown> {
   readonly output?: DtoClass<O> | JsonSchemaObject;
   /** Ports besides `default` (and `error`, which every connector but a trigger has). */
   readonly ports?: readonly PortSpec[];
+  /** Whether a node of it gives ports of its own (`NodeJson.ports`). */
+  readonly dynamicPorts?: boolean;
   /** The `$config` keys it needs. */
   readonly secrets?: readonly string[];
   /** Whether it changes something outside the run; a simulation never runs it. */
@@ -77,6 +112,16 @@ export interface ConnectorCall {
   /** Every `$config` value the flow has; the connector gets the ones it names. */
   readonly secrets?: Readonly<Record<string, string>>;
   readonly stepKey: string;
+  readonly node?: NodeContext;
+}
+
+/** What a step answered: the port to leave by, the output, the node's state, a hold. */
+export interface StepResult {
+  readonly port: string;
+  readonly output: unknown;
+  readonly state?: unknown;
+  readonly isHeld: boolean;
+  readonly wait?: StepWait;
 }
 
 /** The pool of the connectors the application attached. */
@@ -99,10 +144,7 @@ export interface FlowConnectors {
    * @throws {DeveloperError} `leyyo.flow.engine.unknown-connector`, `missing-secret`,
    * `unknown-port`, `not-executable` (a trigger).
    */
-  execute(
-    ref: string,
-    call: ConnectorCall,
-  ): Promise<{ readonly port: string; readonly output: unknown }>;
-  /** Forgets every connector; only for tests. */
+  execute(ref: string, call: ConnectorCall): Promise<StepResult>;
+  /** Forgets every connector the application attached; the built-in logic nodes stay. Only for tests. */
   $testReset(): void;
 }

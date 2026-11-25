@@ -50,6 +50,8 @@ export interface ConnectorDescriptorJson {
   readonly kind: string;
   /** Every port, `default` and `error` first. */
   readonly ports: readonly PortJson[];
+  /** Whether a node of it gives ports of its own (`NodeJson.ports`). */
+  readonly dynamicPorts: boolean;
   /** The schema of its input, for the form of a node; missing when it takes none. */
   readonly input?: JsonSchemaObject;
   /** The schema of its output, which later nodes read. */

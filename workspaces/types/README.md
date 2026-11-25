@@ -28,7 +28,8 @@ The JSON shapes of the flows, for Node.js and front ends alike; types only, no d
 runtime code.
 
 - `BlueprintJson`: a flow as it is kept, exported and drawn: `fqn`, `version`, `nodes` (an id, a
-  connector `fqn@version`, its inputs, a position for an editor) and `edges` (a source node and
+  connector `fqn@version`, its inputs, its own ports for a connector with `dynamicPorts`, a position
+  for an editor) and `edges` (a source node and
   port, a target node).
 - `ConnectorDescriptorJson`: a connector as an editor's palette shows it: its kind, ports with their
   kinds, the JSON Schemas of its input and output, the secrets it needs, whether it has side

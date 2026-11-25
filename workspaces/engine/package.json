@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-engine",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The flow engine of the Leyyo platform: the pool of connectors the application attaches, described for editors with schemas from DTOs; the runner comes later",
   "keywords": [
     "leyyo",
@@ -57,11 +57,13 @@
   "peerDependencies": {
     "@leyyo/core": "^2.0.92",
     "@leyyo/doc": "^2.0.9",
-    "@leyyo/flow-types": "^0.1.0"
+    "@leyyo/flow-types": "^0.1.0",
+    "@leyyo/util-retry": "^2.0.3"
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.92",
     "@leyyo/doc": "^2.0.9",
-    "@leyyo/flow-types": "^0.1.0"
+    "@leyyo/flow-types": "^0.1.0",
+    "@leyyo/util-retry": "^2.0.3"
   }
 }

@@ -186,6 +186,41 @@ engine, so the types package has no run-time code (the user, 2026-11-26). Schema
 with `parseInput` of `@leyyo/core`; a JSON Schema given by hand checks nothing yet. The run store,
 the delayer, the triggers' lifecycle and the runner come with flow-35.
 
+The first runner, built on 2026-11-26 (`flowEngine.check`, `start`, `find`, `use`, `configure`):
+
+- A run is one record (`FlowRun`) of an attached `RunStore` (`memoryRunStore()` by default), written
+  after every step with its revision: the outputs by node id, the queue of nodes to run, the visits
+  per node and the step count. Secrets are given to `start` and never kept.
+- It starts at the nodes no edge enters (a trigger there answers with the input) and follows the
+  edges of the port each connector answers; two edges from one port run both, one after the other.
+- References are paths only (`{{node-1.email}}`, `{{$ctx.tenant}}`), no expressions (flow-43): a
+  whole-string reference keeps the value's type, one inside a text is written out.
+- A failed step (an error of the connector, or an input its DTO refuses) takes the `error` edge
+  with `{ error: { name, message, node } }`; without one, and for a `DeveloperError` (a mistake of
+  the setup), the run fails with the error.
+- A run stops at `maxSteps` (1000) with `RunStepLimitError` (`prd.6.1`).
+- Waits, recovery and retries, built on 2026-11-26: a step may answer a `wait` (a time, a signal
+  with a correlation key, or both, and the port of each); the run keeps it in `waits` and goes on
+  with its other branches, and is `waiting` when only waits are left. `signal(name, key, data)`
+  finds the runs by the run store's `findWaiting`; `wake(runId)` is what the attached delayer calls
+  at the time (timers of this process by default). A run is held by its process with a lease
+  renewed on every step; `recover()` takes over the `running` runs whose lease ended (`findStale`).
+  The blueprints are kept in an attached store, so a run woken or taken over finds its version.
+  Secrets come from an attached reader at every step, never from the run. A step is tried again by
+  its connector's `defaults.retry` through `@leyyo/util-retry`, in the process.
+- Not yet: steps through a queue across pods, a host that calls `recover` and the delayer of
+  delayed jobs in the lifecycle, the run and blueprint stores on entities.
+
+Logic nodes and node ports, built on 2026-11-26 (the user chose ports per node): a connector with
+`dynamicPorts` lets each node give its own ports (`NodeJson.ports`: the branches of an `If`, the
+cases of a `Switch`, later the buttons of a task); the blueprint check refuses them elsewhere. A
+step gets its node (`id`, its ports, its `state`, the node it came `from`, how many edges enter it)
+and may answer `state` (kept in the run's `states`) and `isHeld` (no edge this time). `If`,
+`Switch` and `Merge` are built-in connectors of the namespace `leyyo.flow.engine`, attached when the
+package loads; a test reset keeps them. Conditions use the operators of `pag`. Not yet: `Merge`
+`any` does not stop the late branches; foreach and while are next. `Delay` and `Wait` are built
+(2026-11-26).
+
 `@leyyo/flow` (the run of a process shared by the sagas and the engine, flow-22) is made with the
 runner, when its needs are known, not before.
 

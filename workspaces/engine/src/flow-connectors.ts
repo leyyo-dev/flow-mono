@@ -1,12 +1,20 @@
-import { DeveloperError, parseInput, type DtoClass } from '@leyyo/core';
+import { DeveloperError, parseInput, ValidationError, type DtoClass } from '@leyyo/core';
 import { schemaOf } from '@leyyo/doc';
 import type { ConnectorDescriptorJson, JsonSchemaObject, PortJson } from '@leyyo/flow-types';
 import { ConnectorKindItems } from './connector-kind.ts';
 import { PortKindItems } from './port-kind.ts';
-import type { ConnectorCall, ConnectorSpec, FlowConnectors, PortSpec } from './types.ts';
+import type {
+  ConnectorCall,
+  ConnectorSpec,
+  FlowConnectors,
+  PortSpec,
+  StepResult,
+} from './types.ts';
 
 const FQN_PATTERN = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)*\.[A-Z][A-Za-z0-9]*$/;
 const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+/** The namespace of the built-in logic nodes, which a test reset keeps. */
+const BUILT_IN = 'leyyo.flow.engine.';
 const FIXED_PORTS: ReadonlySet<string> = new Set(['default', 'error']);
 
 class FlowConnectorsImpl implements FlowConnectors {
@@ -16,14 +24,11 @@ class FlowConnectorsImpl implements FlowConnectors {
     this._check(spec as ConnectorSpec);
     const ref = `${spec.fqn}@${String(spec.version)}`;
     if (this._pool.has(ref)) {
+      const problem = `${ref} is attached already; give the changed connector a new version`;
       throw new DeveloperError(
         'leyyo.flow.engine.duplicate-connector',
-        `${ref} is attached already`,
-        {
-          connector: ref,
-          hint: 'A blueprint names a connector by its FQN and version, so the pair is attached once.',
-          fix: 'Attach each connector once, or give the changed one a new version.',
-        },
+        problem,
+        this._params(ref, problem),
       );
     }
     this._pool.set(ref, Object.freeze({ ...spec }) as ConnectorSpec);
@@ -39,6 +44,7 @@ class FlowConnectorsImpl implements FlowConnectors {
       version: spec.version,
       kind: spec.kind,
       ports: this._portsOf(spec),
+      dynamicPorts: spec.dynamicPorts === true,
       ...(spec.input === undefined ? {} : { input: this._schemaOf(spec.input) }),
       ...(spec.output === undefined ? {} : { output: this._schemaOf(spec.output) }),
       secrets: [...(spec.secrets ?? [])],
@@ -48,10 +54,7 @@ class FlowConnectorsImpl implements FlowConnectors {
     }));
   }
 
-  async execute(
-    ref: string,
-    call: ConnectorCall,
-  ): Promise<{ readonly port: string; readonly output: unknown }> {
+  async execute(ref: string, call: ConnectorCall): Promise<StepResult> {
     const spec = this._get(ref);
     if (spec.execute === undefined) {
       const problem = `${ref} has no execute; a trigger starts runs by listening`;
@@ -61,6 +64,41 @@ class FlowConnectorsImpl implements FlowConnectors {
         this._params(ref, problem),
       );
     }
+    const secrets = this._secretsOf(ref, spec, call);
+    const input = this._parse(spec.input, call.input);
+    const result = await spec.execute({
+      input,
+      secrets,
+      stepKey: call.stepKey,
+      ...(call.node === undefined ? {} : { node: call.node }),
+    });
+    const port = result.port ?? 'default';
+    const isPort =
+      this._portsOf(spec).some((p) => p.name === port) ||
+      (call.node?.ports.includes(port) ?? false);
+    if (result.isHeld !== true && result.wait === undefined && !isPort) {
+      const problem = `${ref} answered the port ${port}, which it does not have`;
+      throw new DeveloperError(
+        'leyyo.flow.engine.unknown-port',
+        problem,
+        this._params(ref, problem),
+      );
+    }
+    return {
+      port,
+      output: result.isHeld === true ? null : this._checkOutput(ref, spec, result.output),
+      ...(result.state === undefined ? {} : { state: result.state }),
+      isHeld: result.isHeld === true,
+      ...(result.wait === undefined ? {} : { wait: result.wait }),
+    };
+  }
+
+  /** The secrets a connector names, from the call; a missing one is a developer error. */
+  private _secretsOf(
+    ref: string,
+    spec: ConnectorSpec,
+    call: ConnectorCall,
+  ): Record<string, string> {
     const secrets: Record<string, string> = {};
     for (const key of spec.secrets ?? []) {
       const value = call.secrets?.[key];
@@ -74,22 +112,15 @@ class FlowConnectorsImpl implements FlowConnectors {
       }
       secrets[key] = value;
     }
-    const input = this._parse(spec.input, call.input);
-    const result = await spec.execute({ input, secrets, stepKey: call.stepKey });
-    const port = result.port ?? 'default';
-    if (!this._portsOf(spec).some((p) => p.name === port)) {
-      const problem = `${ref} answered the port ${port}, which it does not have`;
-      throw new DeveloperError(
-        'leyyo.flow.engine.unknown-port',
-        problem,
-        this._params(ref, problem),
-      );
-    }
-    return { port, output: this._parse(spec.output, result.output) };
+    return secrets;
   }
 
   $testReset(): void {
-    this._pool.clear();
+    for (const [ref, spec] of this._pool) {
+      if (!spec.fqn.startsWith(BUILT_IN)) {
+        this._pool.delete(ref);
+      }
+    }
   }
 
   private _get(ref: string): ConnectorSpec {
@@ -123,6 +154,25 @@ class FlowConnectorsImpl implements FlowConnectors {
     return typeof type === 'function' ? parseInput(value ?? {}, type) : value;
   }
 
+  /**
+   * The output cast and checked by its DTO. A wrong output is a mistake of the connector, found
+   * after its work was done, so it is a developer error, not the caller's `ValidationError`.
+   */
+  private _checkOutput(ref: string, spec: ConnectorSpec, output: unknown): unknown {
+    try {
+      return this._parse(spec.output, output);
+    } catch (e) {
+      if (!(e instanceof ValidationError)) {
+        throw e;
+      }
+      const problem = `${ref} answered an output that breaks its output DTO`;
+      throw new DeveloperError('leyyo.flow.engine.invalid-output', problem, {
+        ...this._params(ref, problem),
+        issues: e.message,
+      });
+    }
+  }
+
   private _schemaOf(type: DtoClass | JsonSchemaObject): JsonSchemaObject {
     return typeof type === 'function' ? schemaOf(type) : type;
   }
@@ -154,8 +204,13 @@ class FlowConnectorsImpl implements FlowConnectors {
       );
     }
     const isTrigger = spec.kind === 'trigger';
-    if (isTrigger ? spec.listen === undefined : spec.execute === undefined) {
-      const problem = isTrigger ? 'a trigger needs listen' : 'it needs execute';
+    const hasWorkOfKind = isTrigger
+      ? spec.listen !== undefined && spec.execute === undefined
+      : spec.execute !== undefined && spec.listen === undefined;
+    if (!hasWorkOfKind) {
+      const problem = isTrigger
+        ? 'a trigger has listen and no execute'
+        : 'a connector that is no trigger has execute and no listen';
       throw new DeveloperError(
         'leyyo.flow.engine.invalid-connector',
         problem,

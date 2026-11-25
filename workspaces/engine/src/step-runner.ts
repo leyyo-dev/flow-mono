@@ -1,0 +1,99 @@
+import { BaseError, DeveloperError, getFqn, logger } from '@leyyo/core';
+import type { NodeJson } from '@leyyo/flow-types';
+import { retryTool } from '@leyyo/util-retry';
+import { flowConnectors } from './flow-connectors.ts';
+import { references } from './references.ts';
+import type { FlowRun, RunError } from './run-types.ts';
+import type { StepResult } from './types.ts';
+
+const log = logger.named('leyyo.flow.engine.StepRunner');
+
+/** What one step gave: its result, or the error it failed with. */
+export type StepOutcome = StepResult | { readonly error: RunError; readonly isDeveloper: boolean };
+
+/** A visit of a node, as the runner gives it to a step. */
+interface Visit {
+  readonly node: NodeJson;
+  readonly visit: number;
+  readonly incoming: number;
+  readonly from: string | undefined;
+  readonly secrets: (key: string) => string | undefined;
+}
+
+/** Runs one step of a node: its references, its secrets, its tries; errors become an outcome. */
+class StepRunner {
+  async run(run: FlowRun, visit: Visit): Promise<StepOutcome> {
+    const { node } = visit;
+    const spec = flowConnectors.find(node.connector);
+    if (spec?.kind === 'trigger') {
+      return { port: 'default', output: run.input, isHeld: false };
+    }
+    const scope = { ...run.outputs, $input: run.input, $ctx: run.ctx, $settings: run.settings };
+    const secrets: Record<string, string> = {};
+    for (const key of spec?.secrets ?? []) {
+      const value = visit.secrets(key);
+      if (value !== undefined) {
+        secrets[key] = value;
+      }
+    }
+    const call = {
+      input: references.resolve(node.inputs, scope),
+      secrets,
+      stepKey: `${run.id}:${node.id}:${String(visit.visit)}`,
+      node: {
+        id: node.id,
+        ports: (node.ports ?? []).map((p) => p.name),
+        state: run.states[node.id] ?? null,
+        incoming: visit.incoming,
+        ...(visit.from === undefined ? {} : { from: visit.from }),
+      },
+    };
+    const retry = spec?.defaults?.retry;
+    try {
+      return await (retry === undefined
+        ? flowConnectors.execute(node.connector, call)
+        : retryTool.run(() => flowConnectors.execute(node.connector, call), {
+            ...retry,
+            isRetryable: (e) => this._isRetryable(e),
+          }));
+    } catch (e) {
+      const isDeveloper = e instanceof DeveloperError;
+      log.warn('a step of a flow failed', { run: run.id, node: node.id, isDeveloper });
+      return {
+        error: {
+          name: this._nameOf(e),
+          message: e instanceof Error ? e.message : String(e),
+          node: node.id,
+        },
+        isDeveloper,
+      };
+    }
+  }
+
+  /** A runtime failure is worth another try; a developer error or a refusal (4xx) is not. */
+  private _isRetryable(error: unknown): boolean {
+    if (error instanceof DeveloperError) {
+      return false;
+    }
+    if (error instanceof BaseError) {
+      const status = error.params['$status'];
+      if (typeof status === 'number' && status >= 400 && status < 500) {
+        return status === 408 || status === 429;
+      }
+    }
+    return true;
+  }
+
+  /** The FQN of an error's class, else its class name, else the type of the thrown value. */
+  private _nameOf(error: unknown): string {
+    if (typeof error === 'object' && error !== null) {
+      const cls = (error as { constructor: abstract new (...args: never[]) => unknown })
+        .constructor;
+      return getFqn(cls) ?? cls.name;
+    }
+    return typeof error;
+  }
+}
+
+/** The one step runner of the package; never exported from it. */
+export const stepRunner = new StepRunner();

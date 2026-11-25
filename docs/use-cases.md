@@ -191,6 +191,69 @@ sides.
 
 **flow-u81** flow-t68
 
+## Running a flow of nodes and ports (2026-11-26)
+
+**Situation.** The shop confirms an order: a mail to the customer, an SMS to the shop when the mail
+bounces, another one when the mail server fails. The steps and their ways are a blueprint drawn in
+an editor, not code.
+
+**In NestJS.** Code per flow, or an embedded engine (n8n, Node-RED) with its own runtime and storage.
+
+**What Leyyo offers.** `flowEngine.start(blueprint, { input, ctx, settings, secrets })` checks the
+blueprint, runs its nodes along the edges of the ports their connectors answer, fills references
+(`{{node-1.email}}`, `{{$ctx.tenant}}`) and writes the run after every step to the attached run
+store. A failed step takes the node's `error` edge with the error's FQN; a loop stops at
+`maxSteps`.
+
+**What it brings.**
+
+- A flow is data: drawn, checked and run without code of its own.
+- A failure can lead somewhere (the `error` edge) instead of ending the run.
+- Every step is written, with a step key a connector uses to stay idempotent.
+
+**flow-u93** flow-t83, flow-t84, flow-t85, flow-t86, flow-t87, flow-t88, flow-t89, flow-t90
+
+## Branches and joins: If, Switch, Merge (2026-11-26)
+
+**Situation.** The shop sends VIP orders from the Netherlands and Türkiye to a manager, large ones
+to the warehouse and the rest to the shop, picks a box by the size, and packs an order only when the
+stock check and the payment check have both answered.
+
+**In NestJS.** Code with `if`s, or the gateways of an embedded engine.
+
+**What Leyyo offers.** Built-in logic nodes: `If` (branches of conditions with the operators of
+`pag`), `Switch` (cases of values) and `Merge` (`all` waits for every entering edge, `any` goes on
+with the first). Their ports are the node's own, so one `If` has two branches and another five.
+
+**What it brings.**
+
+- Routing is part of the drawn flow, with the same operators as the filters of every list.
+- A join that waits for parallel checks, without code that counts them.
+
+**flow-u98** flow-t91, flow-t92, flow-t94, flow-t95, flow-t96, flow-t97
+
+## Waiting for a bank transfer: waits, signals and recovery (2026-11-26)
+
+**Situation.** An order paid by bank transfer ships when the money comes; if it does not come
+within three days, the customer gets a reminder. A deploy in the middle must not lose the order.
+
+**In NestJS.** A status column, a cron job that scans it and a webhook handler that updates it,
+or a workflow engine as infrastructure.
+
+**What Leyyo offers.** A `Wait` node (`signal: 'order-paid'`, `key: '{{$input.orderId}}'`,
+`timeoutMs`) leaves by `default` when `flowEngine.signal('order-paid', orderId, data)` comes, by
+`timeout` when the attached delayer wakes the run. A `Delay` waits a time. Every step renews the
+run's lease; `flowEngine.recover()` takes over a run whose process died. A failing step is tried
+again by its connector's `defaults.retry`.
+
+**What it brings.**
+
+- A flow that waits for days is a node, not a status column with a cron job.
+- The webhook only sends the signal; the flow knows what comes next.
+- A run outlives the pod that drives it.
+
+**flow-u105** flow-t99, flow-t100, flow-t101, flow-t102, flow-t103, flow-t104
+
 ## Placing an order over stock, payment and shipping: a saga (2026-11-18)
 
 **Situation.** Placing an order touches three services: the stock service reserves the items, the
