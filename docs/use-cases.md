@@ -153,7 +153,43 @@ change of the field with `StateChangeDeniedError` (409).
 - The other services hear every move (`velo.rental.bike-state.moved`) exactly when it is saved.
 - Two pods moving the same bike: the second write fails with `RevisionConflictError`.
 
-**flow-u66** flow-t60, flow-t61, flow-t62, flow-t63, flow-t64, flow-t65
+**flow-u66** flow-t60, flow-t61, flow-t62, flow-t63, flow-t64, flow-t65, flow-t82
+
+## Connectors the application attaches (2026-11-26)
+
+**Situation.** Velo's flows send mail, SMS and calls to its own services. The flow engine should
+not know any of them: a new channel must not change the engine, and an editor must show each one
+with its form, its ports and its icon.
+
+**In NestJS.** No flow engine; teams embed Node-RED, n8n or Temporal and write their nodes in that
+tool's own way.
+
+**What Leyyo offers.** `flowConnectors.attach({ fqn, version, kind, input, output, ports, secrets,
+sideEffects, look, execute })`. The input and output are DTO classes: `describe()` gives their JSON
+Schemas for an editor (`ConnectorDescriptorJson` of `@leyyo/flow-types`), and `execute` checks the
+input by their field rules before the connector runs. Ports have kinds (`positive`, `negative`,
+...) that an editor colours; a connector gets only the secrets it names.
+
+**What it brings.**
+
+- A channel is a connector of the application; the engine stays the same.
+- One DTO gives the form of the editor and the check of the value; they never drift apart.
+- A new version of a connector is another connector, so flows built on the old one keep working.
+
+**flow-u80** flow-t70, flow-t71, flow-t72, flow-t73, flow-t74, flow-t75, flow-t76, flow-t77
+
+## One shape for every editor: the flow types (2026-11-26)
+
+**Situation.** An editor in a browser draws flows and the palette of connectors; it must not load
+the engine or Node.js to know their shapes.
+
+**What Leyyo offers.** `@leyyo/flow-types`: `BlueprintJson` and `ConnectorDescriptorJson`, types
+only, without dependencies.
+
+**What it brings.** The editor and the engine speak the same JSON, checked by the compiler on both
+sides.
+
+**flow-u81** flow-t68
 
 ## Placing an order over stock, payment and shipping: a saga (2026-11-18)
 

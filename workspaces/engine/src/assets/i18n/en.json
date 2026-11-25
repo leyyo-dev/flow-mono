@@ -1,0 +1,15 @@
+{
+  "leyyo.flow.engine.ConnectorKind": {
+    "trigger": "Trigger",
+    "action": "Action",
+    "transform": "Transform",
+    "logic": "Logic"
+  },
+  "leyyo.flow.engine.PortKind": {
+    "positive": "Positive",
+    "negative": "Negative",
+    "neutral": "Neutral",
+    "warning": "Warning",
+    "error": "Error"
+  }
+}

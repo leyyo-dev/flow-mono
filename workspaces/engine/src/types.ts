@@ -1,0 +1,108 @@
+import type { DtoClass } from '@leyyo/core';
+import type {
+  ConnectorDefaultsJson,
+  ConnectorDescriptorJson,
+  ConnectorLookJson,
+  JsonSchemaObject,
+  LocalText,
+} from '@leyyo/flow-types';
+import type { ConnectorKind } from './connector-kind.ts';
+import type { PortKind } from './port-kind.ts';
+
+/** A port of a connector besides `default` and `error`. */
+export interface PortSpec {
+  /** Kebab-case; never `default` or `error`. */
+  readonly name: string;
+  /** `neutral` when missing. */
+  readonly kind?: PortKind;
+  readonly label?: LocalText;
+  readonly color?: string;
+}
+
+/** What a step of a connector gets. */
+export interface ConnectorContext<I> {
+  /** The input, cast and checked by its DTO's rules when the connector gives a DTO. */
+  readonly input: I;
+  /** The `$config` values of the connector's `secrets`, by key. */
+  readonly secrets: Readonly<Record<string, string>>;
+  /** The same on every try of the step: the idempotency key of its work. */
+  readonly stepKey: string;
+}
+
+/** What a step of a connector answers: the port it leaves by (`default`) and its output. */
+export interface ConnectorResult<O> {
+  readonly port?: string;
+  readonly output?: O;
+}
+
+/** What a trigger gets to start runs. */
+export interface ListenContext<O> {
+  /** The `$config` values of the connector's `secrets`, by key. */
+  readonly secrets: Readonly<Record<string, string>>;
+  /** Starts a run with the output of the trigger. */
+  emit(output: O): Promise<void>;
+}
+
+/**
+ * A connector the application attaches: what it is, how it looks, and its work. The engine knows
+ * no channel; email, SMS or HTTP are connectors like any other.
+ */
+export interface ConnectorSpec<I = unknown, O = unknown> {
+  /** Its FQN (`velo.notify.SendEmail`), from the application's namespace. */
+  readonly fqn: string;
+  /** A whole number from 1; a new version never changes the flows built on an older one. */
+  readonly version: number;
+  readonly kind: ConnectorKind;
+  /** A DTO class (its JSON Schema is derived, its rules check the input) or a JSON Schema. */
+  readonly input?: DtoClass<I> | JsonSchemaObject;
+  /** A DTO class or a JSON Schema of the output. */
+  readonly output?: DtoClass<O> | JsonSchemaObject;
+  /** Ports besides `default` (and `error`, which every connector but a trigger has). */
+  readonly ports?: readonly PortSpec[];
+  /** The `$config` keys it needs. */
+  readonly secrets?: readonly string[];
+  /** Whether it changes something outside the run; a simulation never runs it. */
+  readonly sideEffects: boolean;
+  readonly defaults?: ConnectorDefaultsJson;
+  readonly look?: ConnectorLookJson;
+  /** The work of a step; every kind but a trigger has it. */
+  readonly execute?: (ctx: ConnectorContext<I>) => Promise<ConnectorResult<O>> | ConnectorResult<O>;
+  /** A trigger's listening; it answers how to stop. */
+  readonly listen?: (ctx: ListenContext<O>) => Promise<() => Promise<void>>;
+}
+
+/** A step asked of a connector by `flowConnectors.execute`. */
+export interface ConnectorCall {
+  readonly input?: unknown;
+  /** Every `$config` value the flow has; the connector gets the ones it names. */
+  readonly secrets?: Readonly<Record<string, string>>;
+  readonly stepKey: string;
+}
+
+/** The pool of the connectors the application attached. */
+export interface FlowConnectors {
+  /**
+   * Adds a connector.
+   * @throws {DeveloperError} `leyyo.flow.engine.invalid-connector` for a spec that breaks the rules
+   * (an FQN, a version, a kind, ports, work of its kind); `leyyo.flow.engine.duplicate-connector`
+   * for an `fqn@version` attached already.
+   */
+  attach<I, O>(spec: ConnectorSpec<I, O>): void;
+  /** The connector of a reference (`velo.notify.SendEmail@2`), or `undefined`. */
+  find(ref: string): ConnectorSpec | undefined;
+  /** Every connector as an editor sees it, its schemas derived from its DTOs. */
+  describe(): ConnectorDescriptorJson[];
+  /**
+   * Runs one step of a connector: checks its input, gives it its secrets, runs it, checks the port
+   * and the output.
+   * @throws {ValidationError} for an input or an output that breaks the rules of its DTO.
+   * @throws {DeveloperError} `leyyo.flow.engine.unknown-connector`, `missing-secret`,
+   * `unknown-port`, `not-executable` (a trigger).
+   */
+  execute(
+    ref: string,
+    call: ConnectorCall,
+  ): Promise<{ readonly port: string; readonly output: unknown }>;
+  /** Forgets every connector; only for tests. */
+  $testReset(): void;
+}

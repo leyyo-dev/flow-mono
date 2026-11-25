@@ -1,6 +1,6 @@
 import { describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { packageGuard, type DeveloperError } from '@leyyo/core';
+import { defineNamespace, packageGuard, type DeveloperError } from '@leyyo/core';
 import { entityMachines } from '@leyyo/flow-entity';
 import { stateMachines } from '@leyyo/flow-fsm';
 
@@ -8,7 +8,7 @@ describe('the package', () => {
   test('[flow-t59] is registered once, and a machine name is bound once', () => {
     assert.equal(packageGuard.has('@leyyo/flow-entity'), true);
     const machine = stateMachines.define<'a' | 'b', { id: string; state: string }>()({
-      name: 'velo.test.Once',
+      name: defineNamespace('velo.test').of('Once'),
       states: ['a', 'b'],
       initial: 'a',
       transitions: { a: { b: true } },

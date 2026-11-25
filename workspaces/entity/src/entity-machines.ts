@@ -185,7 +185,10 @@ class EntityMachineImpl<
     return saved as D;
   }
 
-  /** Schedules the timeout of `state` for the record, replacing the one of its former state. */
+  /**
+   * Schedules the timeout of `state` for the record. The job of a state the record left is not
+   * cancelled: it is skipped when due, as the record moved on; entering the state again replaces it.
+   */
   private async _schedule(doc: D, state: S): Promise<void> {
     const due = this.machine.findTimeout(state, doc);
     if (due === undefined) {
@@ -200,7 +203,9 @@ class EntityMachineImpl<
         state,
         records: [recordTies.of(this.entity, id, { field: this.field, values: [state] })],
       },
-      key: `flow-timeout:${this.machine.name}:${id}`,
+      // One job per record and state: a new state's job never replaces the current state's, so a
+      // move whose write fails keeps the timeout it had (the new job is skipped as moved on).
+      key: `flow-timeout:${this.machine.name}:${id}:${state}`,
       onExists: 'replace',
     });
   }

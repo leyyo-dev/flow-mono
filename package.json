@@ -22,9 +22,11 @@
   },
   "type": "module",
   "workspaces": [
+    "workspaces/types",
     "workspaces/fsm",
     "workspaces/saga",
-    "workspaces/entity"
+    "workspaces/entity",
+    "workspaces/engine"
   ],
   "engines": {
     "node": ">=24"

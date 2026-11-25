@@ -1,0 +1,32 @@
+import type { LocalText } from './connector.ts';
+
+/** A node of a blueprint: a connector with its input. */
+export interface NodeJson {
+  /** Its id in the blueprint (`node-3`), kept for good: edges, samples and runs name it. */
+  readonly id: string;
+  /** The connector, `fqn@version` (`velo.notify.SendEmail@2`). */
+  readonly connector: string;
+  readonly label?: LocalText;
+  /** The input of the connector; strings may hold references to earlier outputs. */
+  readonly inputs: Readonly<Record<string, unknown>>;
+  /** Where an editor draws it; leyyo keeps it and reads nothing of it. */
+  readonly position?: { readonly x: number; readonly y: number };
+}
+
+/** An edge: leaving a node by a port, entering another node. */
+export interface EdgeJson {
+  readonly id: string;
+  readonly source: string;
+  readonly sourcePort: string;
+  readonly target: string;
+}
+
+/** A flow as it is kept, exported and drawn. A published version never changes. */
+export interface BlueprintJson {
+  /** The FQN of the flow (`velo.orders.ConfirmOrder`). */
+  readonly fqn: string;
+  readonly version: number;
+  readonly label?: LocalText;
+  readonly nodes: readonly NodeJson[];
+  readonly edges: readonly EdgeJson[];
+}

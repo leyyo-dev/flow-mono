@@ -30,9 +30,10 @@ Workspaces (each versions on its own):
 
 - `workspaces/entity`: `@leyyo/flow-entity`, a machine on the state field of an entity, timed moves as delayed jobs (`x-be-component`).
 
-Planned: `@leyyo/flow` (the run of a process, shared by the sagas and the engine), `@leyyo/flow-types` (the
-blueprint and the connector descriptor) and `@leyyo/flow-engine` (the runner, the connector pool and
-the logic nodes); see `docs/design.md`.
+- `workspaces/types`: `@leyyo/flow-types`, the JSON shapes of blueprints and connector descriptors (`x-js-component`).
+- `workspaces/engine`: `@leyyo/flow-engine`, the connector pool; the runner and the logic nodes come next (`x-be-component`).
+
+Planned: `@leyyo/flow` (the run of a process, shared by the sagas and the engine); see `docs/design.md`.
 
 ## Commands
 

@@ -7,14 +7,14 @@ document first, then the flow engine (a process of steps with branches, waits an
 of them. It started from a draft of a state machine (zero dependencies, `.fork()`, JSON
 import/export); what was kept and what changed is in section 2.
 
-| Workspace                     | Package              | What                                                                                                                                                                                        |
-| ----------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `workspaces/fsm`              | `@leyyo/flow-fsm`    | the state machine; depends only on `@leyyo/core`                                                                                                                                            |
-| `workspaces/saga`             | `@leyyo/flow-saga`   | sagas: steps as commands with compensations (section 5); moved from leyyo/saga-mono on 2026-11-25, where it was `@leyyo/saga`                                                               |
-| `workspaces/entity`           | `@leyyo/flow-entity` | a machine tied to the status field of an entity of `@leyyo/entity`, timed moves (section 3); the run store and the blueprint store on the `@leyyo/entity` contract, which knows no database |
-| `workspaces/base` (planned)   | `@leyyo/flow`        | the run of a process: its record, lease, recovery and deadlines, taken out of `@leyyo/flow-saga` and shared by the sagas and the engine                                                     |
-| `workspaces/types` (planned)  | `@leyyo/flow-types`  | the blueprint and the connector descriptor as plain JSON types, an `x-js-component` without dependencies that an editor reads too                                                           |
-| `workspaces/engine` (planned) | `@leyyo/flow-engine` | the runner, the connector pool and the built-in logic nodes (section 4.1)                                                                                                                   |
+| Workspace                   | Package              | What                                                                                                                                                                                        |
+| --------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspaces/fsm`            | `@leyyo/flow-fsm`    | the state machine; depends only on `@leyyo/core`                                                                                                                                            |
+| `workspaces/saga`           | `@leyyo/flow-saga`   | sagas: steps as commands with compensations (section 5); moved from leyyo/saga-mono on 2026-11-25, where it was `@leyyo/saga`                                                               |
+| `workspaces/entity`         | `@leyyo/flow-entity` | a machine tied to the status field of an entity of `@leyyo/entity`, timed moves (section 3); the run store and the blueprint store on the `@leyyo/entity` contract, which knows no database |
+| `workspaces/base` (planned) | `@leyyo/flow`        | the run of a process: its record, lease, recovery and deadlines, taken out of `@leyyo/flow-saga` and shared by the sagas and the engine                                                     |
+| `workspaces/types`          | `@leyyo/flow-types`  | the blueprint and the connector descriptor as plain JSON types, an `x-js-component` without dependencies that an editor reads too                                                           |
+| `workspaces/engine`         | `@leyyo/flow-engine` | the connector pool (built), the runner and the built-in logic nodes (section 4.1)                                                                                                           |
 
 No `flow-contracts`, like the other area monorepos (cqrs, rule). There are no connector packages
 in flow-mono: the engine knows no channel (section 4.1).
@@ -66,8 +66,7 @@ The delayed jobs of leyyo/delayed-mono carry it (its `docs/design.md` section 5,
     outbox of the save, so a move that is not saved sends nothing.
 - **Scheduling is `flow-entity`'s:** when the record enters the state it schedules an
   `EntityDelayedJob` of `@leyyo/delayed-entity`, tied to the record with
-  `recordTies.of(Entity, id, { field: 'status', values: [state] })`; when the record leaves the
-  state the job is cancelled. Right before the job runs the record is read past the cache; one that
+  `recordTies.of(Entity, id, { field: 'status', values: [state] })`; the job of a state the record left is not cancelled: it is skipped when due. Right before the job runs the record is read past the cache; one that
   left the state is skipped (`record-moved-on`; also `record-changed`, `record-trashed`,
   `record-removed`), so a move by a person or by another pod at the same moment makes the timeout
   a no-op, not an error. `delayedJobs.hook({ finished })` hears the skip with its reason.
@@ -93,9 +92,7 @@ scheduling in `@leyyo/flow-entity` (section 3.1).
 - A plain `update` of the state field is refused by `checkUpdate`, called from the repository's
   `beforeUpdate`; a write of the machine passes, known by an `AsyncLocalStorage` flag around it.
   The repository is the application's, so the call is one line of its own.
-- A timeout is one delayed job per record (`flow-timeout:{machine}:{id}`, replaced on every new
-  state), tied to the record with `recordTies` on the state field. It is scheduled before the move
-  is written: if the write fails, the job finds the record in the old state and is skipped. A
+- A timeout is one delayed job per record and state (`flow-timeout:{machine}:{id}:{state}`; entering the state again replaces it), tied to the record with `recordTies` on the state field. It is scheduled before the move is written; if the write fails, the record keeps its current state's job, and the new one is skipped as moved on (found by the site session, 2026-11-26: one shared key per record lost the current timeout on a failed move). A
   record created in a state with a timeout gets its job after the insert.
 - A timeout whose move's guard says no changes nothing and is logged.
 - Not yet: records of an isolated entity (the tie needs the isolation values).
@@ -180,6 +177,17 @@ the step's context (`ctx.state`), and the whole run is written once per step wit
 Stores per node would leave a run half written when a pod dies between two of them (a branch done
 but its gate not counted). Connectors may use `ctx.state` too but stay stateless by default. The
 sagas use the same run store (`@leyyo/flow`).
+
+Built on 2026-11-26: `@leyyo/flow-types` (`BlueprintJson`, `ConnectorDescriptorJson`; types only,
+the kinds as plain strings) and the connector pool of `@leyyo/flow-engine` (`flowConnectors.attach`,
+`find`, `describe`, `execute`). The literals `ConnectorKindItems` and `PortKindItems` live in the
+engine, so the types package has no run-time code (the user, 2026-11-26). Schemas come from
+`schemaOf` of `@leyyo/doc` (a 2020-12 document, a `$ref` into its own `$defs`), values are checked
+with `parseInput` of `@leyyo/core`; a JSON Schema given by hand checks nothing yet. The run store,
+the delayer, the triggers' lifecycle and the runner come with flow-35.
+
+`@leyyo/flow` (the run of a process shared by the sagas and the engine, flow-22) is made with the
+runner, when its needs are known, not before.
 
 ### 4.2 Flows that call flows (the user, 2026-11-25)
 

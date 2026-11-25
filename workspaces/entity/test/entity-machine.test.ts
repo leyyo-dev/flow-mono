@@ -1,10 +1,17 @@
 import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { Field } from '@leyyo/core';
+import { defineNamespace, Field } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { delayedJobs, type DelayedJobFinished } from '@leyyo/delayed';
 import { memoryDelayedStore } from '@leyyo/delayed/testing';
-import { Entity, entityContext, entityStores, Repo, type OutboxEvent } from '@leyyo/entity';
+import {
+  Entity,
+  entityContext,
+  entityStores,
+  Repo,
+  RevisionConflictError,
+  type OutboxEvent,
+} from '@leyyo/entity';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import { entityMachines, StateChangeDeniedError, type EntityMachine } from '@leyyo/flow-entity';
 import { stateMachines, TransitionRefusedError } from '@leyyo/flow-fsm';
@@ -12,7 +19,9 @@ import { stateMachines, TransitionRefusedError } from '@leyyo/flow-fsm';
 // The rental e-bike fleet of Velo: a bike reserved for a customer waits two hours for its pick-up.
 type BikeState = 'available' | 'reserved' | 'rented' | 'in-repair';
 
-@Entity('velo.rental.RentalBike')
+const FQN = defineNamespace('velo.rental');
+
+@Entity(FQN)
 class RentalBike {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('leyyo.core.PlainText') state!: BikeState;
@@ -22,7 +31,7 @@ class RentalBike {
 }
 
 const bikeMachine = stateMachines.define<BikeState, RentalBike>()({
-  name: 'velo.rental.BikeState',
+  name: FQN.of('BikeState'),
   states: ['available', 'reserved', 'rented', 'in-repair'],
   initial: 'available',
   guards: { isCharged: ({ doc }) => doc.batteryPercent >= 20 },
@@ -183,5 +192,26 @@ describe('timeouts', () => {
       finished.map((e) => [e.outcome, e.reason]),
       [['skipped', 'record-moved-on']],
     );
+  });
+
+  test('[flow-t82] a move whose write fails keeps the timeout of the state the record is in', async () => {
+    const timed = bikeMachine.extend()({
+      name: FQN.of('TimedBikeState'),
+      timeouts: { rented: { after: 'P1D', to: 'available' } },
+    });
+    entityMachines.$testReset();
+    bikes = entityMachines.bind(timed, { entity: RentalBike, field: 'state' });
+    const created = await bike();
+    const reserved = (await bikes.move(created.id, {
+      to: 'reserved',
+      payload: { customer: 'Aiko' },
+    })) as RentalBike & { _revision: number };
+    await repo.update(created.id, { batteryPercent: 90 });
+    const stale = await testTool.rejectionOf(
+      bikes.move(created.id, { to: 'rented', revision: reserved._revision }),
+    );
+    assert.ok(stale instanceof RevisionConflictError);
+    await threeHoursLater();
+    assert.equal((await repo.get(created.id)).state, 'available');
   });
 });
