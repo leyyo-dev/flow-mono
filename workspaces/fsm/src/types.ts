@@ -162,7 +162,10 @@ export interface TransitionInput<S extends string, D> {
   readonly from: S;
   /** The state to move to. */
   readonly to: S;
-  /** The document; it is never changed. */
+  /**
+   * The document. The machine never changes it: the action works on a copy. Guards and `before`
+   * hooks read this object itself, typed read-only but not frozen, so they must not change it.
+   */
   readonly doc: D;
   /** Anything the guards, actions and hooks need from the caller. */
   readonly payload?: unknown;

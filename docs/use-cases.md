@@ -21,8 +21,10 @@ function that exists (the compiler and the start-up check both say so). The mach
 document: `transition({ from, to, doc, payload })` returns the changed copy, the caller saves it.
 
 ```ts
+const FQN = defineNamespace('velo.rental');
+
 const bikeMachine = stateMachines.define<BikeState, RentalBike>()({
-  name: 'velo.rental.BikeState',
+  name: FQN.of('BikeState'),
   states: BikeStateItems,
   initial: 'available',
   guards: { isCharged: ({ doc }) => doc.batteryPercent >= 20 },
@@ -81,7 +83,7 @@ in the JSON has its function.
 **What it brings.** A machine read from a database is checked like one written in code; a JSON that
 names a missing function fails at start, not on the first move.
 
-**flow-u26** flow-t13, flow-t14, flow-t15
+**flow-u26** flow-t13, flow-t14, flow-t15, flow-t45
 
 ## Placing an order over stock, payment and shipping: a saga (2026-11-18)
 

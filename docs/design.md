@@ -7,14 +7,14 @@ document first, then the flow engine (a process of steps with branches, waits an
 of them. It started from a draft of a state machine (zero dependencies, `.fork()`, JSON
 import/export); what was kept and what changed is in section 2.
 
-| Workspace                     | Package              | What                                                                                                                                    |
-| ----------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `workspaces/fsm`              | `@leyyo/flow-fsm`    | the state machine; depends only on `@leyyo/core`                                                                                        |
-| `workspaces/saga`             | `@leyyo/flow-saga`   | sagas: steps as commands with compensations (section 5); moved from leyyo/saga-mono on 2026-11-25, where it was `@leyyo/saga`           |
-| `workspaces/entity` (planned) | `@leyyo/flow-entity` | a machine tied to the status field of an entity of `@leyyo/entity`; the run store and the blueprint store on entities                   |
-| `workspaces/base` (planned)   | `@leyyo/flow`        | the run of a process: its record, lease, recovery and deadlines, taken out of `@leyyo/flow-saga` and shared by the sagas and the engine |
-| `workspaces/types` (planned)  | `@leyyo/flow-types`  | the blueprint and the connector descriptor as plain JSON types, an `x-js-component` without dependencies that an editor reads too       |
-| `workspaces/engine` (planned) | `@leyyo/flow-engine` | the runner, the connector pool and the built-in logic nodes (section 4.1)                                                               |
+| Workspace                     | Package              | What                                                                                                                                                                                        |
+| ----------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspaces/fsm`              | `@leyyo/flow-fsm`    | the state machine; depends only on `@leyyo/core`                                                                                                                                            |
+| `workspaces/saga`             | `@leyyo/flow-saga`   | sagas: steps as commands with compensations (section 5); moved from leyyo/saga-mono on 2026-11-25, where it was `@leyyo/saga`                                                               |
+| `workspaces/entity` (planned) | `@leyyo/flow-entity` | a machine tied to the status field of an entity of `@leyyo/entity`, timed moves (section 3); the run store and the blueprint store on the `@leyyo/entity` contract, which knows no database |
+| `workspaces/base` (planned)   | `@leyyo/flow`        | the run of a process: its record, lease, recovery and deadlines, taken out of `@leyyo/flow-saga` and shared by the sagas and the engine                                                     |
+| `workspaces/types` (planned)  | `@leyyo/flow-types`  | the blueprint and the connector descriptor as plain JSON types, an `x-js-component` without dependencies that an editor reads too                                                           |
+| `workspaces/engine` (planned) | `@leyyo/flow-engine` | the runner, the connector pool and the built-in logic nodes (section 4.1)                                                                                                                   |
 
 No `flow-contracts`, like the other area monorepos (cqrs, rule). There are no connector packages
 in flow-mono: the engine knows no channel (section 4.1).
@@ -34,8 +34,7 @@ Decided 2026-11-25:
 - **Order of a move:** guard, default `before`, move's `before`, action, move's `after`, default
   `after`. `after` hooks run before the caller saves; a side effect that must follow the save (an
   event, a mail) goes through the outbox of the store, not a hook.
-- **Moves as a matrix.** `from -> to`, `true` or a rule naming functions of the pools. No events (a
-  name for a move) for now; the engine may need them (section 4). A state never moves to itself; a
+- **Moves as a matrix.** `from -> to`, `true` or a rule naming functions of the pools. Event names for moves are optional (section 4.6). A state never moves to itself; a
   state without moves is final.
 - **Names checked twice:** the types allow only names of the pools (`NoInfer`), and every machine
   (defined, extended or made of JSON) is checked at creation: a `DeveloperError`
@@ -49,37 +48,49 @@ Decided 2026-11-25:
 - No hooks of `@leyyo/core` yet (`prd.2.1` asks them of pooled packages); the machine's own hooks
   and functions are its extension points.
 
-## 3. Timed moves (proposal, not decided)
+## 3. Timed moves (the user, 2026-11-25)
 
-Proposed by the session that designed the delayed jobs, 2026-11-25; they live in leyyo/delayed-mono
-(`docs/design.md` sections 4 and 5; todo delayed-7, `@leyyo/delayed-entity`, and delayed-2):
+A state may say what happens when a document stays in it too long ("not approved in 3 days").
+The delayed jobs of leyyo/delayed-mono carry it (its `docs/design.md` section 5,
+`workspaces/entity/README.md`).
 
-- `flow-fsm` stays pure: a state may declare a timeout as data only (`after: 'P3D'`, `to:
-'expired'`); the core schedules nothing.
-- `flow-entity` makes a deferred job tied to the record (`onDelete: 'cascade'`) when the record
-  enters the state and cancels it when the record leaves it. The job runs the move with the
-  record's revision, so a record that moved on makes it a no-op, not an error.
-- The waits of the engine (`wait 3 hours`, `wait until ...`) are deferred jobs tied to the flow
-  run's record too, never a timer or a queue of flow-mono's own.
-
-What flow-mono needs from the job contract, already written into delayed-7 and delayed-2: the
-expected state (or revision) carried by the job, and a skip told with its reason (a result and a
-hook). The deadlines of a saga run and of a waiting step (flow-28, flow-29) use the same jobs.
-`@leyyo/delayed` is written (2026-11-25): `delayedJobs.schedule` / `reschedule` / `cancel`, a job
-class with `findSkipReason(ctx)` (where `flow-entity` checks that the record is still in the
-state), and `delayedJobs.hook({ finished })`, which tells a skip with its reason.
+- **In `flow-fsm`, data only:** a state declares `timeout: { after, to?, action?, trigger? }`; the
+  machine schedules nothing. `after` is an ISO 8601 duration (`P3D`, `PT4H`), or a function of the
+  document for a time that depends on it (one day for a VIP, three for the others).
+- **What a timeout does,** at least one of:
+  - `to`: moves to a state, through that move's guard, hooks and action like any move (`expired`);
+  - `action`: changes the document without moving (`doc.expired = true`), saved with the
+    record's revision like a move;
+  - `trigger`: starts a flow or sends an event after the record is saved (send an email, add a
+    record elsewhere). A side effect never runs inside the move (section 2); it goes through the
+    outbox of the save, so a move that is not saved sends nothing.
+- **Scheduling is `flow-entity`'s:** when the record enters the state it schedules an
+  `EntityDelayedJob` of `@leyyo/delayed-entity`, tied to the record with
+  `recordTies.of(Entity, id, { field: 'status', values: [state] })`; when the record leaves the
+  state the job is cancelled. Right before the job runs the record is read past the cache; one that
+  left the state is skipped (`record-moved-on`; also `record-changed`, `record-trashed`,
+  `record-removed`), so a move by a person or by another pod at the same moment makes the timeout
+  a no-op, not an error. `delayedJobs.hook({ finished })` hears the skip with its reason.
+- **Once per entry:** a timeout fires once each time the document enters the state; entering it
+  again schedules it again.
+- The waits of the engine (`wait 3 hours`, `wait until ...`) and the deadlines of a saga run and of
+  a waiting step (flow-28, flow-29) are delayed jobs tied to the run's record the same way, never a
+  timer or a queue of flow-mono's own.
 
 ## 4. The flow engine (analysis of the draft, 2026-11-25)
 
 A second draft describes a visual flow platform (Node-RED canvas, Camunda-like gates, BullMQ,
 PostgreSQL, a front end, a `hub` SDK, a rule engine, i18n templates, export/import, ERP layers). The
-split proposed for it, not decided:
+split, decided by the user on 2026-11-25:
 
 - **leyyo builds the engine as a library:** the blueprint (nodes, ports, edges) as types, the
   runner, the connector contract (`execute`, `listen`), the gates (if/switch, foreach, while with
   limits, retry, delay, merge `any`/`all`, wait for a signal), the error port, export/import with a
-  preflight check. Front-end agnostic: no canvas.
-- **The application builds what is drawn and what is its business:** the editor, an inbox of
+  preflight check. Front-end agnostic: no canvas. Driver agnostic: every store, index and timer is
+  an attached part (section 4.1) given as a contract with an in-memory implementation; which
+  database holds the flows and the runs is chosen and attached by the application.
+- **The application builds what is drawn, what is stored where, and what is its business:** the
+  editor, the attaching of the stores to its databases, an inbox of
   approvals, staging of changes waiting for approval, and business layers (sequences, a document
   vault, merging customers) belong to the application built on the engine, never to leyyo; the
   engine gives them the types, the descriptors and the hooks they need.
@@ -134,12 +145,12 @@ delay, retry) describe themselves the same way, so an editor lists them like any
 
 State and time are attached too; the engine and its logic nodes never keep them themselves:
 
-| Part         | Does                                                                                                    | Attached by default / in production         |
-| ------------ | ------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| run store    | the record of a run: node outputs, gate counters, loop cursors, waiting signals, its lease and revision | memory / `@leyyo/flow-entity`               |
-| delayer      | delays, `delayMs` of a while, timeouts, deadlines                                                       | in process / leyyo/delayed-mono (delayed-7) |
-| signal index | the run waiting for a `correlationKey`                                                                  | a query of the run store                    |
-| queue        | spreads steps over pods                                                                                 | in process / leyyo/queue-mono               |
+| Part         | Does                                                                                                    | Attached by default / in production                        |
+| ------------ | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| run store    | the record of a run: node outputs, gate counters, loop cursors, waiting signals, its lease and revision | memory / `@leyyo/flow-entity`                              |
+| delayer      | delays, `delayMs` of a while, timeouts, deadlines                                                       | in process / `@leyyo/delayed-entity` of leyyo/delayed-mono |
+| signal index | the run waiting for a `correlationKey`                                                                  | a query of the run store                                   |
+| queue        | spreads steps over pods                                                                                 | in process / leyyo/queue-mono                              |
 
 A run is one record: a node never gets a store of its own, it reads and writes its share through
 the step's context (`ctx.state`), and the whole run is written once per step with its revision.
@@ -174,6 +185,116 @@ so blueprints are kept with their versions; yet the engine does not own where:
   `sub`) passes to the callee, which never runs in another tenant.
 - **Export and import:** the manifest of an export lists the flows a flow calls, and the preflight
   check of an import looks for them like for connectors.
+
+### 4.3 Human tasks (the user, 2026-11-25)
+
+A human task is one kind of node, not a connector type per form: it waits like a node waiting for
+a signal, and the signal comes from a person.
+
+- **Form:** a JSON Schema derived from a DTO (section 4.1), with optional look hints (the order of
+  the fields, a widget, the labels). leyyo gives the schema and checks the data; it draws nothing.
+- **Buttons:** a list of actions (`approve`, `reject`, `ask-info`, `delegate`, ...). Every button is
+  an output port of its own, so each one leads the flow somewhere else; two buttons going the same
+  way are two edges to one node. A button may require fields of its own (a reason to reject) and
+  ask for a confirmation.
+- **At least two buttons** (the user, 2026-11-25): a task with one button is a notification, which
+  is a connector (an email, a message), not a task. A task that collects data has two as well, one
+  to send it and one for "I don't want to fill this in". A task with fewer is refused when the
+  flow is published.
+- **Fixed ports on every task:** `timeout` (the deadline passed and no automatic action was set),
+  `cancelled` (the run or the task was cancelled) and `error`.
+- **Remind me later** keeps the task waiting and moves its reminder with the delayer; it is no port
+  unless the button asks for one (to tell a manager, say).
+- **Every port is connected** or ends the flow on purpose; a free port stops the publishing, and so
+  does an edge to a button that a new version removed.
+- **Output of a port:** who pressed it, when, the form's data and the button's own fields; the next
+  nodes read them (`node_X.data.reason`).
+- **Assignment:** a user, a role, a group or an expression over `$ctx` and earlier outputs; a task
+  is claimed, released and delegated; a rule may forbid the requester to approve (four eyes).
+- **Several people on one task** (N of M, all, the first): the ports come from the result
+  (`approved`, `rejected`, `timeout`), decided by a rule (one refusal is enough, a majority).
+- **Deadlines:** a due date, reminders, escalation and an automatic action when it passes, through
+  the delayer; on a business calendar when one is attached.
+- **Completing:** `flowTasks.complete(taskId, action, data)` checks the caller's right and the data
+  against the schema; completing twice is a `ConflictError`; who did what goes to the history.
+- **Inbox:** "the tasks of this user" is a query of an attached task index; the application draws
+  the inbox.
+
+**Port kinds.** Every port has a kind, a literal like a log level; a user interface colours it by
+its kind, so red means the same in every flow. leyyo carries the kind and draws nothing; a port may
+give a colour hint, the kind decides by default.
+
+| Kind       | Default colour | Ports                                                 |
+| ---------- | -------------- | ----------------------------------------------------- |
+| `positive` | green          | approve, payment received                             |
+| `negative` | red            | reject, cancel                                        |
+| `neutral`  | grey           | delegate, ask for information, `default`, `cancelled` |
+| `warning`  | orange         | `timeout`, remind me later when it has a port         |
+| `error`    | dark red       | `error`                                               |
+
+A button without a kind is `neutral`. The kinds also count the runs that end badly (metrics) and
+let a simulation try every negative port (section 4.4). Every node has at least one port besides
+`error`.
+
+### 4.4 Simulation (the user, 2026-11-25)
+
+`flowEngine.simulate(blueprint, { input, samples, scenario })` runs a flow without its side
+effects, to try it while it is built and to test it later.
+
+- **Isolated:** a run store in memory; nothing is written, no queue and no real delayed job.
+- **Samples per node:** a map from a node id to named samples; a sample gives an `output`, a `port`
+  to leave by (`error`, `approve`), an `error` (its name and params), or a list consumed one per
+  turn of a loop. A scenario picks a sample for each node ("vip approved", "email fails").
+- **What runs for real:** a connector declares `sideEffects`; one with side effects (email, SMS,
+  HTTP) never runs in a simulation, its output comes from the sample; pure nodes (transforms and
+  logic) run. A node without a sample takes the `examples` of its output schema, else fails with
+  a clear "no sample" error.
+- **Virtual time:** delays, timeouts and deadlines pass at once; human tasks and signals are
+  answered by samples (a button and its data).
+- **Secrets** of `$config` are never resolved; placeholders stand in their place.
+- **Trace:** every step with its input (templates resolved), its output, the port taken and the
+  state change; the nodes never reached; samples that do not fit their schema.
+- **Samples are kept with the draft** of the flow; an export takes them only when asked, cleaned of
+  personal data like the rest.
+- **A test:** the same samples give the same trace, so a scenario's trace is asserted in CI; the
+  port kinds can make scenarios on their own (every negative port once).
+- **Called flows** answer from a sample, or are simulated with their own samples when asked.
+
+### 4.5 Transforming values (the user, 2026-11-25)
+
+A ladder, from the simplest; most flows need the first two. A switch chooses a port by a value
+(routing, among the logic nodes); these choose a value (transforming).
+
+1. **Lookup:** a key-to-value table with a default (a country to a tax rate). The table lives in
+   the node, or is a named, versioned resource (`velo.tax.Rates@2`) that several flows use and that
+   changes without touching them.
+2. **Decision table:** when a map is not enough. Rows with conditions on several inputs and one or
+   more outputs; the hit policy is first, unique (more than one match is an error) or all. The
+   conditions use the filter operators of `pag` (`eq`, `in`, `between`, `starts`, ...), the
+   language of the rule editor too. A table is data: checked by a schema, tried by a simulation,
+   versioned.
+3. **Expression:** a safe expression language without `eval` to combine and compute fields (a
+   JSONata-like one; which is still to choose).
+4. **Code:** a function the developer writes is a transform connector (`sideEffects: false`, its
+   input and output from DTOs), kept in the repository, reviewed and tested, and listed by an
+   editor like any node. Code typed into a blueprint and kept in a database would be remote code
+   execution: whoever reaches the editor runs code on the server, reaches other tenants and the
+   secrets, and can block a pod with a loop; `node:vm` is no security boundary. An optional package,
+   `@leyyo/flow-code`, off by default, may run such code truly isolated (QuickJS in WebAssembly, with
+   time and memory limits, no network or files, input in and output out), switched on by the
+   application and limited to a permission (the user, 2026-11-25).
+
+### 4.6 Names (the user, 2026-11-25)
+
+Names are optional wherever a person would otherwise have to invent one; a missing name is made
+from its kind and a counter of its container: `node-1`, `node-2` in a blueprint, `flow-1` in a
+blueprint store, `event-1` in a machine. A made name is kept with the definition, never renumbered
+and never given again after its thing is deleted, since edges, samples, runs and calls refer to
+it; a person may rename it once in a draft, and a published version keeps its names.
+
+The moves of `flow-fsm` may have optional event names (`approve: { draft: 'active', review:
+'published' }`, then `send('approve')`), added beside the matrix without changing it; a move
+without one is reached by its target state as today.
 
 ## 5. Sagas (`@leyyo/flow-saga`)
 
@@ -312,7 +433,7 @@ first driver because:
   outbox in the transaction of its state.
 
 Most sagas of the platform are a few commands that answer within seconds; the entity store and
-the outbox the services have already cover them. A Temporal driver (`@leyyo/saga-temporal`) comes
+the outbox the services have already cover them. A Temporal driver (`@leyyo/flow-saga-temporal`) comes
 when long-running processes are needed (flow-31); the step definitions (`run` / `compensate` as
 commands) stay the same, the driver keeps the state and the recovery in Temporal instead.
 

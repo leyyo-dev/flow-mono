@@ -231,6 +231,20 @@ describe('extend', () => {
 });
 
 describe('JSON', () => {
+  test('[flow-t45] JSON whose defaults are not an object of hook names is a developer error', () => {
+    const json = {
+      name: 'velo.test.BadDefaults',
+      states: ['a', 'b'],
+      initial: 'a',
+      defaults: 'audit',
+      transitions: { a: { b: true } },
+    } as unknown as StateMachineJson;
+    assert.throws(
+      () => stateMachines.fromJson(json),
+      (e: unknown) => (e as DeveloperError).params['problem'] === 'defaults is not an object',
+    );
+  });
+
   test('[flow-t13] toJSON keeps the spec without functions and fromJson makes it again', async () => {
     const json = JSON.parse(JSON.stringify(bikeMachine)) as StateMachineJson;
     assert.deepEqual(json.transitions['in-repair'], { available: { action: 'charge' } });

@@ -304,13 +304,7 @@ class StateMachinesImpl implements StateMachines {
     const guards = this._pool(name, 'guards', raw.guards);
     const actions = this._pool(name, 'actions', raw.actions);
     const hooks = this._pool(name, 'hooks', raw.hooks);
-    const defaults = (raw.defaults ?? {}) as MachineDefaults;
-    for (const key of ['before', 'after'] as const) {
-      const hook = defaults[key];
-      if (hook !== undefined && !Object.hasOwn(hooks, hook)) {
-        this._fail(name, `the default ${key} hook ${hook} is not in hooks`);
-      }
-    }
+    const defaults = this._checkDefaults(name, raw.defaults, hooks);
     const transitions = raw.transitions as LooseRules;
     const known = new Set(states);
     for (const [from, targets] of Object.entries(transitions)) {
@@ -339,6 +333,27 @@ class StateMachinesImpl implements StateMachines {
       hooks,
       clone: clone as (doc: unknown) => unknown,
     });
+  }
+
+  private _checkDefaults(
+    machine: string,
+    raw: unknown,
+    hooks: Readonly<Record<string, LooseFn>>,
+  ): MachineDefaults {
+    const defaults = raw ?? {};
+    if (!this._isRecord(defaults)) {
+      this._fail(machine, 'defaults is not an object');
+    }
+    for (const [key, hook] of Object.entries(defaults)) {
+      if (key !== 'before' && key !== 'after') {
+        this._fail(machine, `defaults has the unknown key ${key}`);
+      }
+      if (hook !== undefined && (typeof hook !== 'string' || !Object.hasOwn(hooks, hook))) {
+        const shown = typeof hook === 'string' ? hook : typeof hook;
+        this._fail(machine, `the default ${key} hook ${shown} is not in hooks`);
+      }
+    }
+    return defaults;
   }
 
   private _checkStates(machine: string, states: unknown): string[] {

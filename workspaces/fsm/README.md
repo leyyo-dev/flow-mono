@@ -18,10 +18,13 @@ State machines: the states of a document and the moves between them, with named 
 hooks. A machine keeps no document; the caller reads it, asks for a move and saves the result.
 
 ```ts
+import { defineNamespace } from '@leyyo/core';
 import { stateMachines } from '@leyyo/flow-fsm';
 
+const FQN = defineNamespace('velo.rental');
+
 const bikeMachine = stateMachines.define<BikeState, RentalBike>()({
-  name: 'velo.rental.BikeState',
+  name: FQN.of('BikeState'),
   states: BikeStateItems,
   initial: 'available',
   guards: { isCharged: ({ doc }) => doc.batteryPercent >= 20 },
