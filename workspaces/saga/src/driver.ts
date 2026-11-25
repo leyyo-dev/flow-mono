@@ -87,6 +87,12 @@ export interface SagaDriver {
   drive<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>>;
 }
 
+/** One turn of the driving loop: the run as written, and whether it ended. */
+interface LoopStep<D> {
+  readonly run: SagaRunRecord<D>;
+  readonly isDone: boolean;
+}
+
 class SagaDriverImpl implements SagaDriver {
   /** The runs this process drives now. */
   private readonly _driving = new Set<string>();
@@ -116,81 +122,113 @@ class SagaDriverImpl implements SagaDriver {
   }
 
   private async _loop<D>(plan: SagaPlan<D>, start: SagaRunRecord<D>): Promise<SagaRunRecord<D>> {
+    const refused = await this._refuseChangedSteps(plan, start);
+    if (refused !== undefined) {
+      return refused;
+    }
     let run = start;
-    const names = plan.steps.map((s) => s.name);
-    if (run.steps.join(',') !== names.join(',')) {
-      const error = new DeveloperError(
-        'leyyo.flow.saga.steps-changed',
-        `The steps of the saga ${plan.fqn} changed while a run of it was not finished`,
-        {
-          saga: plan.fqn,
-          id: run.id,
-          stored: run.steps,
-          defined: names,
-          hint: 'A run keeps the index of its step; another list of steps would run or undo the wrong one.',
-          fix: 'Keep the steps of a saga while runs of it are open; for a new flow define a saga with a new FQN and let the old one finish.',
-        },
-      );
-      log.error('saga run cannot go on', error, { saga: plan.fqn, id: run.id });
-      return this._finish(plan, run, 'failed', { compensationError: errorOf(error) });
-    }
     for (;;) {
-      if (run.status === 'running') {
-        const index = run.step;
-        const step = plan.steps[index];
-        if (step === undefined) {
-          return this._finish(plan, run, 'completed', {});
-        }
-        const outcome = await this._call(plan, run, step, 'run');
-        run = outcome.run;
-        if (outcome.ok) {
-          run = await this._write(run, {
-            step: index + 1,
-            attempts: 0,
-            results: { ...run.results, [step.name]: outcome.result },
-          });
-          continue;
-        }
-        const error = errorOf(outcome.error, step.name);
-        log.warn('saga step failed; the completed steps are undone', {
-          saga: plan.fqn,
-          id: run.id,
-          step: step.name,
-          error: error.name,
-          isRuntime: outcome.isRuntime,
-        });
-        // A refused step did nothing; one that failed at runtime may have done its work.
-        run = await this._write(run, {
-          status: 'compensating',
-          step: outcome.isRuntime ? index : index - 1,
-          attempts: 0,
-          error,
-        });
-      } else if (run.status === 'compensating') {
-        let index = run.step;
-        while (index >= 0 && plan.steps[index]?.compensate === undefined) {
-          index--;
-        }
-        const step = plan.steps[index];
-        if (step === undefined) {
-          return this._finish(plan, run, 'compensated', {});
-        }
-        const outcome = await this._call(plan, run, step, 'compensate');
-        run = outcome.run;
-        if (!outcome.ok) {
-          const error = errorOf(outcome.error, step.name);
-          log.error('saga compensation failed; the run needs a person', outcome.error, {
-            saga: plan.fqn,
-            id: run.id,
-            step: step.name,
-          });
-          return this._finish(plan, run, 'failed', { compensationError: error });
-        }
-        run = await this._write(run, { step: index - 1, attempts: 0 });
-      } else {
-        return run;
+      const next =
+        run.status === 'running'
+          ? await this._runStep(plan, run)
+          : run.status === 'compensating'
+            ? await this._undoStep(plan, run)
+            : { run, isDone: true };
+      if (next.isDone) {
+        return next.run;
       }
+      run = next.run;
     }
+  }
+
+  /** Fails a run whose saga has other steps now; `undefined` when the steps are the same. */
+  private async _refuseChangedSteps<D>(
+    plan: SagaPlan<D>,
+    run: SagaRunRecord<D>,
+  ): Promise<SagaRunRecord<D> | undefined> {
+    const names = plan.steps.map((s) => s.name);
+    if (run.steps.join(',') === names.join(',')) {
+      return undefined;
+    }
+    const error = new DeveloperError(
+      'leyyo.flow.saga.steps-changed',
+      `The steps of the saga ${plan.fqn} changed while a run of it was not finished`,
+      {
+        saga: plan.fqn,
+        id: run.id,
+        stored: run.steps,
+        defined: names,
+        hint: 'A run keeps the index of its step; another list of steps would run or undo the wrong one.',
+        fix: 'Keep the steps of a saga while runs of it are open; for a new flow define a saga with a new FQN and let the old one finish.',
+      },
+    );
+    log.error('saga run cannot go on', error, { saga: plan.fqn, id: run.id });
+    return this._finish(plan, run, 'failed', { compensationError: errorOf(error) });
+  }
+
+  /** Runs the next step of a running run; a failure turns the run to compensating. */
+  private async _runStep<D>(plan: SagaPlan<D>, start: SagaRunRecord<D>): Promise<LoopStep<D>> {
+    const index = start.step;
+    const step = plan.steps[index];
+    if (step === undefined) {
+      return { run: await this._finish(plan, start, 'completed', {}), isDone: true };
+    }
+    const outcome = await this._call(plan, start, step, 'run');
+    const run = outcome.run;
+    if (outcome.ok) {
+      return {
+        run: await this._write(run, {
+          step: index + 1,
+          attempts: 0,
+          results: { ...run.results, [step.name]: outcome.result },
+        }),
+        isDone: false,
+      };
+    }
+    const error = errorOf(outcome.error, step.name);
+    log.warn('saga step failed; the completed steps are undone', {
+      saga: plan.fqn,
+      id: run.id,
+      step: step.name,
+      error: error.name,
+      isRuntime: outcome.isRuntime,
+    });
+    // A refused step did nothing; one that failed at runtime may have done its work.
+    return {
+      run: await this._write(run, {
+        status: 'compensating',
+        step: outcome.isRuntime ? index : index - 1,
+        attempts: 0,
+        error,
+      }),
+      isDone: false,
+    };
+  }
+
+  /** Undoes the next completed step of a compensating run, last first. */
+  private async _undoStep<D>(plan: SagaPlan<D>, start: SagaRunRecord<D>): Promise<LoopStep<D>> {
+    let index = start.step;
+    while (index >= 0 && plan.steps[index]?.compensate === undefined) {
+      index--;
+    }
+    const step = plan.steps[index];
+    if (step === undefined) {
+      return { run: await this._finish(plan, start, 'compensated', {}), isDone: true };
+    }
+    const outcome = await this._call(plan, start, step, 'compensate');
+    if (!outcome.ok) {
+      const error = errorOf(outcome.error, step.name);
+      log.error('saga compensation failed; the run needs a person', outcome.error, {
+        saga: plan.fqn,
+        id: outcome.run.id,
+        step: step.name,
+      });
+      return {
+        run: await this._finish(plan, outcome.run, 'failed', { compensationError: error }),
+        isDone: true,
+      };
+    }
+    return { run: await this._write(outcome.run, { step: index - 1, attempts: 0 }), isDone: false };
   }
 
   /** Calls a step or its compensation, with its tries; renews the lease before every try. */

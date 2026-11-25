@@ -378,3 +378,116 @@ describe('events', () => {
     assert.equal(result.to, 'rented');
   });
 });
+
+describe('timeouts', () => {
+  interface Approval {
+    id: string;
+    isVip: boolean;
+    isExpired?: boolean;
+  }
+  type ApprovalState = 'awaiting' | 'approved' | 'expired';
+  const approvalMachine = stateMachines.define<ApprovalState, Approval>()({
+    name: 'velo.shop.Approval',
+    states: ['awaiting', 'approved', 'expired'],
+    initial: 'awaiting',
+    actions: {
+      markExpired: ({ doc }) => {
+        doc.isExpired = true;
+      },
+    },
+    transitions: { awaiting: { approved: true, expired: { action: 'markExpired' } } },
+    timeouts: {
+      awaiting: {
+        after: ({ isVip }) => (isVip ? 'P1D' : 'P3D'),
+        to: 'expired',
+        trigger: 'velo.shop.approval-expired',
+      },
+      approved: { after: 'PT2H30M', action: 'markExpired' },
+    },
+  });
+  const approval = (isVip = false): Approval => ({ id: 'a1', isVip });
+
+  test('[flow-t52] findTimeout gives the delay of the state for the document, or undefined', () => {
+    assert.equal(approvalMachine.findTimeout('awaiting', approval(true))?.delayMs, 86_400_000);
+    assert.deepEqual(approvalMachine.findTimeout('awaiting', approval()), {
+      delayMs: 259_200_000,
+      to: 'expired',
+      trigger: 'velo.shop.approval-expired',
+    });
+    assert.equal(approvalMachine.findTimeout('approved', approval())?.delayMs, 9_000_000);
+    assert.equal(approvalMachine.findTimeout('expired', approval()), undefined);
+  });
+
+  test('[flow-t53] fireTimeout makes the move with its action, or the action alone, and names the trigger', async () => {
+    const moved = await approvalMachine.fireTimeout({ state: 'awaiting', doc: approval() });
+    assert.deepEqual(moved, {
+      from: 'awaiting',
+      to: 'expired',
+      doc: { id: 'a1', isVip: false, isExpired: true },
+      trigger: 'velo.shop.approval-expired',
+    });
+    const stayed = await approvalMachine.fireTimeout({ state: 'approved', doc: approval() });
+    assert.deepEqual(
+      [stayed.to, stayed.doc.isExpired, stayed.trigger],
+      ['approved', true, undefined],
+    );
+    const error = await testTool.rejectionOf(
+      approvalMachine.fireTimeout({ state: 'expired', doc: approval() }),
+    );
+    assert.equal((error as DeveloperError).code, 'leyyo.flow.fsm.no-timeout');
+  });
+
+  test('[flow-t54] a timeout without a duration, a move or a known action is a developer error', () => {
+    const define = (timeouts: unknown) => () =>
+      stateMachines.define<'a' | 'b', object>()({
+        name: 'velo.test.BadTimeout',
+        states: ['a', 'b'],
+        initial: 'a',
+        transitions: { a: { b: true } },
+        timeouts: timeouts as never,
+      });
+    const problem = (e: unknown) => String((e as DeveloperError).params['problem']);
+    assert.throws(define({ a: { after: 'P1M', to: 'b' } }), (e) => problem(e).includes('ISO 8601'));
+    assert.throws(define({ b: { after: 'P1D', to: 'a' } }), (e) =>
+      problem(e).includes('not a move'),
+    );
+    assert.throws(define({ a: { after: 'P1D' } }), (e) => problem(e).includes('none of to'));
+    assert.throws(define({ a: { after: 'P1D', trigger: 'leyyo.x' } }), (e) =>
+      problem(e).includes('not a topic'),
+    );
+  });
+
+  test('[flow-t55] a timeout given by a function has no JSON form', () => {
+    assert.throws(
+      () => approvalMachine.toJSON(),
+      (e: unknown) => (e as DeveloperError).code === 'leyyo.flow.fsm.not-serializable',
+    );
+  });
+
+  test('[flow-t56] timeouts with durations go into the JSON and come back', async () => {
+    const plain = approvalMachine.extend()({
+      name: 'velo.shop.PlainApproval',
+      timeouts: { awaiting: { after: 'P2D', to: 'expired' }, approved: false },
+    });
+    const json = JSON.parse(JSON.stringify(plain)) as StateMachineJson;
+    assert.deepEqual(json.timeouts, { awaiting: { after: 'P2D', to: 'expired' } });
+    const restored = stateMachines.fromJson<ApprovalState, Approval>(json, {
+      actions: { markExpired: () => undefined },
+    });
+    assert.equal(restored.findTimeout('awaiting', approval())?.delayMs, 172_800_000);
+    assert.equal(restored.findTimeout('approved', approval()), undefined);
+    const fired = await restored.fireTimeout({ state: 'awaiting', doc: approval() });
+    assert.equal(fired.to, 'expired');
+  });
+
+  test('[flow-t57] a function that gives no positive duration fails when asked', () => {
+    const odd = approvalMachine.extend()({
+      name: 'velo.shop.OddApproval',
+      timeouts: { awaiting: { after: () => 0, to: 'expired' } },
+    });
+    assert.throws(
+      () => odd.findTimeout('awaiting', approval()),
+      (e: unknown) => (e as DeveloperError).code === 'leyyo.flow.fsm.invalid-timeout',
+    );
+  });
+});

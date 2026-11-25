@@ -6,6 +6,7 @@ export { TransitionRefusedError } from './errors/transition-refused.error.ts';
 export { stateMachines } from './state-machines.ts';
 export type {
   DeepReadonly,
+  DueTimeout,
   EventInput,
   EventMoves,
   MachineDefaults,
@@ -13,9 +14,12 @@ export type {
   MachineFunctions,
   MachineJsonFunctions,
   MachineSpec,
+  MachineTimeouts,
   StateMachine,
   StateMachineJson,
   StateMachines,
+  StateTimeout,
+  TimeoutResult,
   TransitionAction,
   TransitionContext,
   TransitionGuard,

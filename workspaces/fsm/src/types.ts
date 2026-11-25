@@ -77,6 +77,40 @@ export type EventMoves<S extends string> = {
   readonly [F in S]?: Exclude<S, F>;
 };
 
+/**
+ * What happens when a document stays in a state too long. `after` is an ISO 8601 duration of
+ * weeks, days, hours, minutes and seconds (`P3D`, `PT4H30M`), or a function of the document that
+ * gives one (or milliseconds). At least one of `to`, `action` and `trigger`:
+ * `to` makes that move of the matrix (its guard and functions run); `action` changes the document
+ * without a move; `trigger` names an event topic sent after the change is saved.
+ */
+export interface StateTimeout<S extends string, D, A extends string> {
+  readonly after: string | ((doc: DeepReadonly<D>) => string | number);
+  readonly to?: S;
+  readonly action?: A;
+  readonly trigger?: string;
+}
+
+/** The timeouts of the states that have one. */
+export type MachineTimeouts<S extends string, D, A extends string> = {
+  readonly [F in S]?: StateTimeout<Exclude<S, F>, D, A>;
+};
+
+/** A timeout of a state, made concrete for one document. */
+export interface DueTimeout<S extends string> {
+  /** After how long it fires, from when the document entered the state. */
+  readonly delayMs: number;
+  readonly to?: S;
+  readonly action?: string;
+  readonly trigger?: string;
+}
+
+/** What a fired timeout did: the caller saves `to` and `doc`, then sends `trigger`. */
+export interface TimeoutResult<S extends string, D> extends TransitionResult<S, D> {
+  /** The topic of the event to send after the save, when the timeout has one. */
+  readonly trigger?: string;
+}
+
 /** The hooks that run on every move of a machine. */
 export interface MachineDefaults<H extends string = string> {
   /** Runs first, before the `before` hook of the move. */
@@ -122,6 +156,8 @@ export interface MachineSpec<
   readonly transitions: TransitionMatrix<NoInfer<S>, NoInfer<G>, NoInfer<A>, NoInfer<H>>;
   /** Optional names for moves, for `send`; a move without one is reached by its target state. */
   readonly events?: Readonly<Record<V, EventMoves<NoInfer<S>>>>;
+  /** What happens to a document that stays in a state too long. */
+  readonly timeouts?: MachineTimeouts<NoInfer<S>, D, NoInfer<A>>;
   /**
    * Copies the document into the draft that the action changes; `structuredClone` by default,
    * which keeps plain data only (no class instances, no functions).
@@ -171,6 +207,11 @@ export interface MachineExtension<
   readonly events?: Readonly<
     Record<V2, { readonly [F in NoInfer<S | E>]?: Exclude<NoInfer<S | E>, F> | false }>
   >;
+  /** Timeouts added or changed by state; `false` removes the timeout of a state. */
+  readonly timeouts?: {
+    readonly [F in NoInfer<S | E>]?:
+      StateTimeout<Exclude<NoInfer<S | E>, F>, D, NoInfer<A | A2>> | false;
+  };
   /** The copy of the document, when it changes. */
   readonly clone?: (doc: D) => D;
 }
@@ -226,6 +267,10 @@ export interface StateMachineJson {
   readonly transitions: Readonly<Record<string, Readonly<Record<string, true | TransitionRule>>>>;
   /** The event names of moves, by the state they start from. */
   readonly events?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /** The timeouts by state, `after` always a duration here. */
+  readonly timeouts?: Readonly<
+    Record<string, { after: string; to?: string; action?: string; trigger?: string }>
+  >;
 }
 
 /**
@@ -269,6 +314,19 @@ export interface StateMachine<
    * @throws {TransitionRefusedError} when the guard of the move said no.
    */
   send(input: EventInput<S, V, D>): Promise<TransitionResult<S, D>>;
+  /** The timeout of `state` for this document, or `undefined` when the state has none. */
+  findTimeout(state: S, doc: D): DueTimeout<S> | undefined;
+  /**
+   * Fires the timeout of `state`: its move (like `transition`), or its action on a copy without a
+   * move; the result names the trigger to send after the save.
+   * @throws {DeveloperError} `leyyo.flow.fsm.no-timeout` when the state has none.
+   * @throws {TransitionRefusedError} when the guard of its move said no.
+   */
+  fireTimeout(input: {
+    readonly state: S;
+    readonly doc: D;
+    readonly payload?: unknown;
+  }): Promise<TimeoutResult<S, D>>;
   /**
    * A new machine with more states, more functions and changed moves; this machine stays as it
    * is. Called as `machine.extend<NewDoc>()({ ... })`, so the new names are inferred.
@@ -282,7 +340,11 @@ export interface StateMachine<
   >(
     spec: MachineExtension<S, E, D2, G, A, H, G2, A2, H2, V2>,
   ) => StateMachine<S | E, D2, G | G2, A | A2, H | H2, V | V2>;
-  /** The machine without its functions, for `stateMachines.fromJson`. */
+  /**
+   * The machine without its functions, for `stateMachines.fromJson`.
+   * @throws {DeveloperError} `leyyo.flow.fsm.not-serializable` when a timeout's `after` is a
+   * function.
+   */
   toJSON(): StateMachineJson;
 }
 

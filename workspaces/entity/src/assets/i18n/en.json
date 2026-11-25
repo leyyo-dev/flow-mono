@@ -1,0 +1,5 @@
+{
+  "leyyo.flow.entity.error": {
+    "StateChangeDeniedError": "The {{field}} of {{entity}} {{id}} changes only through its state machine"
+  }
+}

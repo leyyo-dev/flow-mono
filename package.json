@@ -23,7 +23,8 @@
   "type": "module",
   "workspaces": [
     "workspaces/fsm",
-    "workspaces/saga"
+    "workspaces/saga",
+    "workspaces/entity"
   ],
   "engines": {
     "node": ">=24"

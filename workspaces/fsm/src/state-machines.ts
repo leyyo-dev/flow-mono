@@ -1,9 +1,12 @@
+import { DeveloperError } from '@leyyo/core';
 import { definitionCheck } from './definition-check.ts';
 import { EventNotAllowedError } from './errors/event-not-allowed.error.ts';
 import { TransitionNotAllowedError } from './errors/transition-not-allowed.error.ts';
 import { TransitionRefusedError } from './errors/transition-refused.error.ts';
-import type { Definition, LooseEvents, LooseFn } from './internal.types.ts';
+import { isoDuration } from './iso-duration.ts';
+import type { Definition, LooseEvents, LooseFn, LooseTimeout } from './internal.types.ts';
 import type {
+  DueTimeout,
   EventInput,
   MachineExtension,
   MachineJsonFunctions,
@@ -13,6 +16,7 @@ import type {
   StateMachines,
   TransitionInput,
   TransitionResult,
+  TimeoutResult,
   TransitionRule,
 } from './types.ts';
 
@@ -97,6 +101,58 @@ class StateMachineImpl<
     return this.transition({ from, to: to as S, doc: input.doc, payload: input.payload });
   }
 
+  findTimeout(state: S, doc: D): DueTimeout<S> | undefined {
+    const timeout = Object.hasOwn(this._def.timeouts, state)
+      ? this._def.timeouts[state]
+      : undefined;
+    if (timeout === undefined) {
+      return undefined;
+    }
+    const { to, action, trigger } = timeout;
+    return {
+      delayMs: this._delayOf(state, timeout, doc),
+      ...(to === undefined ? {} : { to: to as S }),
+      ...(action === undefined ? {} : { action }),
+      ...(trigger === undefined ? {} : { trigger }),
+    };
+  }
+
+  async fireTimeout(input: {
+    readonly state: S;
+    readonly doc: D;
+    readonly payload?: unknown;
+  }): Promise<TimeoutResult<S, D>> {
+    const { state, doc, payload } = input;
+    const timeout = Object.hasOwn(this._def.timeouts, state)
+      ? this._def.timeouts[state]
+      : undefined;
+    if (timeout === undefined) {
+      throw new DeveloperError('leyyo.flow.fsm.no-timeout', `The state ${state} has no timeout`, {
+        machine: this._def.name,
+        state,
+        hint: 'Only a state with a timeout in the spec of its machine can time out.',
+        fix: 'Ask findTimeout first, or add a timeout to the state.',
+      });
+    }
+    const trigger = timeout.trigger === undefined ? {} : { trigger: timeout.trigger };
+    if (timeout.to !== undefined) {
+      return {
+        ...(await this.transition({ from: state, to: timeout.to as S, doc, payload })),
+        ...trigger,
+      };
+    }
+    const draft = this._def.clone(doc);
+    const machine = this._def.name;
+    await this._call(this._def.actions, timeout.action, {
+      machine,
+      from: state,
+      to: state,
+      doc: draft,
+      payload,
+    });
+    return { from: state, to: state, doc: draft as D, ...trigger };
+  }
+
   extend<D2 extends D = D>(): <
     E extends string = never,
     G2 extends string = never,
@@ -139,6 +195,7 @@ class StateMachineImpl<
           defaults: { ...base.defaults, ...spec.defaults },
           transitions: definitionCheck.normalize(spec.name, transitions),
           events: this._mergeEvents(spec.events),
+          timeouts: this._mergeTimeouts(spec.timeouts),
           guards: { ...base.guards, ...spec.guards },
           actions: { ...base.actions, ...spec.actions },
           hooks: { ...base.hooks, ...spec.hooks },
@@ -149,7 +206,7 @@ class StateMachineImpl<
   }
 
   toJSON(): StateMachineJson {
-    const { name, states, initial, defaults, transitions, events } = this._def;
+    const { name, states, initial, defaults, transitions, events, timeouts } = this._def;
     const rules: Record<string, Record<string, true | TransitionRule>> = {};
     for (const [from, targets] of Object.entries(transitions)) {
       rules[from] = {};
@@ -166,7 +223,66 @@ class StateMachineImpl<
         : { defaults: { ...defaults } }),
       transitions: rules,
       ...(Object.keys(events).length === 0 ? {} : { events: structuredClone(events) }),
+      ...(Object.keys(timeouts).length === 0 ? {} : { timeouts: this._timeoutsJson(timeouts) }),
     };
+  }
+
+  /** The timeouts as JSON; a function in `after` has no JSON form. */
+  private _timeoutsJson(
+    timeouts: Readonly<Record<string, LooseTimeout>>,
+  ): Record<string, { after: string; to?: string; action?: string; trigger?: string }> {
+    const json: Record<string, { after: string; to?: string; action?: string; trigger?: string }> =
+      {};
+    for (const [state, timeout] of Object.entries(timeouts)) {
+      const { after } = timeout;
+      if (typeof after !== 'string') {
+        throw new DeveloperError(
+          'leyyo.flow.fsm.not-serializable',
+          `The timeout of ${state} in the machine ${this._def.name} has a function in after`,
+          {
+            machine: this._def.name,
+            state,
+            hint: 'A function has no JSON form, so the machine cannot be kept as JSON.',
+            fix: 'Give after as an ISO 8601 duration, or keep this machine in code.',
+          },
+        );
+      }
+      json[state] = { ...timeout, after };
+    }
+    return json;
+  }
+
+  /** The milliseconds of a timeout for this document. */
+  private _delayOf(state: string, timeout: LooseTimeout, doc: D): number {
+    const given = typeof timeout.after === 'string' ? timeout.after : timeout.after(doc);
+    const ms =
+      typeof given === 'number'
+        ? given
+        : typeof given === 'string'
+          ? isoDuration.toMs(given)
+          : undefined;
+    if (ms === undefined || !Number.isFinite(ms) || ms <= 0) {
+      throw new DeveloperError(
+        'leyyo.flow.fsm.invalid-timeout',
+        `The timeout of ${state} in the machine ${this._def.name} gave no positive duration`,
+        {
+          machine: this._def.name,
+          state,
+          hint: 'The function in after gives an ISO 8601 duration or milliseconds above zero.',
+          fix: "Return a duration such as 'P3D', or a number of milliseconds.",
+        },
+      );
+    }
+    return ms;
+  }
+
+  /** The timeouts of this machine with the changes of an extension; `false` drops one. */
+  private _mergeTimeouts(raw: unknown): Record<string, unknown> {
+    const merged: Record<string, unknown> = { ...this._def.timeouts };
+    for (const [state, timeout] of Object.entries((raw ?? {}) as Record<string, unknown>)) {
+      merged[state] = timeout;
+    }
+    return Object.fromEntries(Object.entries(merged).filter(([, t]) => t !== false));
   }
 
   /** The events of this machine with the changes of an extension; `false` drops a move. */
@@ -260,6 +376,7 @@ class StateMachinesImpl implements StateMachines {
         defaults: json.defaults ?? {},
         transitions,
         events: json.events,
+        timeouts: json.timeouts,
         guards: functions?.guards,
         actions: functions?.actions,
         hooks: functions?.hooks,

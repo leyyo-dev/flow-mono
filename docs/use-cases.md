@@ -108,6 +108,53 @@ events works by target states as before.
 
 **flow-u51** flow-t46, flow-t47, flow-t48, flow-t49, flow-t50
 
+## A reservation that lapses: timeouts (2026-11-25)
+
+**Situation.** A customer reserves a rental e-bike in the app. If nobody picks it up within two
+hours, the bike is free again, the customer's name is taken off it and the app tells the customer.
+A pick-up a minute before the time, or on another pod at the same moment, must not be undone.
+
+**In NestJS.** A cron job that scans for old reservations, or a timer in a queue; the check that
+the bike is still reserved, the revision and the event are the team's code.
+
+**What Leyyo offers.** The machine says it: `timeouts: { reserved: { after: 'PT2H', to:
+'available', trigger: 'velo.rental.reservation-lapsed' } }`. `after` may be a function of the
+document (one day for a VIP, three for others). `@leyyo/flow-entity` schedules a delayed job when
+the bike enters `reserved`; right before it runs, the job reads the bike, and a bike that is no
+longer reserved skips it (`record-moved-on`). Otherwise the move runs with its guard and action,
+and the trigger goes to the outbox with the save.
+
+**What it brings.**
+
+- No scanning job and no timer to keep: the timeout survives restarts and runs once across pods.
+- A pick-up that wins the race is never undone; the timeout finds the bike rented and does nothing.
+- A timeout may change the document without a move (`action`) or only send an event (`trigger`).
+
+**flow-u58** flow-t52, flow-t53, flow-t54, flow-t55, flow-t56, flow-t57
+
+## The state field of an entity: moves saved with the record (2026-11-25)
+
+**Situation.** The fleet keeps its bikes as records of an entity. A move must check its guard, run
+its action, write the bike with the revision it read and tell the other services, all at once; a
+`PATCH` that sets `state: 'rented'` must not skip the rules.
+
+**In NestJS.** A service method per move with a status check, a version column and an event
+publisher; nothing stops another endpoint from setting the status directly.
+
+**What Leyyo offers.** `entityMachines.bind(bikeMachine, { entity: RentalBike, field: 'state' })`,
+then `bikes.move(id, { to })` or `bikes.send(id, { event })`. The record is read, the machine runs,
+and the changed fields, the new state and the moved event are written in one write with the
+revision. `bikes.checkUpdate(next, current)` in the repository's `beforeUpdate` refuses a plain
+change of the field with `StateChangeDeniedError` (409).
+
+**What it brings.**
+
+- The rules of a status live in the machine and nowhere else; no endpoint can go around them.
+- The other services hear every move (`velo.rental.bike-state.moved`) exactly when it is saved.
+- Two pods moving the same bike: the second write fails with `RevisionConflictError`.
+
+**flow-u66** flow-t60, flow-t61, flow-t62, flow-t63, flow-t64, flow-t65
+
 ## Placing an order over stock, payment and shipping: a saga (2026-11-18)
 
 **Situation.** Placing an order touches three services: the stock service reserves the items, the

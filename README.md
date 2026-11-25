@@ -28,8 +28,9 @@ Workspaces (each versions on its own):
 
 - `workspaces/saga`: `@leyyo/flow-saga`, sagas with compensating steps, moved from leyyo/saga-mono (`x-be-component`).
 
-Planned: `@leyyo/flow-entity` (a machine on an entity's status field, the run store on entities),
-`@leyyo/flow` (the run of a process, shared by the sagas and the engine), `@leyyo/flow-types` (the
+- `workspaces/entity`: `@leyyo/flow-entity`, a machine on the state field of an entity, timed moves as delayed jobs (`x-be-component`).
+
+Planned: `@leyyo/flow` (the run of a process, shared by the sagas and the engine), `@leyyo/flow-types` (the
 blueprint and the connector descriptor) and `@leyyo/flow-engine` (the runner, the connector pool and
 the logic nodes); see `docs/design.md`.
 

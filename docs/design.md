@@ -11,7 +11,7 @@ import/export); what was kept and what changed is in section 2.
 | ----------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `workspaces/fsm`              | `@leyyo/flow-fsm`    | the state machine; depends only on `@leyyo/core`                                                                                                                                            |
 | `workspaces/saga`             | `@leyyo/flow-saga`   | sagas: steps as commands with compensations (section 5); moved from leyyo/saga-mono on 2026-11-25, where it was `@leyyo/saga`                                                               |
-| `workspaces/entity` (planned) | `@leyyo/flow-entity` | a machine tied to the status field of an entity of `@leyyo/entity`, timed moves (section 3); the run store and the blueprint store on the `@leyyo/entity` contract, which knows no database |
+| `workspaces/entity`           | `@leyyo/flow-entity` | a machine tied to the status field of an entity of `@leyyo/entity`, timed moves (section 3); the run store and the blueprint store on the `@leyyo/entity` contract, which knows no database |
 | `workspaces/base` (planned)   | `@leyyo/flow`        | the run of a process: its record, lease, recovery and deadlines, taken out of `@leyyo/flow-saga` and shared by the sagas and the engine                                                     |
 | `workspaces/types` (planned)  | `@leyyo/flow-types`  | the blueprint and the connector descriptor as plain JSON types, an `x-js-component` without dependencies that an editor reads too                                                           |
 | `workspaces/engine` (planned) | `@leyyo/flow-engine` | the runner, the connector pool and the built-in logic nodes (section 4.1)                                                                                                                   |
@@ -54,7 +54,7 @@ A state may say what happens when a document stays in it too long ("not approved
 The delayed jobs of leyyo/delayed-mono carry it (its `docs/design.md` section 5,
 `workspaces/entity/README.md`).
 
-- **In `flow-fsm`, data only:** a state declares `timeout: { after, to?, action?, trigger? }`; the
+- **In `flow-fsm`, data only:** the spec gives `timeouts: { [state]: { after, to?, action?, trigger? } }`; the
   machine schedules nothing. `after` is an ISO 8601 duration (`P3D`, `PT4H`), or a function of the
   document for a time that depends on it (one day for a VIP, three for the others).
 - **What a timeout does,** at least one of:
@@ -76,6 +76,29 @@ The delayed jobs of leyyo/delayed-mono carry it (its `docs/design.md` section 5,
 - The waits of the engine (`wait 3 hours`, `wait until ...`) and the deadlines of a saga run and of
   a waiting step (flow-28, flow-29) are delayed jobs tied to the run's record the same way, never a
   timer or a queue of flow-mono's own.
+
+Built on 2026-11-25: the timeouts in `@leyyo/flow-fsm` (`timeouts` of a spec, `findTimeout`,
+`fireTimeout`; `after` a function has no JSON form, `leyyo.flow.fsm.not-serializable`) and their
+scheduling in `@leyyo/flow-entity` (section 3.1).
+
+### 3.1 `@leyyo/flow-entity` (2026-11-25)
+
+- `entityMachines.bind(machine, { entity, field, topic? })` gives an `EntityMachine`: `create`,
+  `move`, `send`, `checkUpdate`. A machine name is bound once per process, since a timeout job finds
+  its machine by name; every process that runs delayed jobs binds the machines.
+- A move reads the record, runs the machine and writes only the fields its action changed (`_`
+  fields are the store's), the new state, the revision read (or the caller's) and the moved event
+  `{ id, from, to, event?, cause? }` under the machine's topic (`velo.rental.BikeState` gives
+  `velo.rental.bike-state.moved`), in one write.
+- A plain `update` of the state field is refused by `checkUpdate`, called from the repository's
+  `beforeUpdate`; a write of the machine passes, known by an `AsyncLocalStorage` flag around it.
+  The repository is the application's, so the call is one line of its own.
+- A timeout is one delayed job per record (`flow-timeout:{machine}:{id}`, replaced on every new
+  state), tied to the record with `recordTies` on the state field. It is scheduled before the move
+  is written: if the write fails, the job finds the record in the old state and is skipped. A
+  record created in a state with a timeout gets its job after the insert.
+- A timeout whose move's guard says no changes nothing and is logged.
+- Not yet: records of an isolated entity (the tie needs the isolation values).
 
 ## 4. The flow engine (analysis of the draft, 2026-11-25)
 

@@ -1,12 +1,17 @@
 import { DeveloperError } from '@leyyo/core';
+import { isoDuration } from './iso-duration.ts';
 import type {
   Definition,
   LooseEvents,
   LooseFn,
   LooseRules,
+  LooseTimeout,
   RawDefinition,
 } from './internal.types.ts';
 import type { MachineDefaults, TransitionRule } from './types.ts';
+
+/** A topic of the caller's own: dotted lowercase kebab-case, two parts at least, not `leyyo.`. */
+const TOPIC = /^(?!leyyo\.)[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/;
 
 const RULE_KEYS: ReadonlySet<string> = new Set(['guard', 'before', 'action', 'after']);
 
@@ -71,6 +76,7 @@ class DefinitionCheck {
       Object.freeze(targets);
     }
     const events = this._checkEvents(name, raw.events, transitions);
+    const timeouts = this._checkTimeouts(name, raw.timeouts, { known, transitions, actions });
     const clone = raw.clone ?? ((doc: unknown) => structuredClone(doc));
     if (typeof clone !== 'function') {
       this.fail(name, 'clone is not a function');
@@ -82,6 +88,7 @@ class DefinitionCheck {
       defaults: Object.freeze({ ...defaults }),
       transitions: Object.freeze(transitions),
       events,
+      timeouts,
       guards,
       actions,
       hooks,
@@ -115,6 +122,82 @@ class DefinitionCheck {
       checked[event] = Object.freeze(copy);
     }
     return Object.freeze(checked);
+  }
+
+  /** The timeouts as frozen copies: a known state, a duration, a move, an action or a topic. */
+  private _checkTimeouts(
+    machine: string,
+    raw: unknown,
+    machineOf: {
+      readonly known: ReadonlySet<string>;
+      readonly transitions: Readonly<LooseRules>;
+      readonly actions: Readonly<Record<string, LooseFn>>;
+    },
+  ): Readonly<Record<string, LooseTimeout>> {
+    const { known } = machineOf;
+    const timeouts = raw ?? {};
+    if (!this._isRecord(timeouts)) {
+      this.fail(machine, 'timeouts is not an object');
+    }
+    const checked: Record<string, LooseTimeout> = {};
+    for (const [state, timeout] of Object.entries(timeouts)) {
+      if (!known.has(state) || !this._isRecord(timeout)) {
+        this.fail(machine, `the timeout of ${state} is not an object of a known state`);
+      }
+      this._checkTimeout(machine, state, timeout, machineOf);
+      checked[state] = Object.freeze({ ...timeout }) as unknown as LooseTimeout;
+    }
+    return Object.freeze(checked);
+  }
+
+  /** Checks one timeout: a duration or a function in `after`, then what it does. */
+  private _checkTimeout(
+    machine: string,
+    state: string,
+    timeout: Readonly<Record<string, unknown>>,
+    machineOf: {
+      readonly transitions: Readonly<LooseRules>;
+      readonly actions: Readonly<Record<string, LooseFn>>;
+    },
+  ): void {
+    const { after } = timeout;
+    const isDuration = typeof after === 'string' && isoDuration.toMs(after) !== undefined;
+    if (!isDuration && typeof after !== 'function') {
+      this.fail(machine, `the timeout of ${state} has no ISO 8601 duration or function in after`);
+    }
+    this._checkTimeoutEffects(machine, state, timeout, machineOf);
+  }
+
+  /** Checks what a timeout does: a move of the state, a known action, a topic; one at least. */
+  private _checkTimeoutEffects(
+    machine: string,
+    state: string,
+    timeout: Readonly<Record<string, unknown>>,
+    machineOf: {
+      readonly transitions: Readonly<LooseRules>;
+      readonly actions: Readonly<Record<string, LooseFn>>;
+    },
+  ): void {
+    const { to, action, trigger } = timeout;
+    const isMove = typeof to === 'string' && Object.hasOwn(machineOf.transitions[state] ?? {}, to);
+    if (to !== undefined && !isMove) {
+      this.fail(machine, `the timeout of ${state} moves to ${this._show(to)}, which is not a move`);
+    }
+    const isAction = typeof action === 'string' && Object.hasOwn(machineOf.actions, action);
+    if (action !== undefined && !isAction) {
+      this.fail(machine, `the action ${this._show(action)} of the timeout of ${state} is missing`);
+    }
+    if (trigger !== undefined && (typeof trigger !== 'string' || !TOPIC.test(trigger))) {
+      this.fail(machine, `the trigger of the timeout of ${state} is not a topic`);
+    }
+    if (to === undefined && action === undefined && trigger === undefined) {
+      this.fail(machine, `the timeout of ${state} has none of to, action and trigger`);
+    }
+  }
+
+  /** A value in a problem text: a string as it is, anything else by its type. */
+  private _show(value: unknown): string {
+    return typeof value === 'string' ? value : typeof value;
   }
 
   private _checkDefaults(
