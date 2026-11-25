@@ -1,0 +1,70 @@
+{
+  "name": "@leyyo/flow-saga",
+  "version": "2.0.14",
+  "description": "Sagas of the Leyyo platform: a business process over several services, step by step through commands of @leyyo/cqrs, with compensating steps in reverse order on a failure, its state in an entity record and its end events in the outbox",
+  "keywords": [
+    "leyyo",
+    "saga",
+    "process-manager",
+    "cqrs",
+    "compensation",
+    "typescript",
+    "x-be-component",
+    "x-mr-child"
+  ],
+  "homepage": "https://github.com/leyyo-dev/flow-mono#readme",
+  "bugs": {
+    "url": "https://github.com/leyyo-dev/flow-mono/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leyyo-dev/flow-mono.git",
+    "directory": "workspaces/saga"
+  },
+  "license": "ISC",
+  "author": {
+    "name": "Mustafa Yelmer"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "@leyyo/flow-mono": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --check .",
+    "format:fix": "prettier --write .",
+    "test:fix": "vitest run --update",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "check": "npm run x:type && npm run lint && npm run format && npm run test",
+    "fix": "npm run format:fix && npm run lint:fix",
+    "clean": "rimraf dist",
+    "clean:all": "rimraf dist",
+    "x:type": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@leyyo/core": "^2.0.39",
+    "@leyyo/cqrs": "^2.0.2",
+    "@leyyo/entity": "^2.0.8",
+    "@leyyo/util-retry": "^2.0.3"
+  },
+  "devDependencies": {
+    "@leyyo/core": "^2.0.39",
+    "@leyyo/cqrs": "^2.0.2",
+    "@leyyo/entity": "^2.0.8",
+    "@leyyo/util-retry": "^2.0.3"
+  }
+}

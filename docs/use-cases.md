@@ -1,0 +1,226 @@
+# Use cases
+
+The reasons behind features, written down when they were decided, so the examples, the tutorials
+and the getting-started guide (Phase 6 of leyyo/common-mono's `todo.md`) can tell the story behind
+each API. One section per feature: the situation, what NestJS does, what Leyyo offers, what it
+brings to a team, and why it is shaped this way.
+
+## The states of a rental bike: a state machine (2026-11-25)
+
+**Situation.** Velo's rental e-bikes are available, rented, in repair or retired. A bike is rented
+only with at least 20 % charge, a rental is written onto the bike, a repair charges it, and every
+move is audited. The rules are scattered over `if`s in the services today, so a retired bike can be
+rented when one of them forgets a check.
+
+**In NestJS.** Nothing built in. Teams write a status enum and `if`s in each service, or add XState
+(a front-end-first library with events, actors and its own interpreter) or a small npm package.
+
+**What Leyyo offers.** `stateMachines.define<State, Doc>()({ ... })` with the states of a literal, a
+matrix of moves (`from -> to`) and pools of named guards, actions and hooks. A move can name only a
+function that exists (the compiler and the start-up check both say so). The machine keeps no
+document: `transition({ from, to, doc, payload })` returns the changed copy, the caller saves it.
+
+```ts
+const bikeMachine = stateMachines.define<BikeState, RentalBike>()({
+  name: 'velo.rental.BikeState',
+  states: BikeStateItems,
+  initial: 'available',
+  guards: { isCharged: ({ doc }) => doc.batteryPercent >= 20 },
+  actions: { charge: ({ doc }) => void (doc.batteryPercent = 100) },
+  transitions: {
+    available: { rented: { guard: 'isCharged' }, 'in-repair': true, retired: true },
+    rented: { available: true },
+    'in-repair': { available: { action: 'charge' } },
+  },
+});
+const { to, doc } = await bikeMachine.transition({ from: bike.state, to: 'rented', doc: bike });
+```
+
+**What it brings.**
+
+- One place for the rules of a status; a move that is not in the matrix fails with
+  `TransitionNotAllowedError`, a guard that says no with `TransitionRefusedError`, both a `409`.
+- An action that throws halfway changes nothing: it works on a copy.
+- Several pods share one machine; the store decides who wins with the revision of the record
+  (`@leyyo/flow-entity`, planned).
+
+**Why it is shaped this way.** A machine that held the document and a lock would only protect one
+process; the document lives in a database, so the machine is a pure function of it and the
+concurrency stays where it can be enforced.
+
+**flow-u24** flow-t3, flow-t4, flow-t5, flow-t6, flow-t7, flow-t8, flow-t9, flow-t10
+
+## A shop machine that extends the fleet's (2026-11-25)
+
+**Situation.** The shop sells retired rental bikes. Its machine is the fleet's with a `for-sale`
+state, a price guard, and without the move `available -> retired`.
+
+**In NestJS.** Copy the enum and the `if`s.
+
+**What Leyyo offers.** `bikeMachine.extend<ShopBike>()({ ... })` adds states and functions and
+changes moves; `false` removes one. The fleet's machine stays as it is.
+
+**What it brings.** One definition of the shared moves; a change to the fleet's rules reaches the
+shop's machine.
+
+**Why it is shaped this way.** The extension is called in two steps (`extend<Doc>()(spec)`) so the
+document type is given and the new names are still inferred; TypeScript infers nothing once one type
+argument is given.
+
+**flow-u25** flow-t11, flow-t12
+
+## A machine kept in a database (2026-11-25)
+
+**Situation.** The moves of a document type are set by an administrator and kept in a database;
+the code holds only the functions.
+
+**What Leyyo offers.** `machine.toJSON()` gives the machine without its functions;
+`stateMachines.fromJson(json, { guards, actions, hooks })` makes it again and checks that every name
+in the JSON has its function.
+
+**What it brings.** A machine read from a database is checked like one written in code; a JSON that
+names a missing function fails at start, not on the first move.
+
+**flow-u26** flow-t13, flow-t14, flow-t15
+
+## Placing an order over stock, payment and shipping: a saga (2026-11-18)
+
+**Situation.** Placing an order touches three services: the stock service reserves the items, the
+payment service charges the card, the shipping service books a carrier. There is no transaction
+across them. When the carrier refuses the parcel, the card has to be refunded and the items
+released, in that order; when the payment service is down for a minute, the charge should be tried
+again, not the whole order undone; and when the pod that drives the order dies in the middle, the
+order must not stay half done.
+
+**In NestJS.** `@nestjs/cqrs` has sagas, but they are RxJS streams that map events to commands in
+memory: no state is kept, nothing undoes completed steps, a dead process forgets the process, and
+retries are the team's code. Teams write a state table and a poller by hand, or run Temporal or a
+workflow engine as infrastructure.
+
+**What Leyyo offers.** `sagas.define` lists the steps; each sends a command through
+`commands.send` of `@leyyo/cqrs` (in the process or routed to the owning service) and may have a
+compensating command. The run is an entity record written after every step with its revision; its
+end goes to the outbox in the same transaction.
+
+```ts
+export const placeOrder = sagas.define<PlaceOrderData>({
+  fqn: FQN.of('PlaceOrder'),
+  steps: [
+    {
+      name: 'reserve-stock',
+      run: (data, ctx) => ReserveStock.of({ orderId: data.orderId, key: ctx.key }),
+      compensate: (data, results) => ReleaseStock.of({ reservationId: results['reserve-stock'] }),
+    },
+    {
+      name: 'charge',
+      run: (data, ctx) =>
+        ChargeCard.of({ orderId: data.orderId, amount: data.amount, key: ctx.key }),
+      compensate: (data, results) => RefundCard.of({ paymentId: results['charge'] }),
+      retry: { times: 5, delayMs: 500 },
+    },
+    { name: 'ship', run: (data, ctx) => ShipOrder.of({ orderId: data.orderId, key: ctx.key }) },
+  ],
+});
+
+const run = await placeOrder.start({ orderId, amount }, { id: `place-order-${orderId}` });
+```
+
+**What it brings.**
+
+- A refused step (a 4xx error) undoes the completed steps at once, last first; a runtime failure
+  (5xx, a timeout) is tried again with backoff first.
+- A compensation that keeps failing leaves the run `failed`, logged, with `{saga}.failed` in the
+  outbox: a person knows, and nothing is undone twice.
+- A pod that dies leaves the run with a lease; `SagaHost` of another pod takes it over and goes on
+  from the step it reached. Every write checks the revision, so two drivers never drive one run.
+- `{saga}.completed`, `.compensated` and `.failed` reach the other services exactly when the run
+  says so (the outbox in the run's transaction). The error of the run names its class by FQN
+  (`leyyo.core.ConflictError`), so a consumer tells a declined card from an outage by the name the
+  error answers carry, and revives the class with `findByFqn`.
+- `start` with the order's id never starts the order twice.
+
+**Why it is shaped this way.** The steps are the commands the services have already, so a saga
+adds no new contract. The state lives in the service's own database next to its records, so the
+end event shares their transaction and no workflow cluster is needed; a Temporal driver for
+processes that wait for days is planned (flow-31). Steps are idempotent by `ctx.key`, since any
+step may run twice after a crash.
+
+**saga-u8** saga-t14, saga-t16, saga-t23, saga-t35
+
+**saga-e31** saga-t15, saga-t17, saga-t19, saga-t36
+
+## A refusal undoes, a runtime failure is tried again
+
+**Situation.** The charge step of an order fails. When the card is declined (the payment service
+answers 422), trying again is useless and the order must be undone; when the payment service is
+restarting (503) or does not answer in time, the same charge should be tried again a moment later,
+with the same idempotency key, so the card is never charged twice.
+
+**In NestJS.** A saga of `@nestjs/cqrs` maps events to commands; telling a refusal from an outage
+and waiting between tries is code the team writes in every handler.
+
+**What Leyyo offers.** The class of the error decides: a 4xx error (except 408 and 429) and a
+`DeveloperError` refuse the step; everything else (5xx, a timeout, an error of a library) is a
+runtime failure, tried again with the step's `retry`. A step with `timeoutMs` turns a slow try
+into `SagaStepTimeoutError`, which is tried again too. A step may give its own `isRetryable`.
+
+**What it brings.**
+
+- A declined card undoes the order at once; an outage of a minute costs a few tries, not the order.
+- Every try of a step has the same `ctx.key`, so the owning service can drop a repeated command.
+- A step that keeps failing at runtime is undone with the steps before it once its tries are used.
+
+**saga-u9** saga-t20, saga-t22
+
+**saga-e32** saga-t21, saga-t18
+
+## A run outlives the pod that drives it
+
+**Situation.** The pod that drives an order is killed between the charge and the shipping (a
+deploy, an out-of-memory). Nobody should have to find the half-done order by hand, and a pod that
+was only slow must not drive the order next to the one that took it over.
+
+**In NestJS.** The in-memory saga of `@nestjs/cqrs` is gone with the process; a team adds a state
+table, a poller and a lock of its own.
+
+**What Leyyo offers.** A running run holds a lease (`leaseMs` of `SagaSettings`, 60000 by
+default, longer than any step). `SagaHost` calls `sagas.recover()` when the application is ready:
+a run whose lease ran out is taken over and goes on from the step it reached; the steps before it
+are not run again. Every write checks the run's revision, so a driver whose run was taken over
+stops at its next write.
+
+**What it brings.**
+
+- A crash in the middle of an order ends as a completed or compensated order, not a stuck one.
+- Two pods never drive one run; a slow pod finds out at its next write and stops.
+- A run whose saga changed its steps since it started is not driven on a plan it never had: it
+  fails and waits for a person.
+
+**saga-u10** saga-t23, saga-t24
+
+**saga-e33** saga-t25, saga-t26, saga-t27
+
+## Saga definitions checked at startup
+
+**Situation.** A developer copies a saga to start a new one and forgets to change its FQN, names a
+step with a space, or configures where the runs are kept after the first run was read.
+
+**In NestJS.** A saga is an RxJS stream; nothing checks names, duplicates or the order of the
+setup, and the mistake shows up as a process that never ran.
+
+**What Leyyo offers.** `sagas.define` refuses, with a `DeveloperError` at import, a second saga of
+the same FQN (`leyyo.flow.saga.duplicate`), an FQN that is not `{namespace}.{Name}` or that uses the
+`leyyo` namespace (`leyyo.flow.saga.invalid-fqn`), no steps (`leyyo.flow.saga.no-steps`), and steps with a
+name that is not kebab-case or repeats, without `run`, or with a `timeoutMs` of 0
+(`leyyo.flow.saga.invalid-step`). `sagas.configure` after the repository of the runs was made is
+`leyyo.flow.saga.late-configure`. A second copy of the package in one process is refused when it is
+imported.
+
+**What it brings.**
+
+- The mistake fails the start, with the saga's name, before any order is placed.
+- The end events of a saga (`{saga}.completed`, ...) always get topic names a broker takes.
+
+**saga-u11**
+
+**saga-d34** saga-t28, saga-t29, saga-t30, saga-t13

@@ -1,0 +1,6 @@
+{
+  "leyyo.flow.fsm.error": {
+    "TransitionNotAllowedError": "The machine {{machine}} cannot go from {{from}} to {{to}}",
+    "TransitionRefusedError": "The guard {{guard}} of the machine {{machine}} refused the move from {{from}} to {{to}}"
+  }
+}

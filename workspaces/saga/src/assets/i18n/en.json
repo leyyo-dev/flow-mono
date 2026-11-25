@@ -1,0 +1,12 @@
+{
+  "leyyo.flow.saga.SagaStatus": {
+    "running": "Running",
+    "compensating": "Undoing",
+    "completed": "Completed",
+    "compensated": "Undone",
+    "failed": "Failed"
+  },
+  "leyyo.flow.saga.error": {
+    "SagaStepTimeoutError": "The step {{step}} of the saga {{saga}} took longer than {{timeoutMs}} ms"
+  }
+}

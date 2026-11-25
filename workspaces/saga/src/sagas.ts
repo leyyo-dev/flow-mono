@@ -1,0 +1,342 @@
+import { randomUUID } from 'node:crypto';
+import { BaseError, DeveloperError, logger, settings, testResets } from '@leyyo/core';
+import {
+  entityNames,
+  RecordNotFoundError,
+  RevisionConflictError,
+  UniqueConflictError,
+  type Repo,
+} from '@leyyo/entity';
+import { retryTool } from '@leyyo/util-retry';
+import { sagaDriver, type SagaPlan } from './driver.ts';
+import { runStore, type SagaStorage } from './run-store.ts';
+import type { SagaRunRecord } from './saga-run.ts';
+import { SagaSettings } from './saga.settings.ts';
+import type { Saga, SagaSpec, SagaStartOptions, SagaStep, SagaTopics } from './saga.ts';
+
+/** The sagas of the process: `sagas.define({ fqn, steps })`. */
+export interface Sagas {
+  /**
+   * Defines a saga; call it once per FQN, at import.
+   * @throws {DeveloperError} `leyyo.flow.saga.invalid-fqn` for an FQN whose topics a broker refuses,
+   * `leyyo.flow.saga.no-steps`, `leyyo.flow.saga.invalid-step` (name, run, compensate, timeoutMs, a name
+   * given twice), `leyyo.util.retry.invalid-options` for a wrong `retry`, `leyyo.flow.saga.duplicate`
+   * for an FQN defined before.
+   */
+  define<D extends object>(spec: SagaSpec<D>): Saga<D>;
+  /** The saga with the FQN, or `undefined`. */
+  find(fqn: string): Saga<object> | undefined;
+  /** The FQNs of the sagas defined, in order. */
+  readonly fqns: readonly string[];
+  /**
+   * Sets where the runs are kept (the entity store, the collection, the outbox); call it before the
+   * application starts.
+   * @throws {DeveloperError} `leyyo.flow.saga.late-configure` once the repository of the runs exists.
+   */
+  configure(storage: SagaStorage): void;
+  /**
+   * The repository of the runs of every saga, made at its first use: to list the `failed` runs a
+   * person has to look at, for instance.
+   */
+  readonly runs: Repo<SagaRunRecord>;
+  /**
+   * One round of the recovery: takes over the runs of the sagas defined here that are `running`
+   * or `compensating` and whose lease ran out (their driver died or stopped), at most
+   * `SagaSettings.batchSize`, and drives each to its end; answers how many it took over. A run
+   * another pod took first is left to it. `SagaHost` runs it at start and every
+   * `SagaSettings.intervalMs`.
+   */
+  recover(): Promise<number>;
+  /**
+   * Whether an error of a step is a runtime failure, worth another try: not a `DeveloperError`, and
+   * no 4xx status but 408 and 429 (a timeout, a 5xx error such as `ServiceUnavailableError`, an
+   * error without a status). A 4xx error is a refusal of the business (`ValidationError`, a
+   * `ConflictError`, ...): the compensation starts at once.
+   */
+  isRetryable(error: unknown): boolean;
+  /** Forgets the sagas and the storage. Only for tests. */
+  $testReset(): void;
+}
+
+/** A segment of a topic: lowercase kebab-case. */
+const SEGMENT = '[a-z0-9]+(-[a-z0-9]+)*';
+const TOPIC_KEY = new RegExp(`^${SEGMENT}(\\.${SEGMENT})+$`);
+const STEP_NAME = new RegExp(`^${SEGMENT}$`);
+
+const sagaLog = logger.named('leyyo.flow.saga.Saga');
+const sagasLog = logger.named('leyyo.flow.saga.Sagas');
+
+/** A defined saga. */
+class SagaImpl<D extends object> implements Saga<D> {
+  readonly fqn: string;
+  readonly steps: readonly string[];
+  readonly topics: SagaTopics;
+  /** What the driver runs. */
+  readonly plan: SagaPlan<D>;
+
+  constructor(spec: SagaSpec<D>, topicKey: string, isRetryable: (error: unknown) => boolean) {
+    this.fqn = spec.fqn;
+    this.steps = Object.freeze(spec.steps.map((s) => s.name));
+    this.topics = Object.freeze({
+      completed: `${topicKey}.completed`,
+      compensated: `${topicKey}.compensated`,
+      failed: `${topicKey}.failed`,
+    });
+    this.plan = { fqn: spec.fqn, topicKey, steps: [...spec.steps], isRetryable };
+  }
+
+  async start(data: D, options: SagaStartOptions = {}): Promise<SagaRunRecord<D>> {
+    const repo = runStore.repo();
+    const id = options.id ?? randomUUID();
+    let run: SagaRunRecord<D>;
+    try {
+      run = (await repo.insert({
+        id,
+        saga: this.fqn,
+        status: 'running',
+        step: 0,
+        steps: [...this.steps],
+        data,
+        results: {},
+        attempts: 0,
+        owner: runStore.owner,
+        leaseUntil: new Date(
+          Date.now() + Math.max(1, settings.get(SagaSettings).leaseMs),
+        ).toISOString(),
+      })) as SagaRunRecord<D>;
+    } catch (e) {
+      if (!(e instanceof UniqueConflictError) || e.params['field'] !== 'id') {
+        throw e;
+      }
+      // Started before: the run answers as it is, never started twice.
+      const found = await repo.get(id);
+      if (found.saga !== this.fqn) {
+        throw new DeveloperError(
+          'leyyo.flow.saga.id-taken',
+          `The id ${id} is a run of the saga ${found.saga}, not of ${this.fqn}`,
+          {
+            id,
+            saga: this.fqn,
+            other: found.saga,
+            hint: 'The runs of every saga share one collection, so an id names one run of one saga.',
+            fix: `Give the run an id of its own, e.g. with the saga in it: \`place-order-\${orderId}\`.`,
+          },
+        );
+      }
+      return found as SagaRunRecord<D>;
+    }
+    sagaLog.info('saga started', { saga: this.fqn, id });
+    return sagaDriver.drive(this.plan, run);
+  }
+
+  async find(id: string): Promise<SagaRunRecord<D> | undefined> {
+    const found = await runStore.repo().find(id);
+    return found?.saga === this.fqn ? (found as SagaRunRecord<D>) : undefined;
+  }
+}
+
+class SagasImpl implements Sagas {
+  private readonly _defs = new Map<string, SagaImpl<object>>();
+
+  get fqns(): readonly string[] {
+    return [...this._defs.keys()];
+  }
+
+  get runs(): Repo<SagaRunRecord> {
+    return runStore.repo();
+  }
+
+  define<D extends object>(spec: SagaSpec<D>): Saga<D> {
+    const topicKey = this._topicKey(spec.fqn);
+    // Checked as given: a caller without types may pass anything.
+    const steps = spec.steps as readonly SagaStep<D>[] | undefined;
+    if (steps === undefined || steps.length === 0) {
+      throw new DeveloperError('leyyo.flow.saga.no-steps', `The saga ${spec.fqn} has no steps`, {
+        saga: spec.fqn,
+        hint: 'A saga runs its steps in order; without one it would do nothing.',
+        fix: "Give the steps: sagas.define({ fqn, steps: [{ name: 'reserve-stock', run: (data) => ... }] }).",
+      });
+    }
+    const names = new Set<string>();
+    for (const step of steps) {
+      this._checkStep(spec.fqn, step, names);
+    }
+    if (this._defs.has(spec.fqn)) {
+      throw new DeveloperError(
+        'leyyo.flow.saga.duplicate',
+        `The saga ${spec.fqn} is defined already`,
+        {
+          saga: spec.fqn,
+          hint: 'The runs of a saga are found by its FQN; two definitions would leave it unclear which steps a run takes.',
+          fix: 'Define each saga once, at import of its module; give another flow an FQN of its own.',
+        },
+      );
+    }
+    const saga = new SagaImpl(spec, topicKey, (e) => this.isRetryable(e));
+    this._defs.set(spec.fqn, saga as unknown as SagaImpl<object>);
+    return saga;
+  }
+
+  find(fqn: string): Saga<object> | undefined {
+    return this._defs.get(fqn);
+  }
+
+  configure(storage: SagaStorage): void {
+    runStore.configure(storage);
+  }
+
+  async recover(): Promise<number> {
+    const fqns = this.fqns;
+    if (fqns.length === 0) {
+      return 0;
+    }
+    const repo = runStore.repo();
+    const batchSize = Math.min(100, Math.max(1, settings.get(SagaSettings).batchSize));
+    const { items } = await repo.list(
+      {
+        where: [
+          { name: 'saga', op: 'in', values: [...fqns] },
+          { name: 'status', op: 'in', values: ['running', 'compensating'] },
+          { name: 'leaseUntil', op: 'lt', values: [new Date().toISOString()] },
+        ],
+        orderBy: [{ name: 'leaseUntil', direction: 'asc' }],
+      },
+      { limit: batchSize, isConsistent: true },
+    );
+    let count = 0;
+    for (const run of items) {
+      const saga = this._defs.get(run.saga);
+      if (saga === undefined || sagaDriver.isDriving(run.id)) {
+        continue;
+      }
+      let claimed: SagaRunRecord<object>;
+      try {
+        claimed = (await repo.update(
+          run.id,
+          {
+            owner: runStore.owner,
+            leaseUntil: new Date(
+              Date.now() + Math.max(1, settings.get(SagaSettings).leaseMs),
+            ).toISOString(),
+          },
+          { revision: run._revision },
+        )) as SagaRunRecord<object>;
+      } catch (e) {
+        // Another pod took it first.
+        if (e instanceof RevisionConflictError || e instanceof RecordNotFoundError) {
+          continue;
+        }
+        throw e;
+      }
+      sagasLog.info('saga run taken over', { saga: run.saga, id: run.id, from: run.owner });
+      count++;
+      try {
+        await sagaDriver.drive(saga.plan, claimed);
+      } catch (e) {
+        // Its lease runs out again; a later round takes it.
+        sagasLog.warn('a saga run taken over stopped with an error', BaseError.cast(e), {
+          saga: run.saga,
+          id: run.id,
+        });
+      }
+    }
+    return count;
+  }
+
+  isRetryable(error: unknown): boolean {
+    if (error instanceof DeveloperError) {
+      return false;
+    }
+    if (error instanceof BaseError) {
+      const status = error.params['$status'];
+      if (typeof status === 'number' && status >= 400 && status < 500) {
+        return status === 408 || status === 429;
+      }
+    }
+    return true;
+  }
+
+  $testReset(): void {
+    this._defs.clear();
+    runStore.$testReset();
+  }
+
+  /**
+   * The FQN as a topic key (`velo.sales.PlaceOrder` -> `velo.sales.place-order`).
+   * @throws {DeveloperError} `leyyo.flow.saga.invalid-fqn`.
+   */
+  private _topicKey(fqn: unknown): string {
+    const key = typeof fqn === 'string' ? entityNames.key(fqn) : '';
+    if (TOPIC_KEY.test(key) && !key.startsWith('leyyo.')) {
+      return key;
+    }
+    throw new DeveloperError('leyyo.flow.saga.invalid-fqn', `${String(fqn)} cannot name a saga`, {
+      saga: String(fqn),
+      hint: 'The end events of a saga go to topics made of its FQN ({saga}.completed); a topic is dotted lowercase kebab-case after the parts are split at their capitals, and leyyo. is kept for Leyyo itself.',
+      fix: "Name the saga after your own domain, letters and digits in two parts at least: FQN.of('PlaceOrder') of the scope velo.sales.",
+    });
+  }
+
+  /**
+   * Checks one step of a saga.
+   * @throws {DeveloperError} `leyyo.flow.saga.invalid-step`, `leyyo.util.retry.invalid-options`.
+   */
+  private _checkStep<D>(fqn: string, step: SagaStep<D>, names: Set<string>): void {
+    const fail = (field: 'name' | 'run' | 'compensate' | 'timeoutMs' | 'isRetryable'): never => {
+      // The fix of each field is written here as it is, so leyyo/site's catalog reads every choice.
+      throw new DeveloperError(
+        'leyyo.flow.saga.invalid-step',
+        `Invalid ${field} in a step of the saga ${fqn}`,
+        {
+          saga: fqn,
+          step: typeof step.name === 'string' ? step.name : undefined,
+          field,
+          hint: 'A run keeps the results of its steps by name and runs each step through its command.',
+          fix:
+            field === 'name'
+              ? "Give the step a kebab-case name that no other step of the saga has, such as 'reserve-stock'."
+              : field === 'run'
+                ? 'Give run as a function of the data and the context that answers a command.'
+                : field === 'compensate'
+                  ? 'Give compensate as a function that answers a command, or leave it out.'
+                  : field === 'timeoutMs'
+                    ? 'Give timeoutMs as a whole number of milliseconds from 1, or leave it out.'
+                    : 'Give isRetryable as a function of the error, or leave it out.',
+        },
+      );
+    };
+    if (typeof step.name !== 'string' || !STEP_NAME.test(step.name)) {
+      fail('name');
+    }
+    if (names.has(step.name)) {
+      fail('name');
+    }
+    names.add(step.name);
+    if (typeof step.run !== 'function') {
+      fail('run');
+    }
+    if (step.compensate !== undefined && typeof step.compensate !== 'function') {
+      fail('compensate');
+    }
+    if (
+      step.timeoutMs !== undefined &&
+      (!Number.isSafeInteger(step.timeoutMs) || step.timeoutMs < 1)
+    ) {
+      fail('timeoutMs');
+    }
+    if (step.isRetryable !== undefined && typeof step.isRetryable !== 'function') {
+      fail('isRetryable');
+    }
+    if (step.retry !== undefined) {
+      retryTool.check(step.retry);
+    }
+  }
+}
+
+/** The sagas of the process. */
+export const sagas: Sagas = new SagasImpl();
+
+// Back to the start in a test: testResets.$testRun() of @leyyo/core.
+testResets.register('leyyo.flow.saga.definitions', () => {
+  sagas.$testReset();
+});
