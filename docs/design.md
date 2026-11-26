@@ -680,7 +680,11 @@ queue, which any pod of the sending service takes (`cqrsQueueReplies`). A step w
 waits for that reply like a `waitFor` of the event `leyyo.cqrs.reply` keyed by the job id;
 `sagas.reply(reply)` (and `temporalSagas.reply`, after `prepare`) hands it on. A refused reply did
 nothing, so only the steps before are undone; a reply that never comes (`timeoutMs`) undoes the
-step too, as its command may have run.
+step too, as its command may have run. A reply faster than the write of the wait is kept
+(`SagaEarlyReply` in `{collection}_replies`) and taken by the run right after it saves the wait;
+`sagas.reply` keeps it and signals again, so a run that saved its wait in between gets it at once.
+On Temporal a reply no run waits for yet (the visibility lags) throws `ReplyNotTakenError` (503),
+so the reply queue tries it again (found by the site session, 2026-11-26).
 
 ### 5.8 Later
 

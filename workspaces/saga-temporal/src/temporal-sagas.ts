@@ -5,6 +5,7 @@ import { SagaSettings, type Saga, type SagaStep } from '@leyyo/flow-saga';
 import { WorkflowExecutionAlreadyStartedError, type Client } from '@temporalio/client';
 import { Worker, type NativeConnection } from '@temporalio/worker';
 import { SagaActivitiesImpl, type SagaEndHandler } from './saga-activities.ts';
+import { ReplyNotTakenError } from './errors/reply-not-taken.error.ts';
 import { TemporalRuns } from './temporal-runs.ts';
 import type { PlannedStep, SagaInput, TemporalSagaRun } from './workflow-types.ts';
 
@@ -87,8 +88,11 @@ export interface TemporalSagas {
   /**
    * Hands the reply of a queued command (`CqrsQueueReply` of `@leyyo/cqrs-queue`) to the run
    * whose step waits for it (`awaitReply`), found by its job id like `signalWaiting`:
-   * `cqrsQueueReplies('payments.replies', (reply) => temporalSagas.reply(reply))`.
+   * `cqrsQueueReplies('payments.replies', (reply) => temporalSagas.reply(reply))`. A run is found
+   * through visibility, which follows its wait a moment later (and the run may not wait yet): when
+   * none is found it throws, so the reply queue tries the reply again.
    * @throws {DeveloperError} `leyyo.flow.temporal.not-prepared` without `prepare`.
+   * @throws {ReplyNotTakenError} (503) when no run waits for the reply yet.
    */
   reply(reply: TemporalSagaReply): Promise<number>;
   /** A run as it is now (its status, results, wait). */
@@ -179,8 +183,13 @@ class TemporalSagasImpl implements TemporalSagas {
     return this._runs.signalWaiting(event, key, data);
   }
 
-  reply(reply: TemporalSagaReply): Promise<number> {
-    return this._runs.signalWaiting(REPLY_EVENT, reply.jobId, reply);
+  async reply(reply: TemporalSagaReply): Promise<number> {
+    const count = await this._runs.signalWaiting(REPLY_EVENT, reply.jobId, reply);
+    if (count === 0) {
+      // The run may not wait yet, or visibility lags: the reply queue tries the reply again.
+      throw new ReplyNotTakenError({ jobId: reply.jobId });
+    }
+    return count;
   }
 
   find(id: string): Promise<TemporalSagaRun> {

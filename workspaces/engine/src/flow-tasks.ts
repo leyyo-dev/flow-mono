@@ -152,6 +152,14 @@ class FlowTasksImpl implements FlowTasks {
   }
 
   async snooze(id: string, actor: TaskActor, delayMs: number): Promise<FlowTask> {
+    if (!Number.isSafeInteger(delayMs) || delayMs < 1) {
+      throw ValidationError.of([
+        new InvalidValueError({
+          path: '$.delayMs',
+          reason: 'a whole number of milliseconds from 1',
+        }),
+      ]);
+    }
     const task = await this.find(id);
     if (task === undefined) {
       throw new TaskNotFoundError({ id });

@@ -1,17 +1,18 @@
-import { BaseError, DeveloperError, getFqn, logger, settings } from '@leyyo/core';
+import { DeveloperError, logger, settings } from '@leyyo/core';
 import { commands } from '@leyyo/cqrs';
 import { RecordNotFoundError, RevisionConflictError, type RecordOutboxEvent } from '@leyyo/entity';
 import { retryTool } from '@leyyo/util-retry';
 import { SagaTimeoutError } from './errors/saga-timeout.error.ts';
 import { sagaDelayer } from './saga-delayer.ts';
+import { errorOf, errorNameOf } from './run-errors.ts';
 import { sagaMetrics } from './saga-metrics.ts';
 import { stepTools } from './step-tools.ts';
 import { runStore } from './run-store.ts';
-import type { SagaRunError, SagaRunRecord } from './saga-run.ts';
+import type { SagaRunRecord } from './saga-run.ts';
 import { SagaSettings } from './saga.settings.ts';
 import type { SagaStatus } from './saga-status.ts';
 import type { SagaStep, SagaStepContext } from './saga.ts';
-import { REPLY_EVENT } from './saga-reply.ts';
+import { REPLY_EVENT, sagaReplies } from './saga-reply.ts';
 
 /**
  * A saga as the driver runs it.
@@ -58,26 +59,6 @@ type RunChanges = Partial<
 
 const log = logger.named('leyyo.flow.saga.SagaDriver');
 
-/**
- * The name a run keeps for an error: the FQN of its class (`leyyo.core.ConflictError`), as the
- * error answers carry it and `findByFqn` revives it; the class name for a class without an FQN, and
- * the `typeof` of a thrown value that is not an error.
- */
-function errorNameOf(error: unknown): string {
-  if (!(error instanceof Error)) {
-    return typeof error;
-  }
-  return getFqn(error.constructor) ?? error.name;
-}
-
-/** The error of a step as a run keeps it. */
-function errorOf(error: unknown, step?: string): SagaRunError {
-  return {
-    ...(step === undefined ? {} : { step }),
-    name: errorNameOf(error),
-    message: BaseError.cast(error).message,
-  };
-}
 /**
  * Drives runs: one step after the other, each sent as a command and tried again after a runtime
  * failure; on a refusal (or a runtime failure after its tries) the completed steps are undone in
@@ -193,7 +174,8 @@ class SagaDriverImpl implements SagaDriver {
     const outcome = await this._call(plan, start, step, 'run');
     const run = outcome.run;
     if (outcome.ok && step.awaitReply !== undefined) {
-      return { run: await this._waitReply(plan, run, step, outcome.result), isDone: true };
+      const waited = await this._waitReply(plan, run, step, outcome.result);
+      return { run: waited, isDone: waited.status === 'waiting' };
     }
     if (outcome.ok) {
       return {
@@ -282,6 +264,14 @@ class SagaDriverImpl implements SagaDriver {
       },
       { unset: ['owner', 'leaseUntil'] },
     );
+    const early = await sagaReplies.take(key);
+    if (early !== undefined) {
+      // The reply came before the wait was saved: the run takes it now.
+      return this._write(
+        run,
+        sagaReplies.changesOf(run as SagaRunRecord<object>, step as SagaStep<object>, early),
+      );
+    }
     if (until !== undefined) {
       await sagaDelayer.schedule(run.id, until);
     }

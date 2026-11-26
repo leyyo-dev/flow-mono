@@ -8,6 +8,7 @@ export { SagaWaitTimeoutError } from './errors/saga-wait-timeout.error.ts';
 export { SagaHost } from './host.ts';
 export { sagaMetrics, type SagaMetrics } from './saga-metrics.ts';
 export type { SagaStorage } from './run-store.ts';
+export { SagaEarlyReply } from './saga-reply.ts';
 export { SagaRun, type SagaRunError, type SagaRunRecord } from './saga-run.ts';
 export { SagaStatusItems, type SagaStatus } from './saga-status.ts';
 export { SagaSettings } from './saga.settings.ts';

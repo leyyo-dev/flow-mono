@@ -180,8 +180,10 @@ export interface FlowTasks {
   /** Called with a task when an escalation added its assignees. */
   onEscalate(callback: (task: FlowTask) => void | Promise<void>): void;
   /**
-   * "Remind me later": moves the next reminder of an open task by `delayMs` from now.
-   * @throws {TaskNotFoundError}; {TaskClosedError}; {TaskNotAssignedError}; {TaskRequesterError}.
+   * "Remind me later": moves the next reminder of an open task by `delayMs` from now; a task
+   * without `remindMs` reminds once then.
+   * @throws {ValidationError} for a `delayMs` that is not a whole number from 1;
+   * {TaskNotFoundError}; {TaskClosedError}; {TaskNotAssignedError}; {TaskRequesterError}.
    */
   snooze(id: string, actor: TaskActor, delayMs: number): Promise<FlowTask>;
   /** Forgets the store; only for tests. */

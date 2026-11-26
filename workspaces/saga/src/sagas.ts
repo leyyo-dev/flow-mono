@@ -17,7 +17,7 @@ import { SagaOperations } from './saga-operations.ts';
 import { SagaWaits } from './saga-waits.ts';
 import { SagaSettings } from './saga.settings.ts';
 import type { Saga, SagaReply, SagaSpec, SagaStartOptions, SagaStep, SagaTopics } from './saga.ts';
-import { REPLY_EVENT } from './saga-reply.ts';
+import { REPLY_EVENT, sagaReplies } from './saga-reply.ts';
 
 /** The sagas of the process: `sagas.define({ fqn, steps })`. */
 export interface Sagas {
@@ -67,7 +67,8 @@ export interface Sagas {
   /**
    * Goes on with the run waiting for the reply of a queued command (`awaitReply` of a step): its
    * result is the step's result, its refusal undoes the steps before. Answers how many runs went
-   * on. `cqrsQueueReplies('payments.replies', (reply) => sagas.reply(reply))`.
+   * on; a reply that comes before its run saved the wait is kept and taken by the run when it
+   * does (answering 0 here). `cqrsQueueReplies('payments.replies', (reply) => sagas.reply(reply))`.
    */
   reply(reply: SagaReply): Promise<number>;
   /**
@@ -205,8 +206,19 @@ class SagasImpl implements Sagas {
     return this._operations.close(id, note);
   }
 
-  reply(reply: SagaReply): Promise<number> {
-    return this._waits.signal(REPLY_EVENT, reply.jobId, reply);
+  async reply(reply: SagaReply): Promise<number> {
+    const count = await this._waits.signal(REPLY_EVENT, reply.jobId, reply);
+    if (count > 0) {
+      return count;
+    }
+    // The run may not have saved its wait yet (a worker faster than the write after the send):
+    // the reply is kept, the run takes it once it waits, and a second try finds a run that just did.
+    await sagaReplies.keep(reply);
+    const late = await this._waits.signal(REPLY_EVENT, reply.jobId, reply);
+    if (late > 0) {
+      await sagaReplies.take(reply.jobId);
+    }
+    return late;
   }
 
   signal(event: string, key: string, data?: unknown): Promise<number> {

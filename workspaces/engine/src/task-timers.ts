@@ -76,11 +76,13 @@ class TaskTimers {
 
   private async _remindAt(id: string, at: string): Promise<void> {
     const task = await this._change(id, (t) => {
-      if (t.nextRemindAt === undefined || t.nextRemindAt > at || t.remindMs === undefined) {
+      if (t.nextRemindAt === undefined || t.nextRemindAt > at) {
         return undefined;
       }
-      const next = new Date(Date.parse(at) + t.remindMs).toISOString();
-      const isLast = t.dueAt !== undefined && next >= t.dueAt;
+      // A task without `remindMs` reminds once, when it was snoozed.
+      const next =
+        t.remindMs === undefined ? undefined : new Date(Date.parse(at) + t.remindMs).toISOString();
+      const isLast = next === undefined || (t.dueAt !== undefined && next >= t.dueAt);
       const rest = this._without(t, 'nextRemindAt');
       return {
         ...rest,

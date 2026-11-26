@@ -962,6 +962,18 @@ describe('replies of queued commands', () => {
     });
   });
 
+  test('[saga-t53] a reply that comes before its run waits is kept and taken by the run', async () => {
+    const saga = definePayQueued();
+    await withHandlers(async () => {
+      assert.equal(await sagas.reply({ jobId: 'pay-q4', result: 'payment-early' }), 0);
+      const run = await saga.start({ orderId: 'q4', amount: 10 }, { id: 'queued-4' });
+      assert.deepEqual([run.status, run.results['charge']], ['completed', 'payment-early']);
+      // The kept reply is taken once: a later run with the same job id waits again.
+      const again = await saga.start({ orderId: 'q4', amount: 10 }, { id: 'queued-5' });
+      assert.equal(again.status, 'waiting');
+    });
+  });
+
   test('[saga-t51] awaitReply belongs to a step with run, with a whole timeoutMs', () => {
     const code = (steps: unknown[]): string => {
       try {

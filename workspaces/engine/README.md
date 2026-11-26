@@ -296,8 +296,9 @@ await flowTasks.cancel(taskId); // the run goes on by `cancelled`
 - A deadline that passes expires the task; a run that fails or is cancelled cancels it.
 - `remindMs` reminds the people of a task every so often until its deadline
   (`flowTasks.onRemind(task => mail(task))`); `flowTasks.snooze(id, actor, delayMs)` moves the next
-  reminder ("remind me later"). `escalations: [{ afterMs, assignees }]` add assignees after their
-  time (`flowTasks.onEscalate`). They run on a delayer: `flowTasks.useDelayer(delayer)` (timers of
+  reminder ("remind me later"; a task without `remindMs` reminds once then; `delayMs` is a whole
+  number from 1). `escalations: [{ afterMs, assignees }]` add assignees after their time, in the
+  order of their time whatever order they are given in (`flowTasks.onEscalate`). They run on a delayer: `flowTasks.useDelayer(delayer)` (timers of
   this process by default), whose wake calls `flowTasks.wake(target, at)`.
 - `flowEngine.checkPublishing(blueprint)` (what `flowBlueprints.publish` runs) refuses a button of
   a task that leads nowhere: `leyyo.flow.engine.unconnected-port`.

@@ -28,6 +28,7 @@ export type {
   TaskAnswer,
   TaskAssignees,
   TaskButton,
+  TaskEscalation,
   TaskPage,
   TaskStore,
 } from './task-types.ts';

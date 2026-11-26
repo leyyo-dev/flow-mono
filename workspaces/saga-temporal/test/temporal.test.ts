@@ -14,6 +14,7 @@ import { testTool } from '@leyyo/core/testing';
 import { Command, CommandDto, CommandHandler, type CommandExecutor } from '@leyyo/cqrs';
 import { sagaMetrics, SagaRunNotFailedError, sagas } from '@leyyo/flow-saga';
 import {
+  ReplyNotTakenError,
   temporalSagas,
   WorkflowClosedError,
   type TemporalSagaRun,
@@ -172,6 +173,17 @@ const lifecycle = testTool.lifecycle([
   RefundHandler,
   DispatchHandler,
 ] as never[]);
+/** How many runs took the reply; 0 when none waits yet (the reply queue would try again). */
+async function orZero(work: Promise<number>): Promise<number> {
+  try {
+    return await work;
+  } catch (e) {
+    if (e instanceof ReplyNotTakenError) {
+      return 0;
+    }
+    throw e;
+  }
+}
 const order = (): string => `o-${randomUUID().slice(0, 8)}`;
 const reset = (): void => {
   Object.assign(script, { charge: 'ok', refund: 'ok', flakyLeft: 0, endFails: false, calls: [] });
@@ -425,7 +437,7 @@ describe.skipIf(address === undefined)('sagas on Temporal (FLOW_TEMPORAL_ADDRESS
     let found = 0;
     for (let i = 0; i < 100 && found === 0; i++) {
       await new Promise((resolve) => setTimeout(resolve, 100));
-      found = await temporalSagas.reply({ jobId: `pay-${id}`, result: 'payment-9' });
+      found = await orZero(temporalSagas.reply({ jobId: `pay-${id}`, result: 'payment-9' }));
     }
     const run = await temporalSagas.result(id);
     assert.deepEqual([run.status, run.results['pay']], ['completed', 'payment-9']);
@@ -434,10 +446,12 @@ describe.skipIf(address === undefined)('sagas on Temporal (FLOW_TEMPORAL_ADDRESS
     found = 0;
     for (let i = 0; i < 100 && found === 0; i++) {
       await new Promise((resolve) => setTimeout(resolve, 100));
-      found = await temporalSagas.reply({
-        jobId: `pay-${refused}`,
-        error: { name: 'velo.payments.CardDeclinedError', message: 'declined' },
-      });
+      found = await orZero(
+        temporalSagas.reply({
+          jobId: `pay-${refused}`,
+          error: { name: 'velo.payments.CardDeclinedError', message: 'declined' },
+        }),
+      );
     }
     const undone = await temporalSagas.result(refused);
     assert.deepEqual(

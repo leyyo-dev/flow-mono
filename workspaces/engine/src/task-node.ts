@@ -109,7 +109,11 @@ class TaskNode {
           }),
       ...(escalations === undefined || escalations.length === 0
         ? {}
-        : { escalations, escalated: 0 }),
+        : {
+            // In the order of their time, so `escalated` counts the ones that came.
+            escalations: [...escalations].sort((a, b) => a.afterMs - b.afterMs),
+            escalated: 0,
+          }),
     };
   }
 

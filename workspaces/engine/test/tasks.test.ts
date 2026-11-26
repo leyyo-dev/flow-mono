@@ -304,4 +304,32 @@ describe('human tasks', () => {
     );
     await flowEngine.checkPublishing(base);
   });
+
+  test('[flow-t204] escalations come in the order of their time; snooze is checked and reminds a task once', async () => {
+    flowTasks.useDelayer({ schedule: () => Promise.resolve() });
+    const reminded: string[] = [];
+    flowTasks.onRemind((task) => {
+      reminded.push(task.id);
+    });
+    const run = await flowEngine.start(
+      approval({
+        escalations: [
+          { afterMs: 2 * DAY, assignees: { users: ['ceo'] } },
+          { afterMs: DAY, assignees: { users: ['boss'] } },
+        ],
+      }),
+      { input: claim },
+    );
+    const id = taskOf(run);
+    await flowTasks.wake(`task:${id}:escalate:0`, new Date(Date.now() + DAY).toISOString());
+    await flowTasks.wake(`task:${id}:escalate:1`, new Date(Date.now() + 2 * DAY).toISOString());
+    assert.deepEqual((await flowTasks.find(id))?.assignees.users, ['mert', 'boss', 'ceo']);
+    const wrong = await testTool.rejectionOf(flowTasks.snooze(id, { user: 'mert' }, Number.NaN));
+    assert.ok(wrong instanceof ValidationError);
+    const snoozed = await flowTasks.snooze(id, { user: 'mert' }, DAY);
+    await flowTasks.wake(`task:${id}:remind`, snoozed.nextRemindAt ?? '');
+    await flowTasks.wake(`task:${id}:remind`, snoozed.nextRemindAt ?? '');
+    const after = await flowTasks.find(id);
+    assert.deepEqual([reminded, after?.reminded, after?.nextRemindAt], [[id], 1, undefined]);
+  });
 });

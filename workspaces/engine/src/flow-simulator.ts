@@ -179,12 +179,19 @@ class FlowSimulator {
     if (callee.status === 'completed') {
       return { port: 'default', output: callee.outputs, isHeld: false };
     }
-    const error = callee.error ?? {
-      name: NO_SAMPLE,
-      message: `The flow ${ref} did not end: ${callee.status}`,
-      node: at.node.id,
-    };
-    return { error: { ...error, node: at.node.id }, isDeveloper: false };
+    if (callee.error === undefined) {
+      // A callee that waits for a signal no sample answers: a gap of the samples, not a failure
+      // of the flow, so it takes no error edge.
+      return {
+        error: {
+          name: NO_SAMPLE,
+          message: `The flow ${ref} did not end: ${callee.status}`,
+          node: at.node.id,
+        },
+        isDeveloper: true,
+      };
+    }
+    return { error: { ...callee.error, node: at.node.id }, isDeveloper: false };
   }
 
   /**

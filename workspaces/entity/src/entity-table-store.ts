@@ -71,13 +71,22 @@ class EntityTableStoreImpl implements EntityTableStore {
         }
       }
     }
-    if (JSON.stringify(await this.find(ref)) !== JSON.stringify(table)) {
+    if (this._canonical(await this.find(ref)) !== this._canonical(table)) {
       throw new DeveloperError(
         'leyyo.flow.entity.changed-table',
         `The table ${ref} is kept with other contents; a change is a new version`,
         { ref },
       );
     }
+  }
+
+  /** JSON with the keys of every object in order: a store may keep them in another (jsonb). */
+  private _canonical(value: unknown): string {
+    return JSON.stringify(value, (_key, v: unknown) =>
+      typeof v === 'object' && v !== null && !Array.isArray(v)
+        ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+        : v,
+    );
   }
 
   private _repo(): Repo {

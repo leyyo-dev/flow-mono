@@ -1,5 +1,6 @@
 import './guard.ts';
 
+export { ReplyNotTakenError } from './errors/reply-not-taken.error.ts';
 export { WorkflowClosedError } from './errors/workflow-closed.error.ts';
 export type { SagaActivities, SagaEndHandler } from './saga-activities.ts';
 export {

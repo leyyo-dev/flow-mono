@@ -372,7 +372,7 @@ nowhere.
 
 **What it brings.** Tasks that do not stall, without a scheduler written for each flow.
 
-**flow-u203** flow-t200, flow-t201, flow-t202
+**flow-u203** flow-t200, flow-t201, flow-t202, flow-t204
 
 ## Trying a flow before it is published: simulation (2026-11-26)
 
@@ -614,7 +614,7 @@ refusal, and undoes the step too when no reply comes in time; on Temporal the sa
 
 **What it brings.** Queued commands inside sagas, with their results, surviving restarts.
 
-**saga-u52** saga-t49, saga-t50, saga-t51, flow-t193
+**saga-u52** saga-t49, saga-t50, saga-t51, saga-t53, flow-t193
 
 ## A refusal undoes, a runtime failure is tried again
 

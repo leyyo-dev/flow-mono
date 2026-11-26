@@ -1,5 +1,6 @@
 {
   "leyyo.flow.temporal.error": {
-    "WorkflowClosedError": "Temporal closed the workflow {{id}}: {{status}}"
+    "WorkflowClosedError": "Temporal closed the workflow {{id}}: {{status}}",
+    "ReplyNotTakenError": "No run waits for the reply of the job {{jobId}} yet"
   }
 }

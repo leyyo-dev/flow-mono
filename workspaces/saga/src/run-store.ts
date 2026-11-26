@@ -38,6 +38,8 @@ class SagaRunRepo extends Repo<SagaRunRecord> {
 export interface RunStore {
   /** The name of this process in the `owner` of the runs it drives. */
   readonly owner: string;
+  /** Where the runs are kept, as `configure` set it. */
+  readonly storage: SagaStorage;
   /**
    * Sets where the runs are kept, before the repository is made.
    * @throws {DeveloperError} `leyyo.flow.saga.late-configure` once the repository exists.
@@ -52,6 +54,10 @@ export interface RunStore {
 class RunStoreImpl implements RunStore {
   readonly owner: string = randomUUID();
   private _storage: SagaStorage = {};
+
+  get storage(): SagaStorage {
+    return this._storage;
+  }
 
   configure(storage: SagaStorage): void {
     if (repositories.find(SagaRun) !== undefined) {

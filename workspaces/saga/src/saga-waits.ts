@@ -5,6 +5,7 @@ import { SagaWaitTimeoutError } from './errors/saga-wait-timeout.error.ts';
 import { runStore } from './run-store.ts';
 import type { SagaRunRecord } from './saga-run.ts';
 import type { SagaReply, SagaStep } from './saga.ts';
+import { sagaReplies } from './saga-reply.ts';
 import { SagaSettings } from './saga.settings.ts';
 
 const log = logger.named('leyyo.flow.saga.SagaWaits');
@@ -61,23 +62,7 @@ export class SagaWaits {
         results: { ...run.results, [step.name]: data === undefined ? null : structuredClone(data) },
       };
     }
-    const reply = (data ?? {}) as SagaReply;
-    if (reply.error !== undefined) {
-      // A refused command did nothing: only the steps before are undone.
-      return {
-        status: 'compensating',
-        step: run.step - 1,
-        error: { step: step.name, name: reply.error.name, message: reply.error.message },
-      };
-    }
-    return {
-      status: 'running',
-      step: run.step + 1,
-      results: {
-        ...run.results,
-        [step.name]: reply.result === undefined ? null : structuredClone(reply.result),
-      },
-    };
+    return sagaReplies.changesOf(run, step, (data ?? {}) as SagaReply);
   }
 
   /** Ends a run's wait and deadline when due at `at`; what the delayer calls; see `Sagas`. */

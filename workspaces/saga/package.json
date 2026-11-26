@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-saga",
-  "version": "2.0.22",
+  "version": "2.0.23",
   "description": "Sagas of the Leyyo platform: a business process over several services, step by step through commands of @leyyo/cqrs, with compensating steps in reverse order on a failure, its state in an entity record and its end events in the outbox",
   "keywords": [
     "leyyo",
