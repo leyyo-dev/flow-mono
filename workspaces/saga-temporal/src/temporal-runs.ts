@@ -7,10 +7,12 @@ import {
   type WorkflowHandle,
 } from '@temporalio/client';
 import { ApplicationFailure } from '@temporalio/common';
-import { temporal } from '@temporalio/proto';
+import proto from '@temporalio/proto';
 import { WorkflowClosedError } from './errors/workflow-closed.error.ts';
 import type { TemporalSagaRun } from './workflow-types.ts';
 
+// @temporalio/proto is CommonJS: its namespaces come from the default export.
+const { temporal } = proto;
 const ENDED = 'leyyo.flow.saga.ended';
 const STATE = 'leyyo.flow.saga.state';
 const RETRY = 'leyyo.flow.saga.retry-compensation';
