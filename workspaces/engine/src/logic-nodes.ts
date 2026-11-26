@@ -1,5 +1,6 @@
 import { DeveloperError } from '@leyyo/core';
 import { conditions, type Condition } from './conditions.ts';
+import { flowCalls } from './flow-calls.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { FQN } from './namespace.ts';
 import type { ConnectorContext, ConnectorResult } from './types.ts';
@@ -97,7 +98,7 @@ class LogicNodes {
         { name: 'limit', kind: 'warning' },
       ],
       look: { icon: 'loop', label: { en: 'While' } },
-      input: { type: 'object', required: ['all', 'maxIterations'] },
+      input: { type: 'object', required: ['maxIterations'] },
       execute: (ctx: ConnectorContext<WhileInput>) => this._runWhile(ctx),
     });
   }
@@ -361,3 +362,4 @@ class LogicNodes {
 }
 
 new LogicNodes().attach();
+flowCalls.attach();

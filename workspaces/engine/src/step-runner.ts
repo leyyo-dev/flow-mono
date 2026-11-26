@@ -5,7 +5,7 @@ import { StepTimeoutError } from './errors/step-timeout.error.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { references } from './references.ts';
 import type { FlowRun, RunError } from './run-types.ts';
-import type { StepResult } from './types.ts';
+import type { NodeContext, StepResult } from './types.ts';
 
 const log = logger.named('leyyo.flow.engine.StepRunner');
 
@@ -35,13 +35,7 @@ class StepRunner {
       input: references.resolve(node.inputs, scope),
       secrets,
       stepKey: `${run.id}:${node.id}:${String(visit.visit)}`,
-      node: {
-        id: node.id,
-        ports: (node.ports ?? []).map((p) => p.name),
-        state: run.states[node.id] ?? null,
-        incoming: visit.incoming,
-        ...(visit.from === undefined ? {} : { from: visit.from }),
-      },
+      node: this._nodeOf(run, visit),
     };
     const retry = spec?.defaults?.retry;
     const timeoutMs = spec?.defaults?.timeoutMs;
@@ -63,6 +57,21 @@ class StepRunner {
         isDeveloper,
       };
     }
+  }
+
+  /** The node as its connector sees it: its ports, its state, its run. */
+  private _nodeOf(run: FlowRun, visit: Visit): NodeContext {
+    const { node } = visit;
+    const ownPorts = node.ports ?? [];
+    return {
+      id: node.id,
+      ports: ownPorts.map((p) => p.name),
+      ownPorts,
+      run: { id: run.id, flow: run.flow },
+      state: run.states[node.id] ?? null,
+      incoming: visit.incoming,
+      ...(visit.from === undefined ? {} : { from: visit.from }),
+    };
   }
 
   /** The secrets a connector names, read now; one the reader lacks is left out. */

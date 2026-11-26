@@ -1,7 +1,7 @@
 // leyyo-define:literal
-const ITEMS = ['running', 'compensating', 'completed', 'compensated', 'failed'] as const;
+const ITEMS = ['running', 'waiting', 'compensating', 'completed', 'compensated', 'failed'] as const;
 /**
- * Where a run of a saga is: its steps run (`running`) or its completed steps are undone in
+ * Where a run of a saga is: its steps run (`running`), a step waits for an event (`waiting`), or its completed steps are undone in
  * reverse order (`compensating`); it ended with every step done (`completed`), with every completed
  * step undone (`compensated`), or with a compensation that kept failing (`failed`, a person has to
  * look at it).

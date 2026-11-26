@@ -5,6 +5,7 @@ import {
   Repo,
   repositories,
   RevisionConflictError,
+  UniqueConflictError,
   type EntityDocument,
 } from '@leyyo/entity';
 import {
@@ -46,6 +47,8 @@ export class FlowRunRecord {
 @Entity(FQN, { softDelete: false })
 export class FlowBlueprintRecord {
   @Field('leyyo.core.PlainText') id!: string;
+  /** `draft` (still changed), `published` (never changed again) or `archived` (no new runs). */
+  @Field('leyyo.core.PlainText') @Filterable() status!: string;
   @Field('unknown') blueprint!: unknown;
 }
 
@@ -169,8 +172,16 @@ class EntityBlueprintStore implements BlueprintStore {
 
   async save(blueprint: BlueprintJson): Promise<void> {
     const id = `${blueprint.fqn}@${String(blueprint.version)}`;
-    if ((await this._repo().find(id)) === undefined) {
-      await this._repo().insert({ id, blueprint });
+    if ((await this._repo().find(id)) !== undefined) {
+      return;
+    }
+    try {
+      await this._repo().insert({ id, status: 'published', blueprint });
+    } catch (e) {
+      // Another pod saved the same version at the same moment: a published version is the same.
+      if (!(e instanceof UniqueConflictError)) {
+        throw e;
+      }
     }
   }
 
@@ -180,8 +191,16 @@ class EntityBlueprintStore implements BlueprintStore {
   }
 
   private _repo(): Repo {
-    return repositories.find(FlowBlueprintRecord) ?? new BlueprintRecordRepo(this._storage);
+    return blueprintRepo(this._storage);
   }
+}
+
+/**
+ * The repository of the blueprints, made at its first use.
+ * @internal
+ */
+export function blueprintRepo(storage: EntityFlowStorage): Repo {
+  return repositories.find(FlowBlueprintRecord) ?? new BlueprintRecordRepo(storage);
 }
 
 /** The runs of the engine on entities: `flowEngine.use({ runs: entityRunStore() })`. */

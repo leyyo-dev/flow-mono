@@ -165,12 +165,12 @@ delay, retry) describe themselves the same way, so an editor lists them like any
 
 State and time are attached too; the engine and its logic nodes never keep them themselves:
 
-| Part         | Does                                                                                                    | Attached by default / in production                        |
-| ------------ | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| run store    | the record of a run: node outputs, gate counters, loop cursors, waiting signals, its lease and revision | memory / `@leyyo/flow-entity`                              |
-| delayer      | delays, `delayMs` of a while, timeouts, deadlines                                                       | in process / `@leyyo/delayed-entity` of leyyo/delayed-mono |
-| signal index | the run waiting for a `correlationKey`                                                                  | a query of the run store                                   |
-| queue        | spreads steps over pods                                                                                 | in process / leyyo/queue-mono                              |
+| Part         | Does                                                                                                    | Attached by default / in production                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| run store    | the record of a run: node outputs, gate counters, loop cursors, waiting signals, its lease and revision | memory / `@leyyo/flow-entity`                                                                                      |
+| delayer      | `Delay`, the `timeoutMs` of a `Wait`, the timeouts and deadlines of the sagas                           | timers of this process (`timerDelayer` of `@leyyo/flow`) / delayed jobs (`delayedDelayer` of `@leyyo/flow-entity`) |
+| signal index | the run waiting for a `correlationKey`                                                                  | a query of the run store                                                                                           |
+| queue        | spreads steps over pods                                                                                 | in process / leyyo/queue-mono                                                                                      |
 
 A run is one record: a node never gets a store of its own, it reads and writes its share through
 the step's context (`ctx.state`), and the whole run is written once per step with its revision.
@@ -209,8 +209,8 @@ The first runner, built on 2026-11-26 (`flowEngine.check`, `start`, `find`, `use
   The blueprints are kept in an attached store, so a run woken or taken over finds its version.
   Secrets come from an attached reader at every step, never from the run. A step is tried again by
   its connector's `defaults.retry` through `@leyyo/util-retry`, in the process.
-- Not yet: steps through a queue across pods, a host that calls `recover` and the delayer of
-  delayed jobs in the lifecycle, the run and blueprint stores on entities.
+- Built since (2026-11-26): the recovery host (`FlowHost`), the run and blueprint stores on
+  entities, the delayer on delayed jobs and the queue of runs; see below.
 
 Logic nodes and node ports, built on 2026-11-26 (the user chose ports per node): a connector with
 `dynamicPorts` lets each node give its own ports (`NodeJson.ports`: the branches of an `If`, the
@@ -235,6 +235,21 @@ registers `leyyo.flow.saga`; `SagaSettings.intervalMs` is gone, `FlowSettings.in
 both), and `SagaHost` only makes the repository of the runs at bootstrap. The sagas keep their own
 model and tests; their waits and deadlines (flow-28, flow-29) will use the base's delayer.
 
+Waits and deadlines of the sagas, built on 2026-11-26 (flow-28, flow-29): a step has `run` or
+`waitFor: { event, key, timeoutMs? }`; a run that reaches it is `waiting` (no lease, its
+`waitKey` filterable) until `sagas.signal(event, key, data)` claims it with its revision and goes
+on, the data as the step's result. A saga's `timeoutMs` sets the run's `deadline`. The delayer of
+`@leyyo/flow` wakes both (`sagas.wake(runId, at)`): a wait past its time undoes the steps before it
+(`SagaWaitTimeoutError`), a run past its deadline undoes what it did (`SagaTimeoutError`; the
+current step too when it was running). The driver checks the deadline before every step and every
+retry, so a step that keeps failing stops at it; the recovery also wakes waiting runs whose time
+passed.
+
+Failed runs, built on 2026-11-26 (flow-30): `sagas.retryCompensation(id)` claims a `failed` run
+with its revision and drives the compensation again from its step; `sagas.close(id, note)` sets
+`closedAt` and `closeNote` and leaves it `failed`; both refuse other runs
+(`SagaRunNotFailedError`). Every end is counted (`saga_runs_total`, `saga_run_duration_seconds`).
+
 A queue of runs, built on 2026-11-26 (flow-35): `FlowQueue` of `@leyyo/flow` (`push(target)`); with
 one attached (`flowEngine.use({ queue })`), starting, signalling, waking and recovering a run hand
 it to the queue instead of driving it, with a lease without an owner, so a lost job is handed out
@@ -249,6 +264,20 @@ on delayed jobs (`delayedDelayer(name, wake)`). A connector may check a node's i
 blueprint is checked (`check`); the logic nodes do. A step slower than its connector's
 `defaults.timeoutMs` fails with `StepTimeoutError` and is tried again by its retry. A failed run
 drops its waits, so no signal or time brings it back (found by the site session).
+
+Triggers and JSON Schemas, built on 2026-11-26 (flow-34): `flowEngine.activate(blueprint)` keeps a
+flow whose start triggers listen from the ready stage (`FlowTriggerHost`) to the drain, each
+`emit` starting a run; `deactivate(ref)` stops them. A JSON Schema given by hand is checked with Ajv
+when the application installs it (an optional peer, the user, 2026-11-26).
+
+The life of a blueprint on entities, built on 2026-11-26 (flow-37): `flowBlueprints` of
+`@leyyo/flow-entity` keeps a version as `draft` (`saveDraft`, changed again and again), moves it to
+`published` (`publish`: checked, then its triggers activated) and `archived` (`archive`: its
+triggers deactivated, its running runs go on, `find` still reads it) with the machine
+`leyyo.flow.entity.BlueprintLife` of `@leyyo/flow-fsm`; an archived version may be published
+again. A draft saved over a published or archived version is `BlueprintPublishedError`. A version
+the engine saves itself (`start` with a blueprint, `entityBlueprintStore().save`) is written as
+`published`, since a flow defined in code never has a draft.
 
 ### 4.2 Flows that call flows (the user, 2026-11-25)
 
@@ -277,6 +306,16 @@ so blueprints are kept with their versions; yet the engine does not own where:
   `sub`) passes to the callee, which never runs in another tenant.
 - **Export and import:** the manifest of an export lists the flows a flow calls, and the preflight
   check of an import looks for them like for connectors.
+
+Built on 2026-11-26 (flow-38): the node `leyyo.flow.engine.FlowCall@1` with the modes `wait` and
+`start`; the callee's run id is the step key of the call, so a retry or a takeover never starts a
+second one; the caller saves its wait before the callee starts, so a callee that ends at once (or
+on another pod through the queue) always finds it. The callee's outputs, by node id, are its
+output. `flowEngine.checkCalls` refuses cycles and missing callees (`flowBlueprints.publish` of
+`@leyyo/flow-entity` runs it); `maxCallDepth` (20) stops what a reference hides;
+`flowEngine.cancel` and a failure cancel the runs a run waits for (the status `cancelled`, new).
+Left: "the latest published" version resolved at the start, and the called flows in the manifest
+of an export and the preflight of an import.
 
 ### 4.3 Human tasks (the user, 2026-11-25)
 
@@ -311,6 +350,20 @@ a signal, and the signal comes from a person.
   against the schema; completing twice is a `ConflictError`; who did what goes to the history.
 - **Inbox:** "the tasks of this user" is a query of an attached task index; the application draws
   the inbox.
+
+Built on 2026-11-26 (flow-39): the node `leyyo.flow.engine.Task@1` (its buttons are the node's
+own ports, at least two, none named `default`, `error`, `timeout` or `cancelled`; refused by
+`flowEngine.check` otherwise), `flowTasks` (`inbox`, `claim`, `release`, `delegate`, `complete`,
+`cancel`) and the task stores (`memoryTaskStore`, `entityTaskStore` of `@leyyo/flow-entity`, whose
+inbox is three queries of the open records: by user, role and group). A task's id is the step key
+of its node's visit, so a step tried again opens it once. The run waits for the signal
+`leyyo.flow.task` with the task id; `complete` ends the wait by the button's port, which the
+engine's `engineHost.answer` takes (a signal has one port, a task many). `quorum` people pressing
+the same button, or one pressing a `decisive` button, decide; `requester` never answers (four
+eyes). `dueMs` is the deadline: the engine's wake takes `timeout`, and a hook of the waits
+(`waitEnds`) expires the task; a run that fails or is cancelled cancels its open tasks the same
+way. Left: reminders and "remind me later", escalation steps and a business calendar, every port
+connected at publishing, and who did what in the history.
 
 **Port kinds.** Every port has a kind, a literal like a log level; a user interface colours it by
 its kind, so red means the same in every flow. leyyo carries the kind and draws nothing; a port may
@@ -352,6 +405,19 @@ effects, to try it while it is built and to test it later.
   port kinds can make scenarios on their own (every negative port once).
 - **Called flows** answer from a sample, or are simulated with their own samples when asked.
 
+Built on 2026-11-26 (flow-41): `flowEngine.simulate(blueprint, { input, ctx, settings, samples,
+scenario, maxSteps })` drives a run of its own in a store in memory (the engine's stores, queue and
+delayer are never touched). A node with a sample never runs: the sample gives its output and port,
+or its error; a list answers one visit each, its last one kept. A node with side effects and no
+sample takes the first `examples` of its connector's output schema, else fails with
+`leyyo.flow.engine.no-sample`. Pure nodes run for real with `<secret:KEY>` in place of each secret;
+a wait with a time passes at once by its time port, a wait for a signal without a sample ends the
+simulation `waiting`. The answer lists the steps (inputs filled, port, output or error, sampled or
+not), the outputs, the unreached nodes and the problems (a sample off its output schema or with a
+port the node lacks, a side effect without a sample, an unanswered wait). Left: samples kept with
+the draft and taken by an export when asked, scenarios made from the negative ports, called flows
+simulated with their own samples, and the state changes in the trace.
+
 ### 4.5 Transforming values (the user, 2026-11-25)
 
 A ladder, from the simplest; most flows need the first two. A switch chooses a port by a value
@@ -365,8 +431,10 @@ A ladder, from the simplest; most flows need the first two. A switch chooses a p
    conditions use the filter operators of `pag` (`eq`, `in`, `between`, `starts`, ...), the
    language of the rule editor too. A table is data: checked by a schema, tried by a simulation,
    versioned.
-3. **Expression:** a safe expression language without `eval` to combine and compute fields (a
-   JSONata-like one; which is still to choose).
+3. **Expression:** a safe expression language without `eval` to combine and compute fields:
+   JSONata (the user, 2026-11-26), in `@leyyo/flow-expression` (built 2026-11-26): the node
+   `leyyo.flow.expression.Expression@1` over its `values`, checked when the flow is checked, at
+   most 4000 characters, compiled once; `ExpressionFailedError` (422) when it fails on its values.
 4. **Code:** a function the developer writes is a transform connector (`sideEffects: false`, its
    input and output from DTOs), kept in the repository, reviewed and tested, and listed by an
    editor like any node. Code typed into a blueprint and kept in a database would be remote code
@@ -374,7 +442,22 @@ A ladder, from the simplest; most flows need the first two. A switch chooses a p
    secrets, and can block a pod with a loop; `node:vm` is no security boundary. An optional package,
    `@leyyo/flow-code`, off by default, may run such code truly isolated (QuickJS in WebAssembly, with
    time and memory limits, no network or files, input in and output out), switched on by the
-   application and limited to a permission (the user, 2026-11-25).
+   application and limited to a permission (the user, 2026-11-25). Built on 2026-11-26 (flow-44):
+   `flowCode.enable({ timeoutMs, memoryBytes })` (100 ms and 16 MiB by default) attaches the node
+   `leyyo.flow.code.Code@1`; a fresh QuickJS runtime per run, the code as the body of a function
+   of `input`, its return value out as JSON; `CodeLimitError` (time, memory, stack) and
+   `CodeFailedError`. `flowCode.permission` (`leyyo.flow.code.write`) names the permission the
+   application checks where blueprints are saved.
+
+Built on 2026-11-26 (flow-42): the transform nodes `Lookup` (a key to `{ value }`, else its
+`default`, else the port `missing`) and `DecisionTable` (columns of input values, rows of cells
+with the operators of `pag` or `-` for any value, `then` outputs; the hit policies `first`,
+`unique`, which fails the run as `leyyo.flow.engine.ambiguous-table` when two rows hold, and
+`all`, which answers `{ results }`; the port `no-match`). A table lives in the node or is named
+(`velo.tax.Rates@2`) and read from the `TableStore` the application attaches
+(`flowEngine.use({ tables })`). `flowEngine.check` refuses a table without columns, an unknown hit
+policy, a row on a missing column or an unknown operator. Left: a store of named tables on entities
+with versions.
 
 ### 4.6 Names (the user, 2026-11-25)
 
@@ -383,6 +466,10 @@ from its kind and a counter of its container: `node-1`, `node-2` in a blueprint,
 blueprint store, `event-1` in a machine. A made name is kept with the definition, never renumbered
 and never given again after its thing is deleted, since edges, samples, runs and calls refer to
 it; a person may rename it once in a draft, and a published version keeps its names.
+
+Built on 2026-11-26 for blueprints: `blueprintIds` of `@leyyo/flow-engine` makes `node-{n}` and
+`edge-{n}`, the counters kept in `BlueprintJson.counters`. Port kinds are counted by the metrics of
+the engine (`flow_steps_total{port_kind}`, flow-40).
 
 The moves of `flow-fsm` may have optional event names (`approve: { draft: 'active', review:
 'published' }`, then `send('approve')`), added beside the matrix without changing it; a move

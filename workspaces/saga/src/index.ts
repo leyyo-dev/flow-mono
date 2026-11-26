@@ -1,7 +1,10 @@
 import './guard.ts';
 import './literals.ts';
 
+export { SagaRunNotFailedError } from './errors/saga-run-not-failed.error.ts';
 export { SagaStepTimeoutError } from './errors/saga-step-timeout.error.ts';
+export { SagaTimeoutError } from './errors/saga-timeout.error.ts';
+export { SagaWaitTimeoutError } from './errors/saga-wait-timeout.error.ts';
 export { SagaHost } from './host.ts';
 export type { SagaStorage } from './run-store.ts';
 export { SagaRun, type SagaRunError, type SagaRunRecord } from './saga-run.ts';
@@ -15,5 +18,6 @@ export type {
   SagaStep,
   SagaStepContext,
   SagaTopics,
+  SagaWait,
 } from './saga.ts';
 export { sagas, type Sagas } from './sagas.ts';

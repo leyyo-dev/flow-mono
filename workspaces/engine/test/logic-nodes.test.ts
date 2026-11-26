@@ -173,6 +173,8 @@ describe('logic nodes', () => {
         ['leyyo.flow.engine.If', true],
         ['leyyo.flow.engine.Switch', true],
         ['leyyo.flow.engine.Merge', false],
+        ['leyyo.flow.engine.FlowCall', false],
+        ['leyyo.flow.engine.Task', true],
       ],
     );
   });

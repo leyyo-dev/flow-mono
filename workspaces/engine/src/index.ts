@@ -1,13 +1,38 @@
 import './guard.ts';
 import './literals.ts';
 import './logic-nodes.ts';
+import './task-node.ts';
 
+export { blueprintIds, type BlueprintIds } from './blueprint-ids.ts';
 export { ConnectorKindItems, type ConnectorKind } from './connector-kind.ts';
+export { FlowCallDepthError } from './errors/flow-call-depth.error.ts';
+export { RunCancelledError } from './errors/run-cancelled.error.ts';
+export { TaskAnsweredError } from './errors/task-answered.error.ts';
+export { TaskChangedError } from './errors/task-changed.error.ts';
+export { TaskClosedError } from './errors/task-closed.error.ts';
+export { TaskNotAssignedError } from './errors/task-not-assigned.error.ts';
+export { TaskNotFoundError } from './errors/task-not-found.error.ts';
+export { TaskRequesterError } from './errors/task-requester.error.ts';
 export { RunChangedError } from './errors/run-changed.error.ts';
 export { RunStepLimitError } from './errors/run-step-limit.error.ts';
 export { StepTimeoutError } from './errors/step-timeout.error.ts';
 export { flowConnectors } from './flow-connectors.ts';
 export { flowEngine } from './flow-engine.ts';
+export { flowTasks } from './flow-tasks.ts';
+export { memoryTaskStore } from './memory-task-store.ts';
+export { TaskStatusItems, type TaskStatus } from './task-status.ts';
+export type {
+  FlowTask,
+  FlowTasks,
+  TaskActor,
+  TaskAnswer,
+  TaskAssignees,
+  TaskButton,
+  TaskPage,
+  TaskStore,
+} from './task-types.ts';
+export { flowMetrics, type FlowMetrics } from './flow-metrics.ts';
+export { FlowTriggerHost } from './flow-triggers.ts';
 export { memoryBlueprintStore, memoryRunStore } from './memory-run-store.ts';
 export { PortKindItems, type PortKind } from './port-kind.ts';
 export { RunStatusItems, type RunStatus } from './run-status.ts';
@@ -18,11 +43,18 @@ export type {
   FlowEngineParts,
   FlowRun,
   QueueEntry,
+  RunCaller,
   RunError,
   RunStore,
   StartOptions,
   WaitEntry,
 } from './run-types.ts';
+export type {
+  NodeSample,
+  SimulateOptions,
+  Simulation,
+  SimulationStep,
+} from './simulation-types.ts';
 export type {
   ConnectorCall,
   ConnectorContext,
@@ -32,6 +64,8 @@ export type {
   ListenContext,
   NodeContext,
   PortSpec,
+  StepCall,
   StepResult,
   StepWait,
+  TableStore,
 } from './types.ts';

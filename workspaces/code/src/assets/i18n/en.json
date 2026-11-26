@@ -1,0 +1,6 @@
+{
+  "leyyo.flow.code.error": {
+    "CodeFailedError": "The code failed with {{name}}: {{reason}}",
+    "CodeLimitError": "The code was stopped at its {{limit}} limit"
+  }
+}

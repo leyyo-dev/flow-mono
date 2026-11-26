@@ -1,7 +1,7 @@
 {
   "name": "@leyyo/flow-entity",
-  "version": "0.1.2",
-  "description": "State machines of @leyyo/flow-fsm on the status field of an entity of @leyyo/entity: moves saved with the revision and an outbox event, direct changes of the field refused, timed moves as delayed jobs",
+  "version": "0.1.3",
+  "description": "Flows of the Leyyo platform on entities: state machines of @leyyo/flow-fsm on the status field of an entity (moves with the revision and an outbox event, timed moves as delayed jobs), and the runs, blueprints and delayer of @leyyo/flow-engine on entities and delayed jobs",
   "keywords": [
     "leyyo",
     "typescript",

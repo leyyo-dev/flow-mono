@@ -27,7 +27,9 @@
     "workspaces/fsm",
     "workspaces/saga",
     "workspaces/entity",
-    "workspaces/engine"
+    "workspaces/engine",
+    "workspaces/expression",
+    "workspaces/code"
   ],
   "engines": {
     "node": ">=24"

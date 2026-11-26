@@ -69,13 +69,14 @@ process that runs delayed jobs binds the machines.
 
 ## Errors
 
-| Class                    | Status | When                                        |
-| ------------------------ | ------ | ------------------------------------------- |
-| `StateChangeDeniedError` | 409    | the state field changed outside its machine |
+| Class                     | Status | When                                               |
+| ------------------------- | ------ | -------------------------------------------------- |
+| `StateChangeDeniedError`  | 409    | the state field changed outside its machine        |
+| `BlueprintPublishedError` | 409    | a draft saved over a published or archived version |
 
 Developer errors: `leyyo.flow.entity.duplicate` (a machine name bound twice),
 `invalid-topic` (no topic from the machine's name), `unknown-machine` (a timeout job of a machine
-this process did not bind).
+this process did not bind), `unknown-delayer` (a wake job of a delayer this process did not make).
 
 ## The runs of the engine on entities
 
@@ -93,7 +94,38 @@ flowEngine.use({
 - A run is one record (`FlowRunRecord`), written with the record's revision; a write of another
   revision is `RunChangedError`. Its `status`, `leaseUntil` and `signals` are filterable, so a
   signal finds the waiting runs and the recovery the stale ones by a query.
-- A blueprint is kept by its reference (`fqn@version`) as it was saved first.
+- A blueprint is kept by its reference (`fqn@version`) as it was saved first; one the engine
+  saves itself is `published`.
+
+## Human tasks on entities
+
+```ts
+import { entityTaskStore } from '@leyyo/flow-entity';
+import { flowTasks } from '@leyyo/flow-engine';
+
+flowTasks.use(entityTaskStore()); // collection flow_tasks; { store, tasks } to change
+```
+
+A task is one record (`FlowTaskRecord`) with the filterable `status`, `users`, `roles` and
+`groups`; the inbox queries the open records by each and joins them, oldest first.
+
+## Drafts, published and archived versions
+
+```ts
+import { flowBlueprints } from '@leyyo/flow-entity';
+
+flowBlueprints.configure({ blueprints: 'flow_blueprints' }); // optional, like entityBlueprintStore
+await flowBlueprints.saveDraft(blueprint); // again and again while it is a draft
+await flowBlueprints.publish('velo.shop.OnOrder@2'); // checked; its triggers listen
+await flowBlueprints.archive('velo.shop.OnOrder@1'); // its triggers stop; its runs go on
+const kept = await flowBlueprints.find('velo.shop.OnOrder@2'); // { status, blueprint }
+```
+
+- The moves are the machine `leyyo.flow.entity.BlueprintLife` of `@leyyo/flow-fsm`:
+  `draft` → `published` ⇄ `archived`; another move is `TransitionNotAllowedError`.
+- A draft saved over a published or archived version is `BlueprintPublishedError` (409): a change
+  is a new version.
+- `BlueprintStatusItems` lists the statuses.
 - `delayedDelayer` wakes waiting runs with delayed jobs of `@leyyo/delayed`, which survive restarts
   and run once across pods; every process that runs delayed jobs makes the delayer with the same
   name (`leyyo.flow.entity.unknown-delayer` otherwise).

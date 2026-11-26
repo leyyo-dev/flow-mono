@@ -10,7 +10,7 @@ export interface FlowRecoveries {
   register(name: string, recovery: Recovery): void;
   /** Runs every recovery once; one that fails is logged and the others still run. */
   runAll(now?: Date): Promise<number>;
-  /** Forgets every recovery; only for tests. */
+  /** Forgets the recoveries the application registered; Leyyo's own stay. Only for tests. */
   $testReset(): void;
 }
 

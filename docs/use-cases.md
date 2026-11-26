@@ -295,6 +295,141 @@ no queue system.
 
 **flow-u124** flow-t121, flow-t122, flow-t123
 
+## A flow for every order: triggers (2026-11-26)
+
+**Situation.** Every order the shop's webhook receives starts the confirmation flow; publishing a
+new version of the flow must switch the webhook over, and a deploy must not leave it listening.
+
+**What Leyyo offers.** A trigger connector (`listen` with `emit`) at the start of a blueprint and
+`flowEngine.activate(blueprint)`: the trigger listens from the ready stage to the drain, each emit
+starts a run, `deactivate` stops it. Inputs given as JSON Schemas are checked with Ajv.
+
+**What it brings.** Flows start themselves from events, without a handler per flow.
+
+**flow-u129** flow-t126, flow-t127, flow-t128
+
+## Drafts, published and archived flows (2026-11-26)
+
+**Situation.** A clerk edits the shop's order flow for a week before it goes live; once live, the
+runs started on it must never see it change, and replacing it with a new version must stop the old
+one's webhook without breaking the orders it is handling.
+
+**What Leyyo offers.** `flowBlueprints` of `@leyyo/flow-entity`: `saveDraft` keeps a draft that may
+change, `publish` checks it and lets its triggers listen, `archive` stops them while its runs go
+on; the moves are a state machine of `@leyyo/flow-fsm`, so a move it lacks is
+`TransitionNotAllowedError`, and a draft saved over a published version is
+`BlueprintPublishedError`.
+
+**What it brings.** Editing and going live are two steps, and a version that ran is the version
+that stays.
+
+**flow-u137** flow-t133, flow-t134, flow-t135, flow-t136
+
+## One payment flow that every flow calls (2026-11-26)
+
+**Situation.** The shop's order, subscription and repair flows all charge a card the same way; the
+payment steps must be written once, run on their own record, and a failed or cancelled payment
+must reach the flow that waited for it.
+
+**What Leyyo offers.** The built-in node `FlowCall`: `wait` goes on with the callee's outputs or by
+`error` with its failure, `start` goes on at once; the callee is a run of its own that names its
+caller and gets its `$ctx`. `flowEngine.checkCalls` refuses flows that call each other and
+callees that are not published; `maxCallDepth` stops what only shows at run time;
+`flowEngine.cancel` cancels a run with the runs it waits for.
+
+**What it brings.** Shared sub-flows without copies, with records small enough to keep for years.
+
+**flow-u147** flow-t140, flow-t141, flow-t142, flow-t143, flow-t144, flow-t145, flow-t146
+
+## An expense claim a manager approves: human tasks (2026-11-26)
+
+**Situation.** An employee's expense claim waits for their manager or anyone in finance; a
+rejection needs a reason, the employee may not approve their own claim, a board decision needs two
+votes but one veto is enough, and a claim nobody answers in three days goes to escalation.
+
+**What Leyyo offers.** The built-in node `Task`: its buttons are ports with kinds, a JSON Schema
+checks the form's data, a button may ask for its own fields; `assignees` by user, role and group
+(references fill them from the run), `requester` for four eyes, `quorum` and `decisive` for
+several people, `dueMs` for the `timeout` port. `flowTasks.inbox(actor)` lists the open tasks a
+person may answer; `claim`, `release`, `delegate`, `complete` and `cancel` work on them, and
+`entityTaskStore()` keeps them in the service's database.
+
+**What it brings.** Approvals inside the flow, without a second workflow product; the application
+draws only the inbox.
+
+**flow-u154** flow-t148, flow-t149, flow-t150, flow-t151, flow-t152, flow-t153, flow-t155
+
+## Trying a flow before it is published: simulation (2026-11-26)
+
+**Situation.** The clerk who builds the confirmation flow wants to see what happens when the email
+bounces, without mailing a customer, waiting a day or reading the signing key.
+
+**What Leyyo offers.** `flowEngine.simulate(blueprint, { samples, scenario })`: samples answer the
+nodes with side effects (an output and a port, or an error), a scenario picks one per node, pure
+nodes and logic run for real, delays pass at once, secrets are placeholders. The answer is a trace
+of every step, the nodes never reached and the problems (samples off their schema, side effects
+without samples, waits nobody answers).
+
+**What it brings.** A flow tried in the editor and asserted in CI with the same samples.
+
+**flow-u161** flow-t156, flow-t157, flow-t158, flow-t159, flow-t160
+
+## Prices from tables: lookups and decision tables (2026-11-26)
+
+**Situation.** The shop's pricing flow needs the tax rate of a country and the discount of a
+customer; finance changes the rates and the discount rules more often than the flow.
+
+**What Leyyo offers.** The built-in nodes `Lookup` (a key to a value with a default, or the port
+`missing`) and `DecisionTable` (rows of conditions with the operators of the filters, the hit
+policies first, unique and all, the port `no-match`); a table sits in the node or is named and
+read from a table store the application attaches, so several flows share it.
+
+**What it brings.** Business rules as data that a person edits and a simulation tries, not code.
+
+**flow-u165** flow-t162, flow-t163, flow-t164
+
+## Totals without code: expressions (2026-11-26)
+
+**Situation.** The shop's flow needs the total of an order and a line for its invoice; a mapping
+or a table cannot compute them, and code typed into a blueprint would run on the server.
+
+**What Leyyo offers.** `@leyyo/flow-expression`: the node `Expression` evaluates a JSONata
+expression over the values references give it (`$sum(items.(price * qty))`), without `eval`; a
+broken expression is refused when the flow is checked, a failing one is `ExpressionFailedError`.
+
+**What it brings.** The computations of a flow as data an editor shows, with no code to deploy.
+
+**flow-u169** flow-t166, flow-t167, flow-t168
+
+## A few lines of a partner's code, isolated: the Code node (2026-11-26)
+
+**Situation.** A partner maps its own order format inside a flow and cannot ship a connector to
+the shop's repository; code typed into an editor must not reach the server, other tenants or the
+secrets, nor block a pod with a loop.
+
+**What Leyyo offers.** `@leyyo/flow-code`, off until `flowCode.enable()`: the node `Code` runs
+JavaScript in QuickJS on WebAssembly, a fresh sandbox per run without network, files, timers or
+host objects, stopped at its time and memory limits (`CodeLimitError`); `flowCode.permission`
+names who may write such code.
+
+**What it brings.** The rare case that needs code, without remote code execution.
+
+**flow-u173** flow-t170, flow-t171, flow-t172
+
+## Names an editor makes, outcomes a dashboard counts (2026-11-26)
+
+**Situation.** An editor adds nodes without asking for a name, and samples and runs refer to them
+for good; the operations team wants to see which flows end badly.
+
+**What Leyyo offers.** `blueprintIds.addNode` and `addEdge` give `node-{n}` and `edge-{n}` with a
+counter kept in the blueprint; the engine counts every step by the kind of the port it left by
+(`flow_steps_total{port_kind}`) and every run by how it ended (`flow_runs_total`).
+
+**What it brings.** Ids that never come back after a delete, and the negative outcomes of every
+flow on one dashboard.
+
+**flow-u132** flow-t130, flow-t131
+
 ## Placing an order over stock, payment and shipping: a saga (2026-11-18)
 
 **Situation.** Placing an order touches three services: the stock service reserves the items, the
@@ -370,6 +505,42 @@ step may run twice after a crash.
 **saga-u8** saga-t14, saga-t16, saga-t23, saga-t35
 
 **saga-e31** saga-t15, saga-t17, saga-t19, saga-t36
+
+## Waiting for a bank transfer, with deadlines: saga waits (2026-11-26)
+
+**Situation.** An order paid by bank transfer reserves the bike, waits up to three days for the
+money and ships; if the money does not come, the reservation is released. No order may stay open
+for more than a week, whatever its steps do.
+
+**In NestJS.** A status column, a cron job that scans it, a webhook handler that updates it, and
+the undo written by hand.
+
+**What Leyyo offers.** A step with `waitFor: { event, key, timeoutMs }` instead of `run`; the
+webhook calls `sagas.signal(event, orderId, data)`. A saga `timeoutMs` bounds the whole run. When a
+time passes, the completed steps are undone like after a refused step (`SagaWaitTimeoutError`,
+`SagaTimeoutError`); the times are woken by the delayer of `@leyyo/flow` (delayed jobs in
+production).
+
+**What it brings.**
+
+- A saga that waits for days without a status column or a cron job.
+- One place for the undo, whether a step refused, a wait ran out or the run took too long.
+
+**saga-u44** saga-t38, saga-t39, saga-t40, saga-t41, saga-t42, saga-t43
+
+## A person handles a failed saga run (2026-11-26)
+
+**Situation.** The refund of an order kept failing while the payment service was down for an
+hour; the run ended `failed`. Once the service is back, someone must finish the undo, or close the
+run after refunding by hand.
+
+**What Leyyo offers.** `sagas.retryCompensation(id)` goes on with the compensation from the step
+where it stopped; `sagas.close(id, note)` marks the run handled. The runs end in
+`saga_runs_total{saga, status}` and `saga_run_duration_seconds`.
+
+**What it brings.** A failed run is a task with two buttons, not a database edit.
+
+**saga-u48** saga-t45, saga-t46, saga-t47
 
 ## A refusal undoes, a runtime failure is tried again
 

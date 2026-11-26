@@ -34,4 +34,9 @@ export interface BlueprintJson {
   readonly label?: LocalText;
   readonly nodes: readonly NodeJson[];
   readonly edges: readonly EdgeJson[];
+  /**
+   * The last number given per kind of made id (`node` for `node-3`, `edge` for `edge-7`); kept with
+   * the blueprint so a number is never given again, also after its node was removed.
+   */
+  readonly counters?: Readonly<Record<string, number>>;
 }

@@ -1,0 +1,5 @@
+{
+  "leyyo.flow.expression.error": {
+    "ExpressionFailedError": "The expression failed at {{position}}: {{reason}}"
+  }
+}

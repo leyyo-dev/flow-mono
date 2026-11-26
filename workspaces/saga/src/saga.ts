@@ -44,7 +44,14 @@ export interface SagaStep<D> {
    * answer with its result: a local handler or a transport that answers (HTTP), never one that
    * answers only a receipt (a queue answers the id of a job).
    */
-  readonly run: (data: D, ctx: SagaStepContext) => CommandDto<unknown>;
+  readonly run?: (data: D, ctx: SagaStepContext) => CommandDto<unknown>;
+  /**
+   * Instead of `run`: the step waits for an event (an order paid by a bank transfer, a parcel
+   * delivered). The run is `waiting` until `sagas.signal(event, key, data)`, whose data is the
+   * step's result; after `timeoutMs` the wait fails with `SagaWaitTimeoutError` and the completed
+   * steps are undone. A step has `run` or `waitFor`, never both.
+   */
+  readonly waitFor?: SagaWait<D>;
   /**
    * The command that undoes the step, sent in reverse order when a later step fails; a step without
    * one is skipped then. It must also do nothing harm when there is nothing to undo: a step that
@@ -72,6 +79,16 @@ export interface SagaStep<D> {
   readonly isRetryable?: (error: unknown) => boolean;
 }
 
+/** What a waiting step waits for. */
+export interface SagaWait<D> {
+  /** The name of the event, dotted lowercase kebab-case (`velo.payments.transfer-received`). */
+  readonly event: string;
+  /** The correlation key of the run's event (the order's id), from its data and results. */
+  readonly key: (data: D, results: SagaResults) => string;
+  /** How long it waits at most, in milliseconds; for ever when missing. */
+  readonly timeoutMs?: number;
+}
+
 /** What `sagas.define` takes. */
 export interface SagaSpec<D> {
   /**
@@ -81,6 +98,12 @@ export interface SagaSpec<D> {
   readonly fqn: string;
   /** The steps, in the order they run; one at least. */
   readonly steps: readonly SagaStep<D>[];
+  /**
+   * How long a whole run may take, in milliseconds; past it the run fails with `SagaTimeoutError`
+   * and its completed steps are undone, also while a step keeps being tried again. No limit when
+   * missing.
+   */
+  readonly timeoutMs?: number;
 }
 
 /** What `start` takes beside the data. */
@@ -117,7 +140,7 @@ export interface Saga<D> {
    * Starts a run and drives it to its end in the caller's flow: answers the run as it ended
    * (`completed`, `compensated` or `failed`), or as it is when another driver took it over. A
    * failure of the store of the runs is thrown; the run then goes on in the recovery of
-   * `SagaHost` once its lease ran out.
+   * `FlowHost` once its lease ran out. A run that reached a waiting step answers `waiting`.
    * @throws {DeveloperError} `leyyo.flow.saga.id-taken` for an id of a run of another saga.
    */
   start(data: D, options?: SagaStartOptions): Promise<SagaRunRecord<D>>;

@@ -31,9 +31,14 @@ Workspaces (each versions on its own):
 - `workspaces/entity`: `@leyyo/flow-entity`, a machine on the state field of an entity, timed moves as delayed jobs (`x-be-component`).
 
 - `workspaces/types`: `@leyyo/flow-types`, the JSON shapes of blueprints and connector descriptors (`x-js-component`).
-- `workspaces/engine`: `@leyyo/flow-engine`, the connector pool; the runner and the logic nodes come next (`x-be-component`).
 
-Planned: `@leyyo/flow` (the run of a process, shared by the sagas and the engine); see `docs/design.md`.
+- `workspaces/base`: `@leyyo/flow`, what the sagas and the engine share: the recovery host, the delayer, the queue (`x-be-component`).
+
+- `workspaces/engine`: `@leyyo/flow-engine`, the flow engine: connectors, runs, logic, calls, human tasks, tables, simulation (`x-be-component`).
+
+- `workspaces/expression`: `@leyyo/flow-expression`, the `Expression` node on JSONata (`x-be-component`).
+
+- `workspaces/code`: `@leyyo/flow-code`, the `Code` node in QuickJS on WebAssembly, off by default (`x-be-component`).
 
 ## Commands
 

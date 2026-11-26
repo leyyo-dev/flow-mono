@@ -3,8 +3,10 @@ import { strict as assert } from 'node:assert';
 import {
   ConflictError,
   DeveloperError,
+  metricFactory,
   Field,
   findByFqn,
+  getFqn,
   ServiceUnavailableError,
   settings,
   ValidationError,
@@ -14,7 +16,16 @@ import { Command, CommandDto, CommandHandler, commands, type CommandExecutor } f
 import { entityStores, repositories, type OutboxEvent } from '@leyyo/entity';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import { FlowHost, FlowSettings } from '@leyyo/flow';
-import { SagaHost, SagaSettings, sagas, SagaStepTimeoutError, type Saga } from '@leyyo/flow-saga';
+import {
+  SagaHost,
+  SagaRunNotFailedError,
+  SagaSettings,
+  sagas,
+  SagaStepTimeoutError,
+  SagaTimeoutError,
+  SagaWaitTimeoutError,
+  type Saga,
+} from '@leyyo/flow-saga';
 
 // The commands of the services a placed order goes through.
 @Command()
@@ -633,6 +644,244 @@ describe('definitions', () => {
         sagas.configure({ collection: 'other' });
       }),
       'leyyo.flow.saga.late-configure',
+    );
+  });
+});
+
+describe('waits and deadlines', () => {
+  const DAY = 86_400_000;
+  const scheduled: [string, string][] = [];
+  const later = (ms: number): string => new Date(Date.now() + ms).toISOString();
+
+  /** A bank transfer: the stock is reserved, the saga waits for the money, then ships. */
+  function definePayByTransfer(timeoutMs?: number): Saga<PlaceOrderData> {
+    sagas.use({
+      delayer: {
+        schedule: (runId, at) => {
+          scheduled.push([runId, at]);
+          return Promise.resolve();
+        },
+      },
+    });
+    return sagas.define<PlaceOrderData>({
+      fqn: 'velo.sales.PayByTransfer',
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      steps: [
+        {
+          name: 'reserve-stock',
+          run: (data, ctx) =>
+            Object.assign(new ReserveStock(), { orderId: data.orderId, key: ctx.key }),
+          compensate: (_, results) =>
+            Object.assign(new ReleaseStock(), {
+              reservationId: results['reserve-stock'] as string,
+            }),
+        },
+        {
+          name: 'paid',
+          waitFor: {
+            event: 'velo.payments.transfer-received',
+            key: (data) => data.orderId,
+            timeoutMs: 3 * DAY,
+          },
+        },
+        { name: 'ship', run: (data) => Object.assign(new Ship(), { orderId: data.orderId }) },
+      ],
+    });
+  }
+
+  afterEach(() => {
+    scheduled.length = 0;
+  });
+
+  test('[saga-t38] a waiting step goes on with the data of its event as its result', async () => {
+    const saga = definePayByTransfer();
+    await withHandlers(async () => {
+      const run = await saga.start({ orderId: 'o21', amount: 900 }, { id: 'transfer-1' });
+      assert.deepEqual(
+        [run.status, script.calls, scheduled.length],
+        ['waiting', ['reserve o21'], 1],
+      );
+      assert.equal(await sagas.signal('velo.payments.transfer-received', 'o99', {}), 0);
+      assert.equal(await sagas.signal('velo.payments.transfer-received', 'o21', { iban: 'x' }), 1);
+      const done = await saga.find('transfer-1');
+      assert.deepEqual([done?.status, done?.results['paid']], ['completed', { iban: 'x' }]);
+      testMatch.same(script.calls, ['reserve o21', 'ship o21']);
+    });
+  });
+
+  test('[saga-t39] a wait that times out undoes the completed steps', async () => {
+    const saga = definePayByTransfer();
+    await withHandlers(async () => {
+      await saga.start({ orderId: 'o22', amount: 900 }, { id: 'transfer-2' });
+      assert.equal((await sagas.wake('transfer-2', later(DAY)))?.status, 'waiting');
+      const undone = await sagas.wake('transfer-2', later(4 * DAY));
+      assert.deepEqual(
+        [undone?.status, undone?.error?.name],
+        ['compensated', getFqn(SagaWaitTimeoutError)],
+      );
+      testMatch.same(script.calls, ['reserve o22', 'release res-o22']);
+    });
+  });
+
+  test('[saga-t40] a run past its deadline while waiting is undone with SagaTimeoutError', async () => {
+    const saga = definePayByTransfer(DAY);
+    await withHandlers(async () => {
+      const run = await saga.start({ orderId: 'o23', amount: 900 }, { id: 'transfer-3' });
+      assert.ok(run.deadline !== undefined);
+      assert.deepEqual(scheduled.map(([, at]) => at).sort(), [run.deadline, run.waitUntil].sort());
+      const undone = await sagas.wake('transfer-3', later(2 * DAY));
+      assert.deepEqual(
+        [undone?.status, undone?.error?.name],
+        ['compensated', getFqn(SagaTimeoutError)],
+      );
+    });
+  });
+
+  test('[saga-t41] a step that keeps failing stops at the deadline of the run, and is undone', async () => {
+    settings.load();
+    settings.$testSet(SagaSettings, { retryTimes: 100, retryDelayMs: 5, retryMaxDelayMs: 5 });
+    script.charge = 'down';
+    const saga = sagas.define<PlaceOrderData>({
+      fqn: 'velo.sales.QuickOrder',
+      timeoutMs: 40,
+      steps: [
+        {
+          name: 'reserve-stock',
+          run: (data, ctx) =>
+            Object.assign(new ReserveStock(), { orderId: data.orderId, key: ctx.key }),
+          compensate: (_, results) =>
+            Object.assign(new ReleaseStock(), {
+              reservationId: results['reserve-stock'] as string,
+            }),
+        },
+        {
+          name: 'charge',
+          run: (data, ctx) =>
+            Object.assign(new Charge(), {
+              orderId: data.orderId,
+              amount: data.amount,
+              runId: ctx.runId,
+              key: ctx.key,
+              attempt: ctx.attempt,
+            }),
+          compensate: (data) => Object.assign(new Refund(), { paymentId: `pay-${data.orderId}` }),
+        },
+      ],
+    });
+    sagas.use({ delayer: { schedule: () => Promise.resolve() } });
+    await withHandlers(async () => {
+      const run = await saga.start({ orderId: 'o24', amount: 10 }, { id: 'quick-1' });
+      assert.deepEqual([run.status, run.error?.name], ['compensated', getFqn(SagaTimeoutError)]);
+      assert.ok(script.calls.includes('refund pay-o24'));
+      assert.ok(script.calls.includes('release res-o24'));
+    });
+  });
+
+  test('[saga-t42] the recovery wakes a waiting run whose wake was lost', async () => {
+    const saga = definePayByTransfer();
+    await withHandlers(async () => {
+      await saga.start({ orderId: 'o25', amount: 900 }, { id: 'transfer-5' });
+      assert.equal(await sagas.recover(new Date(Date.now() + 4 * DAY)), 1);
+      assert.equal((await saga.find('transfer-5'))?.status, 'compensated');
+    });
+  });
+
+  test('[saga-t43] a step with both run and waitFor, or a saga timeoutMs of 0, is a developer error', () => {
+    assert.throws(
+      () =>
+        sagas.define<PlaceOrderData>({
+          fqn: 'velo.sales.Both',
+          steps: [
+            {
+              name: 'both',
+              run: (data) => Object.assign(new Ship(), { orderId: data.orderId }),
+              waitFor: { event: 'velo.x.y', key: (data) => data.orderId },
+            },
+          ],
+        }),
+      (e: unknown) => (e as DeveloperError).params['field'] === 'waitFor',
+    );
+    assert.throws(
+      () =>
+        sagas.define<PlaceOrderData>({
+          fqn: 'velo.sales.NoTime',
+          timeoutMs: 0,
+          steps: [
+            { name: 'ship', run: (data) => Object.assign(new Ship(), { orderId: data.orderId }) },
+          ],
+        }),
+      (e: unknown) => (e as DeveloperError).code === 'leyyo.flow.saga.invalid-timeout',
+    );
+  });
+});
+
+describe('failed runs and metrics', () => {
+  test('[saga-t45] a person tries the compensation of a failed run again, from where it stopped', async () => {
+    fastRetries();
+    script.ship = 'refuse';
+    script.refund = 'down';
+    const saga = definePlaceOrder();
+    await withHandlers(async () => {
+      const failed = await saga.start({ orderId: 'o41', amount: 30 }, { id: 'failed-1' });
+      assert.equal(failed.status, 'failed');
+      script.refund = 'ok';
+      const done = await sagas.retryCompensation('failed-1');
+      assert.deepEqual([done.status, done.compensationError], ['compensated', undefined]);
+      assert.ok(script.calls.includes('release res-o41'));
+    });
+  });
+
+  test('[saga-t46] a failed run is closed as handled once; other runs refuse both operations', async () => {
+    fastRetries();
+    script.ship = 'refuse';
+    script.refund = 'down';
+    const saga = definePlaceOrder();
+    await withHandlers(async () => {
+      await saga.start({ orderId: 'o42', amount: 30 }, { id: 'failed-2' });
+      const closed = await sagas.close('failed-2', 'refunded by hand');
+      assert.deepEqual(
+        [closed.status, closed.closeNote, typeof closed.closedAt],
+        ['failed', 'refunded by hand', 'string'],
+      );
+      assert.ok(
+        (await testTool.rejectionOf(sagas.close('failed-2'))) instanceof SagaRunNotFailedError,
+      );
+      script.ship = 'ok';
+      await saga.start({ orderId: 'o43', amount: 30 }, { id: 'done-1' });
+      const error = await testTool.rejectionOf(sagas.retryCompensation('done-1'));
+      assert.ok(error instanceof SagaRunNotFailedError);
+    });
+  });
+
+  test('[saga-t47] a run that ends is counted by saga and status, with its duration', async () => {
+    const counted: [string, unknown][] = [];
+    metricFactory.use({
+      createCounter: (spec) => ({
+        inc: (labels) => {
+          counted.push([spec.name, labels]);
+        },
+      }),
+      createHistogram: (spec) => ({
+        observe: (labels) => {
+          counted.push([spec.name, labels]);
+        },
+      }),
+      createGauge: () => ({ inc: () => undefined, dec: () => undefined, set: () => undefined }),
+    });
+    const saga = definePlaceOrder();
+    try {
+      await withHandlers(async () => {
+        await saga.start({ orderId: 'o44', amount: 30 });
+      });
+    } finally {
+      metricFactory.$testReset();
+    }
+    assert.deepEqual(
+      counted.filter(([name]) => name.startsWith('saga_')),
+      [
+        ['saga_runs_total', { saga: FQN, status: 'completed' }],
+        ['saga_run_duration_seconds', { saga: FQN, status: 'completed' }],
+      ],
     );
   });
 });

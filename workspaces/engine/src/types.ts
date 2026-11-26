@@ -5,6 +5,8 @@ import type {
   ConnectorLookJson,
   JsonSchemaObject,
   LocalText,
+  NodeJson,
+  PortJson,
 } from '@leyyo/flow-types';
 import type { ConnectorKind } from './connector-kind.ts';
 import type { PortKind } from './port-kind.ts';
@@ -30,6 +32,10 @@ export interface NodeContext {
   readonly from?: string;
   /** How many edges enter the node. */
   readonly incoming: number;
+  /** The run the step belongs to. */
+  readonly run?: { readonly id: string; readonly flow: string };
+  /** The node's own ports with their kinds and labels (the buttons of a task). */
+  readonly ownPorts?: readonly PortJson[];
 }
 
 /** What a step of a connector gets. */
@@ -59,6 +65,19 @@ export interface ConnectorResult<O> {
    * node can be reached (a `Merge` `any` that went on with the first arrival).
    */
   readonly cancelUpstream?: boolean;
+  /** Starts another flow as a run of its own once this step is written (the built-in `FlowCall`). */
+  readonly call?: StepCall;
+}
+
+/** A flow a step starts: its version, its input, and whether the caller waits for its end. */
+export interface StepCall {
+  /** The callee, `fqn@version`; the version is pinned. */
+  readonly flow: string;
+  readonly input: unknown;
+  /** `wait`: the step waits for the callee's end; `start`: the caller goes on at once. */
+  readonly mode: 'wait' | 'start';
+  /** The id of the callee's run: the step key, so a step tried again never starts a second one. */
+  readonly id: string;
 }
 
 /** What a waiting node waits for, and the ports it leaves by. */
@@ -78,7 +97,7 @@ export interface ListenContext<O> {
   /** The `$config` values of the connector's `secrets`, by key. */
   readonly secrets: Readonly<Record<string, string>>;
   /** Starts a run with the output of the trigger. */
-  emit(output: O): Promise<void>;
+  readonly emit: (output: O) => Promise<void>;
 }
 
 /**
@@ -109,11 +128,23 @@ export interface ConnectorSpec<I = unknown, O = unknown> {
    * Checks the inputs of a node as the blueprint gives them (references not filled yet), for
    * `flowEngine.check`; answers the problem, or `undefined` when there is none.
    */
-  readonly check?: (inputs: Readonly<Record<string, unknown>>) => string | undefined;
+  readonly check?: (
+    inputs: Readonly<Record<string, unknown>>,
+    node: NodeJson,
+  ) => string | undefined;
   /** The work of a step; every kind but a trigger has it. */
   readonly execute?: (ctx: ConnectorContext<I>) => Promise<ConnectorResult<O>> | ConnectorResult<O>;
   /** A trigger's listening; it answers how to stop. */
   readonly listen?: (ctx: ListenContext<O>) => Promise<() => Promise<void>>;
+}
+
+/**
+ * Where the named tables of the `Lookup` and `DecisionTable` nodes are kept (`velo.tax.Rates@2`),
+ * so several flows share a table that changes without touching them.
+ */
+export interface TableStore {
+  /** The table of a name with its version, or `undefined`. */
+  find(ref: string): Promise<unknown>;
 }
 
 /** A step asked of a connector by `flowConnectors.execute`. */
@@ -133,6 +164,7 @@ export interface StepResult {
   readonly isHeld: boolean;
   readonly wait?: StepWait;
   readonly cancelUpstream?: boolean;
+  readonly call?: StepCall;
 }
 
 /** The pool of the connectors the application attached. */
@@ -156,6 +188,12 @@ export interface FlowConnectors {
    * `unknown-port`, `not-executable` (a trigger).
    */
   execute(ref: string, call: ConnectorCall): Promise<StepResult>;
-  /** Forgets every connector the application attached; the built-in logic nodes stay. Only for tests. */
+  /** The kind of a port of a connector or of a node's own port; `neutral` for an unknown one. */
+  portKindOf(
+    ref: string,
+    port: string,
+    nodePorts?: readonly { readonly name: string; readonly kind: string }[],
+  ): string;
+  /** Forgets every connector the application attached; the nodes of leyyo's own packages stay. Only for tests. */
   $testReset(): void;
 }

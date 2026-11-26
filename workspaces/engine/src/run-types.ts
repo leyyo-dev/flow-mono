@@ -1,6 +1,8 @@
 import type { FlowDelayer, FlowQueue } from '@leyyo/flow';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import type { RunStatus } from './run-status.ts';
+import type { SimulateOptions, Simulation } from './simulation-types.ts';
+import type { TableStore } from './types.ts';
 
 /** The error that ended a run or that an `error` edge carries: its class by FQN, its message. */
 export interface RunError {
@@ -59,10 +61,22 @@ export interface FlowRun {
   readonly owner?: string;
   /** Until when the owner holds the run (ISO 8601); a run past it is taken over by `recover`. */
   readonly leaseUntil?: string;
+  /** The run and node that called this run (`FlowCall`), how deep, and whether they wait for it. */
+  readonly caller?: RunCaller;
   readonly startedAt: string;
   readonly finishedAt?: string;
   /** Moves on with every write; a write of another revision fails. */
   readonly revision: number;
+}
+
+/** The caller of a run started by a `FlowCall` node. */
+export interface RunCaller {
+  readonly run: string;
+  readonly node: string;
+  /** 1 for a run called by a run that nothing called. */
+  readonly depth: number;
+  /** Whether the caller waits for the end of this run. */
+  readonly isWaiting: boolean;
 }
 
 /**
@@ -103,6 +117,8 @@ export interface FlowEngineOptions {
   readonly maxSteps?: number;
   /** How long a process holds a run it drives; 60000 by default, longer than any step. */
   readonly leaseMs?: number;
+  /** How deep flows may call flows (`FlowCall`); 20 by default. */
+  readonly maxCallDepth?: number;
 }
 
 /** The parts the application attaches; each left out keeps the one in memory. */
@@ -116,6 +132,8 @@ export interface FlowEngineParts {
    * without one, the process that starts, signals, wakes or recovers a run drives it.
    */
   readonly queue?: FlowQueue;
+  /** The named tables of `Lookup` and `DecisionTable`; none by default. */
+  readonly tables?: TableStore;
   /** Reads a `$config` value; a connector gets only the keys it names. Never kept in a run. */
   readonly secrets?: (key: string) => string | undefined;
 }
@@ -149,6 +167,35 @@ export interface FlowEngine {
    * by another process, or not running, is answered as it is.
    */
   drive(runId: string): Promise<FlowRun | undefined>;
+  /**
+   * Keeps the blueprint and lets its triggers listen: now when the engine listens, else when the
+   * application is ready (`FlowTriggerHost`); each emit of a trigger starts a run with its output.
+   * A new activation of the same version replaces the old one.
+   * @throws {DeveloperError} `leyyo.flow.engine.invalid-blueprint`.
+   */
+  activate(blueprint: BlueprintJson): Promise<void>;
+  /** Stops the triggers of a flow (`fqn@version`). */
+  deactivate(ref: string): Promise<void>;
+  /**
+   * Checks the flows a blueprint calls (`FlowCall` with a fixed `flow`), and theirs: each is kept,
+   * and none calls back into the chain; what to run before publishing a flow.
+   * @throws {DeveloperError} `leyyo.flow.engine.unknown-flow` for a callee that is not kept,
+   * `leyyo.flow.engine.call-cycle` for a chain that comes back.
+   */
+  checkCalls(blueprint: BlueprintJson): Promise<void>;
+  /**
+   * Stops a run that has not ended (`cancelled`) and the runs it waits for; a caller waiting for it
+   * goes on by its `error` port with `RunCancelledError`. An ended run is answered as it is.
+   */
+  cancel(runId: string): Promise<FlowRun | undefined>;
+  /**
+   * Runs a flow without its side effects (`docs/design.md` 4.4): a store in memory of its own,
+   * samples instead of the nodes with side effects (or the first `examples` of their output schema),
+   * waits with a time passed at once, secrets never read; answers the trace.
+   * @throws {DeveloperError} `leyyo.flow.engine.invalid-blueprint`; `unknown-sample` for a scenario
+   * that names a sample the node does not have.
+   */
+  simulate(blueprint: BlueprintJson, options?: SimulateOptions): Promise<Simulation>;
   /** A run by its id, or `undefined`. */
   find(id: string): Promise<FlowRun | undefined>;
   /** Forgets the parts and the settings; only for tests. */

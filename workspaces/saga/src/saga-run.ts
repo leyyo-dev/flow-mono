@@ -52,6 +52,16 @@ export interface SagaRunRecord<D = unknown> extends EntityDocument {
    * @see ISO 8601
    */
   readonly leaseUntil?: string;
+  /** When a person closed the `failed` run as handled (ISO 8601). */
+  readonly closedAt?: string;
+  /** What the person wrote when closing it. */
+  readonly closeNote?: string;
+  /** The event a `waiting` run waits for, `[event, key]` as JSON; the signal finds it by this. */
+  readonly waitKey?: string;
+  /** Until when a `waiting` run waits (ISO 8601); after it, its wait timed out. */
+  readonly waitUntil?: string;
+  /** When the whole run times out (ISO 8601), for a saga with `timeoutMs`. */
+  readonly deadline?: string;
   /**
    * When the run ended (ISO 8601).
    * @see ISO 8601
@@ -95,6 +105,16 @@ export class SagaRun {
   @Field('string | undefined') owner?: string;
   /** Until when the owner holds the run. */
   @Field('string | undefined') @Filterable() @Sortable() leaseUntil?: string;
+  /** When a person closed the failed run as handled. */
+  @Field('string | undefined') @Filterable() closedAt?: string;
+  /** What the person wrote when closing it. */
+  @Field('string | undefined') closeNote?: string;
+  /** The event a waiting run waits for. */
+  @Field('string | undefined') @Filterable() waitKey?: string;
+  /** Until when a waiting run waits. */
+  @Field('string | undefined') @Filterable() waitUntil?: string;
+  /** When the whole run times out. */
+  @Field('string | undefined') @Filterable() deadline?: string;
   /** When the run ended. */
   @Field('string | undefined') finishedAt?: string;
 }

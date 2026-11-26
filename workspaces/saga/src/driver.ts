@@ -3,6 +3,9 @@ import { commands } from '@leyyo/cqrs';
 import { RecordNotFoundError, RevisionConflictError, type RecordOutboxEvent } from '@leyyo/entity';
 import { retryTool, type RetryOptions } from '@leyyo/util-retry';
 import { SagaStepTimeoutError } from './errors/saga-step-timeout.error.ts';
+import { SagaTimeoutError } from './errors/saga-timeout.error.ts';
+import { sagaDelayer } from './saga-delayer.ts';
+import { sagaMetrics } from './saga-metrics.ts';
 import { runStore } from './run-store.ts';
 import type { SagaRunError, SagaRunRecord } from './saga-run.ts';
 import { SagaSettings } from './saga.settings.ts';
@@ -20,6 +23,8 @@ export interface SagaPlan<D> {
   readonly steps: readonly SagaStep<D>[];
   /** Whether an error is a runtime failure, when the step has no `isRetryable`. */
   readonly isRetryable: (error: unknown) => boolean;
+  /** How long a whole run may take, from the saga's spec. */
+  readonly timeoutMs?: number;
 }
 
 /** How a call of a step (or its compensation) went, after its tries. */
@@ -45,6 +50,8 @@ type RunChanges = Partial<
     | 'owner'
     | 'leaseUntil'
     | 'finishedAt'
+    | 'waitKey'
+    | 'waitUntil'
   >
 >;
 
@@ -85,6 +92,8 @@ export interface SagaDriver {
    * took it over. A failure of the store is thrown; the run is recovered after its lease.
    */
   drive<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>>;
+  /** Turns a run to compensating because its deadline passed; `index` is the last step to undo. */
+  timeOut<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>, index: number): Promise<SagaRunRecord<D>>;
 }
 
 /** One turn of the driving loop: the run as written, and whether it ended. */
@@ -173,6 +182,13 @@ class SagaDriverImpl implements SagaDriver {
     if (step === undefined) {
       return { run: await this._finish(plan, start, 'completed', {}), isDone: true };
     }
+    if (this._isPastDeadline(start)) {
+      // The deadline came before this step started: it did nothing, so the ones before are undone.
+      return { run: await this._timeOut(plan, start, index - 1), isDone: false };
+    }
+    if (step.waitFor !== undefined) {
+      return { run: await this._wait(plan, start, step), isDone: true };
+    }
     const outcome = await this._call(plan, start, step, 'run');
     const run = outcome.run;
     if (outcome.ok) {
@@ -203,6 +219,69 @@ class SagaDriverImpl implements SagaDriver {
       }),
       isDone: false,
     };
+  }
+
+  /** Puts the run to wait for the step's event, and schedules the end of the wait. */
+  private async _wait<D>(
+    plan: SagaPlan<D>,
+    start: SagaRunRecord<D>,
+    step: SagaStep<D>,
+  ): Promise<SagaRunRecord<D>> {
+    const wait = step.waitFor;
+    if (wait === undefined) {
+      return start;
+    }
+    const key = wait.key(start.data, start.results);
+    const until =
+      wait.timeoutMs === undefined
+        ? undefined
+        : new Date(Date.now() + wait.timeoutMs).toISOString();
+    const run = await this._write(
+      start,
+      {
+        status: 'waiting',
+        attempts: 0,
+        waitKey: JSON.stringify([wait.event, key]),
+        ...(until === undefined ? {} : { waitUntil: until }),
+      },
+      { unset: ['owner', 'leaseUntil'] },
+    );
+    if (until !== undefined) {
+      await sagaDelayer.schedule(run.id, until);
+    }
+    log.info('saga waits for an event', { saga: plan.fqn, id: run.id, event: wait.event, key });
+    return run;
+  }
+
+  /**
+   * Turns the run to compensating because its deadline passed; `index` is the last step to undo:
+   * the current one when it may have done its work, the one before when it did not start.
+   */
+  async timeOut<D>(
+    plan: SagaPlan<D>,
+    run: SagaRunRecord<D>,
+    index: number,
+  ): Promise<SagaRunRecord<D>> {
+    return this._timeOut(plan, run, index);
+  }
+
+  private async _timeOut<D>(
+    plan: SagaPlan<D>,
+    run: SagaRunRecord<D>,
+    index: number,
+  ): Promise<SagaRunRecord<D>> {
+    const error = new SagaTimeoutError({ saga: plan.fqn, timeoutMs: plan.timeoutMs ?? 0 });
+    log.warn('saga run timed out; the completed steps are undone', { saga: plan.fqn, id: run.id });
+    return this._write(
+      run,
+      { status: 'compensating', step: index, attempts: 0, error: errorOf(error) },
+      { unset: ['waitKey', 'waitUntil'] },
+    );
+  }
+
+  /** Whether the run's deadline passed. */
+  private _isPastDeadline<D>(run: SagaRunRecord<D>): boolean {
+    return run.deadline !== undefined && run.deadline <= new Date().toISOString();
   }
 
   /** Undoes the next completed step of a compensating run, last first. */
@@ -258,15 +337,23 @@ class SagaDriverImpl implements SagaDriver {
       try {
         const command =
           kind === 'run'
-            ? step.run(run.data, ctx)
+            ? step.run?.(run.data, ctx)
             : // Only steps with a compensation reach here.
               (step.compensate?.(run.data, run.results, ctx) as object);
+        if (command === undefined) {
+          return { ok: true, result: null, run };
+        }
         const result = await this._timed(plan, step, commands.send(command));
         return { ok: true, result: result === undefined ? null : structuredClone(result), run };
       } catch (e) {
         const isRuntime = this._isRetryable(isRetryable, e);
         if (!isRuntime || attempt > retry.times) {
           return { ok: false, error: e, isRuntime, run };
+        }
+        if (kind === 'run' && this._isPastDeadline(run)) {
+          // The run's time is up while the step keeps failing: no more tries, the compensation starts.
+          const timeout = new SagaTimeoutError({ saga: plan.fqn, timeoutMs: plan.timeoutMs ?? 0 });
+          return { ok: false, error: timeout, isRuntime: true, run };
         }
         const delayMs = retryTool.delayOf(retry, attempt);
         log.warn('saga step failed; tried again', {
@@ -355,6 +442,12 @@ class SagaDriverImpl implements SagaDriver {
     if (status !== 'failed') {
       log.info(`saga ${status}`, { saga: plan.fqn, id: run.id });
     }
+    const started = Date.parse(run.createdAt);
+    sagaMetrics.finished(
+      plan.fqn,
+      status,
+      Number.isNaN(started) ? 0 : (Date.now() - started) / 1000,
+    );
     return done;
   }
 

@@ -3,6 +3,13 @@ import { DeveloperError, getFqn, logger } from '@leyyo/core';
 import { flowRecoveries, timerDelayer, type FlowDelayer, type FlowQueue } from '@leyyo/flow';
 import type { BlueprintJson, NodeJson } from '@leyyo/flow-types';
 import { blueprintCheck } from './blueprint-check.ts';
+import { blueprintGraph } from './blueprint-graph.ts';
+import { engineHost } from './engine-host.ts';
+import { flowCalls } from './flow-calls.ts';
+import { flowMetrics } from './flow-metrics.ts';
+import { flowSimulator } from './flow-simulator.ts';
+import { flowTasks } from './flow-tasks.ts';
+import { flowTriggers } from './flow-triggers.ts';
 import { RunChangedError } from './errors/run-changed.error.ts';
 import { RunStepLimitError } from './errors/run-step-limit.error.ts';
 import { memoryBlueprintStore, memoryRunStore } from './memory-run-store.ts';
@@ -13,16 +20,22 @@ import type {
   FlowEngineParts,
   FlowRun,
   QueueEntry,
+  RunCaller,
   RunError,
   RunStore,
   StartOptions,
   WaitEntry,
 } from './run-types.ts';
+import { runWrites } from './run-writes.ts';
+import type { SimulateOptions, Simulation } from './simulation-types.ts';
+import { waitEnds } from './wait-ends.ts';
+import { tableNodes } from './table-nodes.ts';
 import { stepRunner, type StepOutcome } from './step-runner.ts';
 
 const log = logger.named('leyyo.flow.engine.FlowEngine');
 const MAX_STEPS = 1000;
 const LEASE_MS = 60_000;
+const MAX_CALL_DEPTH = 20;
 
 class FlowEngineImpl implements FlowEngine {
   /** The name of this process among the drivers of runs. */
@@ -32,8 +45,22 @@ class FlowEngineImpl implements FlowEngine {
   private _delayer: FlowDelayer = timerDelayer((id, at) => this.wake(id, new Date(at)));
   private _secrets: (key: string) => string | undefined = () => undefined;
   private _queue: FlowQueue | undefined;
+  /** The runs this process drives now. */
+  private readonly _driving = new Set<string>();
   private _maxSteps = MAX_STEPS;
   private _leaseMs = LEASE_MS;
+  private _maxCallDepth = MAX_CALL_DEPTH;
+
+  constructor() {
+    engineHost.bind({
+      runs: () => this._runs,
+      blueprints: () => this._blueprints,
+      maxCallDepth: () => this._maxCallDepth,
+      startRun: (blueprint, options, id, caller) => this._startRun(blueprint, options, id, caller),
+      resume: (run, wait, output, port) => this._resume(run, [wait], () => ({ output, port })),
+      fail: (run, error) => this._fail(run, error),
+    });
+  }
 
   use(parts: FlowEngineParts): void {
     this._runs = parts.runs ?? this._runs;
@@ -41,37 +68,52 @@ class FlowEngineImpl implements FlowEngine {
     this._delayer = parts.delayer ?? this._delayer;
     this._secrets = parts.secrets ?? this._secrets;
     this._queue = parts.queue ?? this._queue;
+    tableNodes.use(parts.tables);
   }
 
   configure(options: FlowEngineOptions): void {
     this._maxSteps = options.maxSteps ?? this._maxSteps;
     this._leaseMs = options.leaseMs ?? this._leaseMs;
+    this._maxCallDepth = options.maxCallDepth ?? this._maxCallDepth;
   }
 
   check(blueprint: BlueprintJson): void {
     blueprintCheck.check(blueprint);
   }
 
-  async start(blueprint: BlueprintJson, options: StartOptions = {}): Promise<FlowRun> {
+  start(blueprint: BlueprintJson, options: StartOptions = {}): Promise<FlowRun> {
+    return this._startRun(blueprint, options, randomUUID(), undefined);
+  }
+
+  simulate(blueprint: BlueprintJson, options: SimulateOptions = {}): Promise<Simulation> {
+    return flowSimulator.run(blueprint, options);
+  }
+
+  checkCalls(blueprint: BlueprintJson): Promise<void> {
+    return flowCalls.check(blueprint);
+  }
+
+  cancel(runId: string): Promise<FlowRun | undefined> {
+    return flowCalls.cancel(runId);
+  }
+
+  /** Keeps the blueprint and runs a new run of it, with its id and its caller (`FlowCall`). */
+  private async _startRun(
+    blueprint: BlueprintJson,
+    options: StartOptions,
+    id: string,
+    caller: RunCaller | undefined,
+  ): Promise<FlowRun> {
     const starts = blueprintCheck.check(blueprint);
     await this._blueprints.save(blueprint);
-    const run: FlowRun = {
-      id: randomUUID(),
-      flow: `${blueprint.fqn}@${String(blueprint.version)}`,
-      status: 'running',
-      input: options.input ?? null,
-      ctx: options.ctx ?? {},
-      settings: options.settings ?? {},
-      outputs: {},
-      queue: starts.map((node) => ({ node })),
-      waits: [],
-      states: {},
-      visits: {},
-      steps: 0,
-      ...this._handOff(),
-      startedAt: new Date().toISOString(),
-      revision: 1,
-    };
+    const run = runWrites.create({
+      blueprint,
+      options,
+      id,
+      caller,
+      starts,
+      lease: this._handOff(),
+    });
     await this._runs.insert(run);
     return this._continue(run, blueprint);
   }
@@ -86,24 +128,15 @@ class FlowEngineImpl implements FlowEngine {
     if (due.length === 0) {
       return run;
     }
-    return this._resume(
-      run,
-      due,
-      () => null,
-      (w) => w.onTime,
-    );
+    await waitEnds.ended(due, 'time');
+    return this._resume(run, due, (w) => ({ output: null, port: w.onTime }));
   }
 
   async signal(name: string, key: string, data: unknown = null): Promise<number> {
     let count = 0;
     for (const run of await this._runs.findWaiting({ name, key })) {
       const matched = run.waits.filter((w) => w.signal?.name === name && w.signal.key === key);
-      await this._resume(
-        run,
-        matched,
-        () => data,
-        (w) => w.onSignal,
-      );
+      await this._resume(run, matched, (w) => ({ output: data, port: w.onSignal }));
       count++;
     }
     return count;
@@ -118,7 +151,7 @@ class FlowEngineImpl implements FlowEngine {
         continue;
       }
       try {
-        const taken = await this._runs.update({ ...this._unleased(stale), ...this._handOff() });
+        const taken = await this._runs.update({ ...runWrites.unleased(stale), ...this._handOff() });
         log.info('a run is taken over from a process that stopped', { run: taken.id });
         await this._continue(taken, blueprint);
         count++;
@@ -136,10 +169,12 @@ class FlowEngineImpl implements FlowEngine {
     if (run?.status !== 'running') {
       return run;
     }
-    const isHeld =
+    const isHeldElsewhere =
       run.owner !== undefined &&
       run.owner !== this._owner &&
       (run.leaseUntil ?? '') > new Date().toISOString();
+    // A second job of the same run on this pod while it is driven here is left out too.
+    const isHeld = isHeldElsewhere || this._driving.has(runId);
     const blueprint = await this._blueprints.find(run.flow);
     if (isHeld || blueprint === undefined) {
       return run;
@@ -154,6 +189,20 @@ class FlowEngineImpl implements FlowEngine {
     }
   }
 
+  async activate(blueprint: BlueprintJson): Promise<void> {
+    await this._blueprints.save(blueprint);
+    await flowTriggers.activate(blueprint);
+  }
+
+  deactivate(ref: string): Promise<void> {
+    return flowTriggers.deactivate(ref);
+  }
+
+  /** A `$config` value for the triggers. */
+  secret(key: string): string | undefined {
+    return this._secrets(key);
+  }
+
   find(id: string): Promise<FlowRun | undefined> {
     return this._runs.find(id);
   }
@@ -164,27 +213,31 @@ class FlowEngineImpl implements FlowEngine {
     this._delayer = timerDelayer((id, at) => this.wake(id, new Date(at)));
     this._secrets = () => undefined;
     this._queue = undefined;
+    flowTriggers.$testReset();
+    flowTasks.$testReset();
+    tableNodes.$testReset();
     this._maxSteps = MAX_STEPS;
     this._leaseMs = LEASE_MS;
+    this._maxCallDepth = MAX_CALL_DEPTH;
   }
 
   /** Ends the matched waits with an output and a port each, then drives the run again. */
   private async _resume(
     run: FlowRun,
     matched: readonly WaitEntry[],
-    outputOf: (wait: WaitEntry) => unknown,
-    portOf: (wait: WaitEntry) => string,
+    answer: (wait: WaitEntry) => { readonly output: unknown; readonly port: string },
   ): Promise<FlowRun> {
     const blueprint = await this._blueprints.find(run.flow);
-    const isOver = run.status === 'failed' || run.status === 'completed';
+    const isOver = run.status !== 'running' && run.status !== 'waiting';
     if (blueprint === undefined || matched.length === 0 || isOver) {
       return run;
     }
     let outputs = run.outputs;
     let queue = run.queue;
     for (const wait of matched) {
-      outputs = { ...outputs, [wait.node]: this._json(outputOf(wait)) };
-      queue = [...queue, ...this._targets(blueprint, wait.node, portOf(wait))];
+      const { output, port } = answer(wait);
+      outputs = { ...outputs, [wait.node]: runWrites.json(output) };
+      queue = [...queue, ...blueprintGraph.targets(blueprint, wait.node, port)];
     }
     try {
       const resumed = await this._runs.update({
@@ -208,6 +261,7 @@ class FlowEngineImpl implements FlowEngine {
   private async _drive(start: FlowRun, blueprint: BlueprintJson): Promise<FlowRun> {
     const nodes = new Map(blueprint.nodes.map((n) => [n.id, n]));
     let run = start;
+    this._driving.add(start.id);
     try {
       while (run.status === 'running') {
         run = await this._step(run, blueprint, nodes);
@@ -219,6 +273,8 @@ class FlowEngineImpl implements FlowEngine {
         return (await this._runs.find(run.id)) ?? run;
       }
       throw e;
+    } finally {
+      this._driving.delete(start.id);
     }
   }
 
@@ -266,111 +322,77 @@ class FlowEngineImpl implements FlowEngine {
     return this._apply(next, blueprint, entry, outcome);
   }
 
-  /** Writes what a step gave: its error edge, a hold, a wait, or its port's edges. */
+  /**
+   * Writes what a step gave; a call (`FlowCall`) is refused or started after the write, and the run
+   * is read again, since a callee that ended at once has already handed its end back.
+   */
   private async _apply(
     run: FlowRun,
     blueprint: BlueprintJson,
     entry: QueueEntry,
     outcome: StepOutcome,
   ): Promise<FlowRun> {
-    const nodeId = entry.node;
-    if ('error' in outcome) {
-      const hasErrorEdge = blueprint.edges.some(
-        (e) => e.source === nodeId && e.sourcePort === 'error',
+    const call = 'error' in outcome ? undefined : outcome.call;
+    if (call === undefined) {
+      return this._write({ run, blueprint, entry }, outcome);
+    }
+    const refusal = await flowCalls.refuse(run, call);
+    if (refusal !== undefined) {
+      const { isDeveloper, ...error } = refusal;
+      return this._write(
+        { run, blueprint, entry },
+        {
+          error: { ...error, node: entry.node },
+          isDeveloper,
+        },
       );
-      if (outcome.isDeveloper || !hasErrorEdge) {
-        return this._fail(run, outcome.error);
-      }
-      return this._runs.update({
-        ...run,
-        outputs: { ...run.outputs, [nodeId]: { error: outcome.error } },
-        queue: [...run.queue, ...this._targets(blueprint, nodeId, 'error')],
-      });
     }
-    const states =
-      outcome.state === undefined ? run.states : { ...run.states, [nodeId]: outcome.state };
-    if (outcome.wait !== undefined) {
-      const { delayMs, signal, onTime, onSignal } = outcome.wait;
-      const until =
-        delayMs === undefined ? undefined : new Date(Date.now() + delayMs).toISOString();
-      const wait: WaitEntry = {
-        node: nodeId,
-        ...(entry.from === undefined ? {} : { from: entry.from }),
-        ...(until === undefined ? {} : { until }),
-        ...(signal === undefined ? {} : { signal }),
-        onTime: onTime ?? 'default',
-        onSignal: onSignal ?? 'default',
-      };
-      const saved = await this._runs.update({ ...run, states, waits: [...run.waits, wait] });
-      if (until !== undefined) {
-        await this._delayer.schedule(run.id, until);
-      }
-      return saved;
-    }
-    if (outcome.isHeld) {
-      return this._runs.update({ ...run, states });
-    }
-    const kept =
-      outcome.cancelUpstream === true ? this._withoutUpstream(run, blueprint, nodeId) : run;
-    return this._runs.update({
-      ...kept,
-      states,
-      outputs: { ...run.outputs, [nodeId]: this._json(outcome.output) },
-      queue: [...kept.queue, ...this._targets(blueprint, nodeId, outcome.port)],
-    });
+    const saved = await this._write({ run, blueprint, entry }, outcome);
+    await flowCalls.start(saved, entry.node, call);
+    return (await this._runs.find(saved.id)) ?? saved;
   }
 
-  /**
-   * The run without the queued and waiting nodes that lead to `nodeId` and that it does not lead
-   * back to: the late branches of a round, stopped.
-   */
-  private _withoutUpstream(run: FlowRun, blueprint: BlueprintJson, nodeId: string): FlowRun {
-    const downstream = this._reach(blueprint, nodeId, 'down');
-    const upstream = this._reach(blueprint, nodeId, 'up');
-    const isLate = (node: string): boolean => upstream.has(node) && !downstream.has(node);
-    return {
-      ...run,
-      queue: run.queue.filter((e) => !isLate(e.node)),
-      waits: run.waits.filter((w) => !isLate(w.node)),
-    };
-  }
-
-  /** The nodes reachable from `start` along the edges (`down`) or against them (`up`). */
-  private _reach(blueprint: BlueprintJson, start: string, way: 'up' | 'down'): Set<string> {
-    const found = new Set<string>();
-    const next = [start];
-    for (let node = next.pop(); node !== undefined; node = next.pop()) {
-      for (const e of blueprint.edges) {
-        const [from, to] = way === 'down' ? [e.source, e.target] : [e.target, e.source];
-        if (from === node && !found.has(to)) {
-          found.add(to);
-          next.push(to);
-        }
-      }
-    }
-    return found;
-  }
-
-  /** No step left: `waiting` while a node waits, else `completed`; the lease is let go. */
-  private _settle(run: FlowRun): Promise<FlowRun> {
-    const rest = this._unleased(run);
-    return this._runs.update(
-      run.waits.length > 0
-        ? { ...rest, status: 'waiting' }
-        : { ...rest, status: 'completed', finishedAt: new Date().toISOString() },
+  private _write(
+    target: {
+      readonly run: FlowRun;
+      readonly blueprint: BlueprintJson;
+      readonly entry: QueueEntry;
+    },
+    outcome: StepOutcome,
+  ): Promise<FlowRun> {
+    return runWrites.write(
+      { runs: this._runs, delayer: this._delayer, fail: (run, error) => this._fail(run, error) },
+      target,
+      outcome,
     );
   }
 
-  private _fail(run: FlowRun, error: RunError): Promise<FlowRun> {
+  /** No step left: `waiting` while a node waits, else `completed`; the lease is let go. */
+  private async _settle(run: FlowRun): Promise<FlowRun> {
+    const rest = runWrites.unleased(run);
+    if (run.waits.length > 0) {
+      return this._runs.update({ ...rest, status: 'waiting' });
+    }
+    flowMetrics.finished(run.flow, 'completed');
+    const done = await this._runs.update({
+      ...rest,
+      status: 'completed',
+      finishedAt: new Date().toISOString(),
+    });
+    await flowCalls.ended(done);
+    return done;
+  }
+
+  private async _fail(run: FlowRun, error: RunError): Promise<FlowRun> {
+    flowMetrics.finished(run.flow, 'failed');
     log.error('a flow run failed', {
       run: run.id,
       flow: run.flow,
       error: error.name,
       node: error.node,
     });
-    const rest = this._unleased(run);
-    return this._runs.update({
-      ...rest,
+    const failed = await this._runs.update({
+      ...runWrites.unleased(run),
       // A failed run is over: its waits end with it, so no signal or time brings it back.
       waits: [],
       queue: [],
@@ -378,13 +400,9 @@ class FlowEngineImpl implements FlowEngine {
       error,
       finishedAt: new Date().toISOString(),
     });
-  }
-
-  /** The run without its owner and lease: nobody drives a run that waits or ended. */
-  private _unleased(run: FlowRun): FlowRun {
-    return Object.fromEntries(
-      Object.entries(run).filter(([key]) => key !== 'owner' && key !== 'leaseUntil'),
-    ) as unknown as FlowRun;
+    await waitEnds.ended(run.waits, 'over');
+    await flowCalls.ended(failed);
+    return failed;
   }
 
   /** Drives the run here, or hands it to the queue, whose worker drives it on any pod. */
@@ -410,21 +428,15 @@ class FlowEngineImpl implements FlowEngine {
   private _lease(): { owner: string; leaseUntil: string } {
     return { owner: this._owner, leaseUntil: new Date(Date.now() + this._leaseMs).toISOString() };
   }
-
-  private _targets(blueprint: BlueprintJson, nodeId: string, port: string): QueueEntry[] {
-    return blueprint.edges
-      .filter((e) => e.source === nodeId && e.sourcePort === port)
-      .map((e) => ({ node: e.target, from: nodeId }));
-  }
-
-  /** An output as JSON keeps it: a DTO's instance becomes a plain object. */
-  private _json(value: unknown): unknown {
-    return value === undefined ? null : (JSON.parse(JSON.stringify(value)) as unknown);
-  }
 }
 
 /** Runs flows: `flowEngine.start(blueprint, { input })`. */
-export const flowEngine: FlowEngine = new FlowEngineImpl();
+const flowEngineImpl = new FlowEngineImpl();
+/**
+ *
+ */
+export const flowEngine: FlowEngine = flowEngineImpl;
+flowTriggers.bind(flowEngineImpl);
 
 // The recovery host of @leyyo/flow takes over the engine's runs whose process died.
 flowRecoveries.register('leyyo.flow.engine', (now) => flowEngine.recover(now));

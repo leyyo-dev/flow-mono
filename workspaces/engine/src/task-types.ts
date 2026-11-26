@@ -1,0 +1,144 @@
+import type { JsonSchemaObject, LocalText } from '@leyyo/flow-types';
+import type { TaskStatus } from './task-status.ts';
+
+/** A button of a task: a port of its node, and what pressing it asks for. */
+export interface TaskButton {
+  /** The port it leads to. */
+  readonly name: string;
+  readonly kind: string;
+  readonly label?: LocalText;
+  /** Fields of the data this button needs (a reason to reject). */
+  readonly required?: readonly string[];
+  /** Whether the inbox asks "are you sure" before pressing it; leyyo only carries it. */
+  readonly isConfirmed?: boolean;
+}
+
+/** Who may answer a task: users, roles, groups; one match is enough. */
+export interface TaskAssignees {
+  readonly users?: readonly string[];
+  readonly roles?: readonly string[];
+  readonly groups?: readonly string[];
+}
+
+/** The person acting on a task, as the application knows them. */
+export interface TaskActor {
+  readonly user: string;
+  readonly roles?: readonly string[];
+  readonly groups?: readonly string[];
+}
+
+/** One person's answer. */
+export interface TaskAnswer {
+  readonly user: string;
+  readonly button: string;
+  readonly data: Readonly<Record<string, unknown>>;
+  /** When (ISO 8601, UTC). */
+  readonly at: string;
+}
+
+/** A human task: what a node of a run asks of people, and their answers. */
+export interface FlowTask {
+  /** The step key of its node's visit. */
+  readonly id: string;
+  readonly run: string;
+  readonly node: string;
+  /** The flow, `fqn@version`. */
+  readonly flow: string;
+  readonly status: TaskStatus;
+  readonly title?: LocalText;
+  /** The JSON Schema of the form; the answers' data is checked against it. */
+  readonly form?: JsonSchemaObject;
+  readonly buttons: readonly TaskButton[];
+  readonly assignees: TaskAssignees;
+  /** How many people must press the same button; 1 by default. */
+  readonly quorum: number;
+  /** Buttons that decide at once, whoever presses them (one refusal is enough). */
+  readonly decisive: readonly string[];
+  /** Who asked for it; never answers it (four eyes). */
+  readonly requester?: string;
+  /** Who works on it now; the others wait. */
+  readonly claimedBy?: string;
+  readonly answers: readonly TaskAnswer[];
+  /** The port it ended by: a button, `timeout` or `cancelled`. */
+  readonly result?: string;
+  readonly createdAt: string;
+  readonly dueAt?: string;
+  readonly closedAt?: string;
+  /** Moves on with every write; a write of another revision fails. */
+  readonly revision: number;
+}
+
+/** A page of tasks. */
+export interface TaskPage {
+  readonly items: readonly FlowTask[];
+  readonly pagination: { readonly limit: number; readonly offset: number; readonly total: number };
+}
+
+/**
+ * Where tasks are kept; the application attaches it (`flowTasks.use`). Its open tasks by assignee
+ * are the inbox.
+ */
+export interface TaskStore {
+  insert(task: FlowTask): Promise<void>;
+  find(id: string): Promise<FlowTask | undefined>;
+  /**
+   * Replaces the task when the stored one has `task.revision`; the stored copy gets the next one.
+   * @throws {TaskChangedError} when another write came first.
+   */
+  update(task: FlowTask): Promise<FlowTask>;
+  /** The open tasks of the actor (by user, role or group), oldest first. */
+  findOpen(
+    actor: TaskActor,
+    page: { readonly limit: number; readonly offset: number },
+  ): Promise<TaskPage>;
+}
+
+/** Works on human tasks: the inbox, claims and answers. */
+export interface FlowTasks {
+  /** Attaches the task store; one in memory when not called. */
+  use(store: TaskStore): void;
+  /** A task, or `undefined`. */
+  find(id: string): Promise<FlowTask | undefined>;
+  /** The open tasks the actor may answer, oldest first; `limit` 1–100 (20), `offset` from 0. */
+  inbox(
+    actor: TaskActor,
+    page?: { readonly limit?: number; readonly offset?: number },
+  ): Promise<TaskPage>;
+  /**
+   * Answers a task with a button and the form's data. When the button reaches the quorum (or is
+   * decisive) the task is done and its run goes on by the button's port with
+   * `{ user, at, button, data, answers }`.
+   * @throws {TaskNotFoundError}; {TaskClosedError}; {TaskNotAssignedError}; {TaskRequesterError};
+   * {TaskAnsweredError}; {ValidationError} for an unknown button or data that misses the form or
+   * the button's fields.
+   */
+  complete(
+    id: string,
+    actor: TaskActor,
+    button: string,
+    data?: Readonly<Record<string, unknown>>,
+  ): Promise<FlowTask>;
+  /**
+   * Claims an open task, so the other assignees wait; claiming it again is fine.
+   * @throws {TaskNotFoundError}; {TaskClosedError}; {TaskNotAssignedError} for an actor who is not
+   * an assignee, or when another one holds it.
+   */
+  claim(id: string, actor: TaskActor): Promise<FlowTask>;
+  /**
+   * Lets a claimed task go.
+   * @throws {TaskNotFoundError}; {TaskClosedError}; {TaskNotAssignedError}.
+   */
+  release(id: string, actor: TaskActor): Promise<FlowTask>;
+  /**
+   * Hands the actor's part of a task to another user.
+   * @throws {TaskNotFoundError}; {TaskClosedError}; {TaskNotAssignedError}.
+   */
+  delegate(id: string, actor: TaskActor, to: string): Promise<FlowTask>;
+  /**
+   * Cancels an open task; its run goes on by the `cancelled` port.
+   * @throws {TaskNotFoundError}; {TaskClosedError}.
+   */
+  cancel(id: string): Promise<FlowTask>;
+  /** Forgets the store; only for tests. */
+  $testReset(): void;
+}

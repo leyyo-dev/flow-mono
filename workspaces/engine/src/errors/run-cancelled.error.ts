@@ -1,0 +1,6 @@
+import { ConflictError, ErrorDef } from '@leyyo/core';
+import { FQN } from '../namespace.ts';
+
+/** A run was cancelled; the error a caller waiting for it goes on with. */
+@ErrorDef(FQN, { message: 'The run {{id}} was cancelled' })
+export class RunCancelledError extends ConflictError {}

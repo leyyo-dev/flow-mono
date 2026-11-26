@@ -1,12 +1,16 @@
 {
   "leyyo.flow.saga.SagaStatus": {
     "running": "Running",
+    "waiting": "Waiting",
     "compensating": "Undoing",
     "completed": "Completed",
     "compensated": "Undone",
     "failed": "Failed"
   },
   "leyyo.flow.saga.error": {
-    "SagaStepTimeoutError": "The step {{step}} of the saga {{saga}} took longer than {{timeoutMs}} ms"
+    "SagaStepTimeoutError": "The step {{step}} of the saga {{saga}} took longer than {{timeoutMs}} ms",
+    "SagaWaitTimeoutError": "The step {{step}} of the saga {{saga}} waited longer than {{timeoutMs}} ms",
+    "SagaTimeoutError": "The saga {{saga}} took longer than {{timeoutMs}} ms",
+    "SagaRunNotFailedError": "The run {{id}} of the saga {{saga}} is {{status}}, not failed"
   }
 }

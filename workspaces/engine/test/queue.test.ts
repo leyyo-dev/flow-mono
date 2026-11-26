@@ -80,4 +80,30 @@ describe('a queue of runs', () => {
     assert.equal(await flowEngine.recover(new Date(Date.now() + 120_000)), 1);
     assert.deepEqual([pushed, visited], [[run.id], []]);
   });
+
+  test('[flow-t125] a second job of a run that this pod drives now is left out', async () => {
+    const runIds: string[] = [];
+    flowConnectors.attach({
+      fqn: FQN.of('Twice'),
+      version: 1,
+      kind: 'action',
+      sideEffects: false,
+      execute: async ({ stepKey }) => {
+        visited.push('twice');
+        const runId = stepKey.split(':')[0] ?? '';
+        runIds.push(runId);
+        // The same run's job comes again while this pod still drives it.
+        await flowEngine.drive(runId);
+        return {};
+      },
+    });
+    const run = await flowEngine.start({
+      fqn: 'velo.shop.Twice',
+      version: 1,
+      nodes: [{ id: 'once', connector: 'velo.shop.Twice@1', inputs: {} }],
+      edges: [],
+    });
+    const driven = await flowEngine.drive(run.id);
+    assert.deepEqual([driven?.status, visited], ['completed', ['twice']]);
+  });
 });

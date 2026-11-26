@@ -32,7 +32,12 @@ class FlowRecoveriesImpl implements FlowRecoveries {
   }
 
   $testReset(): void {
-    this._recoveries.clear();
+    // The recoveries of Leyyo's own packages are registered once, when they load: they stay.
+    for (const name of [...this._recoveries.keys()]) {
+      if (!name.startsWith('leyyo.')) {
+        this._recoveries.delete(name);
+      }
+    }
   }
 }
 

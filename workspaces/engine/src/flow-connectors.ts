@@ -2,6 +2,7 @@ import { DeveloperError, parseInput, ValidationError, type DtoClass } from '@ley
 import { schemaOf } from '@leyyo/doc';
 import type { ConnectorDescriptorJson, JsonSchemaObject, PortJson } from '@leyyo/flow-types';
 import { ConnectorKindItems } from './connector-kind.ts';
+import { jsonSchemas } from './json-schemas.ts';
 import { PortKindItems } from './port-kind.ts';
 import type {
   ConnectorCall,
@@ -13,8 +14,8 @@ import type {
 
 const FQN_PATTERN = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)*\.[A-Z][A-Za-z0-9]*$/;
 const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-/** The namespace of the built-in logic nodes, which a test reset keeps. */
-const BUILT_IN = 'leyyo.flow.engine.';
+/** The namespace of the nodes of leyyo's own packages (the engine's, `Expression`), which a test reset keeps. */
+const BUILT_IN = 'leyyo.';
 const FIXED_PORTS: ReadonlySet<string> = new Set(['default', 'error']);
 
 class FlowConnectorsImpl implements FlowConnectors {
@@ -65,7 +66,7 @@ class FlowConnectorsImpl implements FlowConnectors {
       );
     }
     const secrets = this._secretsOf(ref, spec, call);
-    const input = this._parse(spec.input, call.input);
+    const input = await this._parse(spec.input, call.input);
     const result = await spec.execute({
       input,
       secrets,
@@ -86,11 +87,12 @@ class FlowConnectorsImpl implements FlowConnectors {
     }
     return {
       port,
-      output: result.isHeld === true ? null : this._checkOutput(ref, spec, result.output),
+      output: result.isHeld === true ? null : await this._checkOutput(ref, spec, result.output),
       ...(result.state === undefined ? {} : { state: result.state }),
       isHeld: result.isHeld === true,
       ...(result.wait === undefined ? {} : { wait: result.wait }),
       ...(result.cancelUpstream === true ? { cancelUpstream: true } : {}),
+      ...(result.call === undefined ? {} : { call: result.call }),
     };
   }
 
@@ -114,6 +116,16 @@ class FlowConnectorsImpl implements FlowConnectors {
       secrets[key] = value;
     }
     return secrets;
+  }
+
+  portKindOf(
+    ref: string,
+    port: string,
+    nodePorts: readonly { readonly name: string; readonly kind: string }[] = [],
+  ): string {
+    const spec = this._pool.get(ref);
+    const ports = spec === undefined ? [] : this._portsOf(spec);
+    return [...ports, ...nodePorts].find((p) => p.name === port)?.kind ?? 'neutral';
   }
 
   $testReset(): void {
@@ -150,23 +162,29 @@ class FlowConnectorsImpl implements FlowConnectors {
     return [...fixed, ...own];
   }
 
-  /** The value cast and checked by the DTO; a JSON Schema checks nothing here. */
-  private _parse(type: DtoClass | JsonSchemaObject | undefined, value: unknown): unknown {
-    return typeof type === 'function' ? parseInput(value ?? {}, type) : value;
+  /** The value cast and checked by the DTO, or checked by the JSON Schema (with Ajv). */
+  private _parse(type: DtoClass | JsonSchemaObject | undefined, value: unknown): Promise<unknown> {
+    if (type === undefined) {
+      return Promise.resolve(value);
+    }
+    return typeof type === 'function'
+      ? Promise.resolve(parseInput(value ?? {}, type))
+      : jsonSchemas.check(type, value ?? {});
   }
 
   /**
    * The output cast and checked by its DTO. A wrong output is a mistake of the connector, found
    * after its work was done, so it is a developer error, not the caller's `ValidationError`.
    */
-  private _checkOutput(ref: string, spec: ConnectorSpec, output: unknown): unknown {
+  private async _checkOutput(ref: string, spec: ConnectorSpec, output: unknown): Promise<unknown> {
     try {
-      return this._parse(spec.output, output);
+      return await this._parse(spec.output, output);
     } catch (e) {
       if (!(e instanceof ValidationError)) {
         throw e;
       }
-      const problem = `${ref} answered an output that breaks its output DTO (${String(e.items.length)} issues)`;
+      const count = e.items.length;
+      const problem = `${ref} answered an output that breaks its output DTO (${String(count)} ${count === 1 ? 'issue' : 'issues'})`;
       throw new DeveloperError('leyyo.flow.engine.invalid-output', problem, {
         ...this._params(ref, problem),
         issues: e.items.map((i) => ({ message: i.message, path: i.params['path'] ?? null })),

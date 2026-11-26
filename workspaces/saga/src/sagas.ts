@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BaseError, DeveloperError, logger, settings, testResets } from '@leyyo/core';
-import { flowRecoveries } from '@leyyo/flow';
+import { flowRecoveries, type FlowDelayer } from '@leyyo/flow';
 import {
   entityNames,
   RecordNotFoundError,
@@ -12,6 +12,9 @@ import { retryTool } from '@leyyo/util-retry';
 import { sagaDriver, type SagaPlan } from './driver.ts';
 import { runStore, type SagaStorage } from './run-store.ts';
 import type { SagaRunRecord } from './saga-run.ts';
+import { sagaDelayer } from './saga-delayer.ts';
+import { SagaOperations } from './saga-operations.ts';
+import { SagaWaits } from './saga-waits.ts';
 import { SagaSettings } from './saga.settings.ts';
 import type { Saga, SagaSpec, SagaStartOptions, SagaStep, SagaTopics } from './saga.ts';
 
@@ -55,6 +58,30 @@ export interface Sagas {
    * `ConflictError`, ...): the compensation starts at once.
    */
   isRetryable(error: unknown): boolean;
+  /**
+   * Goes on with the runs waiting for the event with the key (`waitFor` of a step); the data is
+   * the step's result. Answers how many runs went on.
+   */
+  signal(event: string, key: string, data?: unknown): Promise<number>;
+  /**
+   * Ends the wait of a run and its deadline when they are due at `at` (ISO 8601; now by default):
+   * what the delayer calls. A wait that timed out undoes the completed steps
+   * (`SagaWaitTimeoutError`), a deadline too (`SagaTimeoutError`).
+   */
+  wake(runId: string, at?: string): Promise<SagaRunRecord | undefined>;
+  /**
+   * Tries the compensation of a `failed` run again, from the step where it stopped, and drives it
+   * to its end; answers the run as it ended.
+   * @throws {RecordNotFoundError}, {SagaRunNotFailedError} for a run that is not failed.
+   */
+  retryCompensation(id: string): Promise<SagaRunRecord>;
+  /**
+   * Closes a `failed` run as handled by a person (`closedAt`, an optional note); it stays failed.
+   * @throws {RecordNotFoundError}, {SagaRunNotFailedError} for a run that is not failed or closed.
+   */
+  close(id: string, note?: string): Promise<SagaRunRecord>;
+  /** Attaches the delayer of the waits and deadlines; timers of this process by default. */
+  use(parts: { readonly delayer?: FlowDelayer }): void;
   /** Forgets the sagas and the storage. Only for tests. */
   $testReset(): void;
 }
@@ -83,7 +110,13 @@ class SagaImpl<D extends object> implements Saga<D> {
       compensated: `${topicKey}.compensated`,
       failed: `${topicKey}.failed`,
     });
-    this.plan = { fqn: spec.fqn, topicKey, steps: [...spec.steps], isRetryable };
+    this.plan = {
+      fqn: spec.fqn,
+      topicKey,
+      steps: [...spec.steps],
+      isRetryable,
+      ...(spec.timeoutMs === undefined ? {} : { timeoutMs: spec.timeoutMs }),
+    };
   }
 
   async start(data: D, options: SagaStartOptions = {}): Promise<SagaRunRecord<D>> {
@@ -104,6 +137,9 @@ class SagaImpl<D extends object> implements Saga<D> {
         leaseUntil: new Date(
           Date.now() + Math.max(1, settings.get(SagaSettings).leaseMs),
         ).toISOString(),
+        ...(this.plan.timeoutMs === undefined
+          ? {}
+          : { deadline: new Date(Date.now() + this.plan.timeoutMs).toISOString() }),
       })) as SagaRunRecord<D>;
     } catch (e) {
       if (!(e instanceof UniqueConflictError) || e.params['field'] !== 'id') {
@@ -127,6 +163,9 @@ class SagaImpl<D extends object> implements Saga<D> {
       return found as SagaRunRecord<D>;
     }
     sagaLog.info('saga started', { saga: this.fqn, id });
+    if (run.deadline !== undefined) {
+      await sagaDelayer.schedule(run.id, run.deadline);
+    }
     return sagaDriver.drive(this.plan, run);
   }
 
@@ -138,6 +177,38 @@ class SagaImpl<D extends object> implements Saga<D> {
 
 class SagasImpl implements Sagas {
   private readonly _defs = new Map<string, SagaImpl<object>>();
+  private readonly _waits = new SagaWaits(
+    (fqn) => this._defs.get(fqn)?.plan,
+    () => this.fqns,
+  );
+
+  private readonly _operations = new SagaOperations((fqn) => this._defs.get(fqn)?.plan);
+
+  constructor() {
+    sagaDelayer.onWake((runId, at) => this.wake(runId, at));
+  }
+
+  retryCompensation(id: string): Promise<SagaRunRecord> {
+    return this._operations.retryCompensation(id);
+  }
+
+  close(id: string, note?: string): Promise<SagaRunRecord> {
+    return this._operations.close(id, note);
+  }
+
+  signal(event: string, key: string, data?: unknown): Promise<number> {
+    return this._waits.signal(event, key, data);
+  }
+
+  wake(runId: string, at = new Date().toISOString()): Promise<SagaRunRecord | undefined> {
+    return this._waits.wake(runId, at);
+  }
+
+  use(parts: { readonly delayer?: FlowDelayer }): void {
+    if (parts.delayer !== undefined) {
+      sagaDelayer.use(parts.delayer);
+    }
+  }
 
   get fqns(): readonly string[] {
     return [...this._defs.keys()];
@@ -157,6 +228,18 @@ class SagasImpl implements Sagas {
         hint: 'A saga runs its steps in order; without one it would do nothing.',
         fix: "Give the steps: sagas.define({ fqn, steps: [{ name: 'reserve-stock', run: (data) => ... }] }).",
       });
+    }
+    const timeoutMs = spec.timeoutMs;
+    if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1)) {
+      throw new DeveloperError(
+        'leyyo.flow.saga.invalid-timeout',
+        `The timeoutMs of the saga ${spec.fqn} is not a whole number from 1`,
+        {
+          saga: spec.fqn,
+          hint: 'A run past its timeoutMs is undone; the limit is in milliseconds.',
+          fix: 'Give timeoutMs as a whole number of milliseconds from 1, or leave it out.',
+        },
+      );
     }
     const names = new Set<string>();
     for (const step of steps) {
@@ -241,7 +324,7 @@ class SagasImpl implements Sagas {
         });
       }
     }
-    return count;
+    return count + (await this._waits.recover(now));
   }
 
   isRetryable(error: unknown): boolean {
@@ -260,6 +343,7 @@ class SagasImpl implements Sagas {
   $testReset(): void {
     this._defs.clear();
     runStore.$testReset();
+    sagaDelayer.$testReset();
   }
 
   /**
@@ -278,12 +362,28 @@ class SagasImpl implements Sagas {
     });
   }
 
+  /** Whether a `waitFor` is missing or whole: an event topic, a key function, a timeout from 1. */
+  private _isWait<D>(wait: SagaStep<D>['waitFor']): boolean {
+    if (wait === undefined) {
+      return true;
+    }
+    const { timeoutMs } = wait;
+    return (
+      typeof wait.event === 'string' &&
+      TOPIC_KEY.test(wait.event) &&
+      typeof wait.key === 'function' &&
+      (timeoutMs === undefined || (Number.isSafeInteger(timeoutMs) && timeoutMs >= 1))
+    );
+  }
+
   /**
    * Checks one step of a saga.
    * @throws {DeveloperError} `leyyo.flow.saga.invalid-step`, `leyyo.util.retry.invalid-options`.
    */
   private _checkStep<D>(fqn: string, step: SagaStep<D>, names: Set<string>): void {
-    const fail = (field: 'name' | 'run' | 'compensate' | 'timeoutMs' | 'isRetryable'): never => {
+    const fail = (
+      field: 'name' | 'run' | 'waitFor' | 'compensate' | 'timeoutMs' | 'isRetryable',
+    ): never => {
       // The fix of each field is written here as it is, so leyyo/site's catalog reads every choice.
       throw new DeveloperError(
         'leyyo.flow.saga.invalid-step',
@@ -297,12 +397,14 @@ class SagasImpl implements Sagas {
             field === 'name'
               ? "Give the step a kebab-case name that no other step of the saga has, such as 'reserve-stock'."
               : field === 'run'
-                ? 'Give run as a function of the data and the context that answers a command.'
-                : field === 'compensate'
-                  ? 'Give compensate as a function that answers a command, or leave it out.'
-                  : field === 'timeoutMs'
-                    ? 'Give timeoutMs as a whole number of milliseconds from 1, or leave it out.'
-                    : 'Give isRetryable as a function of the error, or leave it out.',
+                ? 'Give run as a function of the data and the context that answers a command, or waitFor instead, never both.'
+                : field === 'waitFor'
+                  ? "Give waitFor as { event: 'velo.payments.transfer-received', key: (data) => data.orderId, timeoutMs? }, without run."
+                  : field === 'compensate'
+                    ? 'Give compensate as a function that answers a command, or leave it out.'
+                    : field === 'timeoutMs'
+                      ? 'Give timeoutMs as a whole number of milliseconds from 1, or leave it out.'
+                      : 'Give isRetryable as a function of the error, or leave it out.',
         },
       );
     };
@@ -313,8 +415,9 @@ class SagasImpl implements Sagas {
       fail('name');
     }
     names.add(step.name);
-    if (typeof step.run !== 'function') {
-      fail('run');
+    const hasRun = typeof step.run === 'function';
+    if (hasRun === (step.waitFor !== undefined) || !this._isWait(step.waitFor)) {
+      fail(step.waitFor === undefined ? 'run' : 'waitFor');
     }
     if (step.compensate !== undefined && typeof step.compensate !== 'function') {
       fail('compensate');

@@ -22,7 +22,7 @@ class BlueprintCheck {
       if (connector === undefined) {
         this._fail(flow, `the node ${node.id} names ${node.connector}, which is not attached`);
       }
-      const inputProblem = connector.check?.(node.inputs);
+      const inputProblem = connector.check?.(node.inputs, node);
       if (inputProblem !== undefined) {
         this._fail(flow, `the node ${node.id} ${inputProblem}`);
       }
