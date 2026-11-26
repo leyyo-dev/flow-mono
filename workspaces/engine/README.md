@@ -299,15 +299,15 @@ await flowTasks.cancel(taskId); // the run goes on by `cancelled`
   `delegate` (`handedOff`), by role or group either. The inbox lists only those tasks.
 - `TaskStatusItems`: `open`, `done`, `expired`, `cancelled`.
 
-| Error                  | Status | When                                                       |
-| ---------------------- | ------ | ---------------------------------------------------------- |
-| `TaskNotFoundError`    | 404    | no task has the id                                         |
-| `TaskClosedError`      | 409    | the task is answered, expired or cancelled                 |
-| `TaskNotAssignedError` | 403    | the actor is not an assignee, or another one claimed it    |
-| `TaskRequesterError`   | 403    | the requester answers their own task (four eyes)           |
-| `TaskAnsweredError`    | 409    | the actor answered already                                 |
-| `TaskChangedError`     | 409    | another write of the task came first (tried again 5 times) |
-| `ValidationError`      | 422    | an unknown button, data that misses the form or a field    |
+| Error                  | Status | When                                                                         |
+| ---------------------- | ------ | ---------------------------------------------------------------------------- |
+| `TaskNotFoundError`    | 404    | no task has the id                                                           |
+| `TaskClosedError`      | 409    | the task is answered, expired or cancelled                                   |
+| `TaskNotAssignedError` | 403    | the actor is not an assignee, handed the task off, or another one claimed it |
+| `TaskRequesterError`   | 403    | the requester answers their own task (four eyes)                             |
+| `TaskAnsweredError`    | 409    | the actor answered already                                                   |
+| `TaskChangedError`     | 409    | another write of the task came first (tried again 5 times)                   |
+| `ValidationError`      | 422    | an unknown button, data that misses the form or a field                      |
 
 ## Simulation
 

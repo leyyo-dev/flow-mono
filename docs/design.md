@@ -639,13 +639,19 @@ workflow, `leyyoSaga`, runs every saga from a plan the starting process makes of
 builds the command with the step's function and sends it with `@leyyo/cqrs`; an error leaves as a
 Temporal `ApplicationFailure` named by the FQN of its class, non-retryable when it is a refusal
 (`isRetryable`), so Temporal tries again only runtime failures, with the step's retry. A
-`waitFor` step waits for the signal `leyyo.flow.saga.event` (`temporalSagas.signal(id, event,
+`waitFor` step waits for the signal `leyyo.flow.saga.event` (`temporalSagas.signal(id, event, key,
 data)`); the saga's `timeoutMs` is a cancellation scope around each step. The query
 `leyyo.flow.saga.state` answers where a run is (`temporalSagas.find`). The end calls the
 application's `onEnd` with the topic of the end (no outbox on Temporal). Unlike the entity store,
 a signal names its run and `retryCompensation`, `close` and the saga metrics are not there yet.
 `Saga.spec` (new in `@leyyo/flow-saga`) gives the driver the definition. The local server is the
 container `my-temporal` (`FLOW_TEMPORAL_ADDRESS`).
+
+Fixed the same day after the site session's review: ids are never reused (a start with the id of
+an ended run answers it; another saga's id is `leyyo.flow.temporal.id-taken`), signals carry the
+key and are kept until their wait, a try past `timeoutMs` is `SagaStepTimeoutError`, a wait is
+bound only by its `waitFor.timeoutMs`, `onEnd` is tried 5 times and never keeps a run open, and the
+worker follows the client's namespace.
 
 ### 5.8 Later
 

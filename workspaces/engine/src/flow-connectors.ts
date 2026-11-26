@@ -66,7 +66,7 @@ class FlowConnectorsImpl implements FlowConnectors {
       );
     }
     const secrets = this._secretsOf(ref, spec, call);
-    const input = await this._inputOf(ref, spec, call.input);
+    const input = await this._inputOf(ref, spec, call);
     const result = await spec.execute({
       input,
       secrets,
@@ -162,14 +162,14 @@ class FlowConnectorsImpl implements FlowConnectors {
     return [...fixed, ...own];
   }
 
-  /** The value cast and checked by the DTO, or checked by the JSON Schema (with Ajv). */
   /**
    * The input cast and checked. An input of a built-in logic node is written in the blueprint, so
    * a wrong one (a reference that led nowhere) is the developer error
    * `leyyo.flow.engine.invalid-logic`, with or without Ajv; another connector's is its caller's
    * `ValidationError`.
    */
-  private async _inputOf(ref: string, spec: ConnectorSpec, value: unknown): Promise<unknown> {
+  private async _inputOf(ref: string, spec: ConnectorSpec, call: ConnectorCall): Promise<unknown> {
+    const value = call.input;
     try {
       return await this._parse(spec.input, value);
     } catch (e) {
@@ -180,15 +180,18 @@ class FlowConnectorsImpl implements FlowConnectors {
       ) {
         throw e;
       }
-      const problem = `${ref} got an input its schema refuses: ${e.message}`;
-      throw new DeveloperError(
-        'leyyo.flow.engine.invalid-logic',
+      const node = call.node?.id ?? ref;
+      const problem = `has an input its schema refuses: ${e.message}`;
+      throw new DeveloperError('leyyo.flow.engine.invalid-logic', `The node ${node} ${problem}`, {
+        node,
         problem,
-        this._params(ref, problem),
-      );
+        hint: 'The input of a logic node is part of the blueprint, checked when the node runs.',
+        fix: 'Correct the input of the node in the blueprint.',
+      });
     }
   }
 
+  /** The value cast and checked by the DTO, or checked by the JSON Schema (with Ajv). */
   private _parse(type: DtoClass | JsonSchemaObject | undefined, value: unknown): Promise<unknown> {
     if (type === undefined) {
       return Promise.resolve(value);

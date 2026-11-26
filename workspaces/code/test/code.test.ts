@@ -52,6 +52,14 @@ describe('code of blueprints', () => {
       ),
       ['undefined', 'undefined', 'undefined', 'undefined'],
     );
+    assert.deepEqual(
+      [
+        await flowCode.run('return function () {};'),
+        await flowCode.run('return undefined;'),
+        await flowCode.run('return { f: function () {}, list: [function () {}] };'),
+      ],
+      [null, null, { list: [null] }],
+    );
   });
 
   test('[flow-t172] a loop, a memory hog or a throw stops with an error of its own', async () => {

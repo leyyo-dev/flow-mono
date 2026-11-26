@@ -47,7 +47,10 @@ export class FlowRunRecord {
 @Entity(FQN, { softDelete: false })
 export class FlowBlueprintRecord {
   @Field('leyyo.core.PlainText') id!: string;
-  /** `draft` (still changed), `published` (never changed again) or `archived` (no new runs). */
+  /**
+   * `draft` (still changed), `published` (never changed again) or `archived` (its triggers stop;
+   * a run started by hand still runs it).
+   */
   @Field('leyyo.core.PlainText') @Filterable() status!: string;
   @Field('unknown') blueprint!: unknown;
 }

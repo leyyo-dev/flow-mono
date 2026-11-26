@@ -60,7 +60,7 @@ class FlowCodeImpl implements FlowCode {
     const vm = runtime.newContext();
     try {
       const result = vm.evalCode(
-        `JSON.stringify((function (input) {\n${code}\n})(${JSON.stringify(input)}) ?? null)`,
+        `JSON.stringify((function (input) {\n${code}\n})(${JSON.stringify(input)}) ?? null) ?? 'null'`,
       );
       if (result.error !== undefined) {
         throw this._errorOf(vm, result.error);

@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
-import { ConflictError, Field, getFqn, ServiceUnavailableError } from '@leyyo/core';
+import {
+  ConflictError,
+  defineNamespace,
+  Field,
+  getFqn,
+  ServiceUnavailableError,
+  type DeveloperError,
+} from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { Command, CommandDto, CommandHandler, type CommandExecutor } from '@leyyo/cqrs';
 import { sagas } from '@leyyo/flow-saga';
@@ -11,11 +18,14 @@ import { NativeConnection, type Worker } from '@temporalio/worker';
 
 // The shop runs its order sagas on Temporal: the same steps as on the entity store.
 const address = process.env['FLOW_TEMPORAL_ADDRESS'];
+const namespace = process.env['FLOW_TEMPORAL_NAMESPACE'] ?? 'default';
+const FQN = defineNamespace('velo.shop');
 const ends: [string, string][] = [];
 const script = {
-  charge: 'ok' as 'ok' | 'refuse' | 'flaky',
+  charge: 'ok' as 'ok' | 'refuse' | 'flaky' | 'slow',
   refund: 'ok' as 'ok' | 'down',
   flakyLeft: 0,
+  endFails: false,
   calls: [] as string[],
 };
 
@@ -57,8 +67,11 @@ class ReleaseHandler implements CommandExecutor<Release> {
 }
 @CommandHandler(Pay)
 class PayHandler implements CommandExecutor<Pay> {
-  execute(c: Pay): string {
+  async execute(c: Pay): Promise<string> {
     script.calls.push(`pay ${c.orderId} try ${String(c.attempt)}`);
+    if (script.charge === 'slow') {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
     if (script.charge === 'refuse') {
       throw new ConflictError('The card was declined', { orderId: c.orderId });
     }
@@ -111,11 +124,11 @@ const dispatch = {
   run: (d: Order) => Object.assign(new Dispatch(), { orderId: d.orderId }),
 };
 const placeOrder = sagas.define<Order>({
-  fqn: 'velo.shop.PlaceOrder',
+  fqn: FQN.of('PlaceOrder'),
   steps: [reserve, pay, dispatch],
 });
 const transferOrder = sagas.define<Order>({
-  fqn: 'velo.shop.TransferOrder',
+  fqn: FQN.of('TransferOrder'),
   steps: [
     reserve,
     {
@@ -125,8 +138,12 @@ const transferOrder = sagas.define<Order>({
     dispatch,
   ],
 });
+const timedOrder = sagas.define<Order>({
+  fqn: FQN.of('TimedOrder'),
+  steps: [reserve, { ...pay, timeoutMs: 300, retry: { times: 0, delayMs: 10, maxDelayMs: 10 } }],
+});
 const slowOrder = sagas.define<Order>({
-  fqn: 'velo.shop.SlowOrder',
+  fqn: FQN.of('SlowOrder'),
   timeoutMs: 1500,
   steps: [
     reserve,
@@ -148,7 +165,7 @@ const lifecycle = testTool.lifecycle([
 ] as never[]);
 const order = (): string => `o-${randomUUID().slice(0, 8)}`;
 const reset = (): void => {
-  Object.assign(script, { charge: 'ok', refund: 'ok', flakyLeft: 0, calls: [] });
+  Object.assign(script, { charge: 'ok', refund: 'ok', flakyLeft: 0, endFails: false, calls: [] });
 };
 
 describe.skipIf(address === undefined)('sagas on Temporal (FLOW_TEMPORAL_ADDRESS)', () => {
@@ -158,14 +175,17 @@ describe.skipIf(address === undefined)('sagas on Temporal (FLOW_TEMPORAL_ADDRESS
     native = await NativeConnection.connect({ address: address ?? '' });
     const taskQueue = `leyyo-sagas-test-${randomUUID()}`;
     temporalSagas.use({
-      client: new Client({ connection }),
+      client: new Client({ connection, namespace }),
       taskQueue,
       onEnd: (topic, run) => {
+        if (script.endFails) {
+          return Promise.reject(new ServiceUnavailableError('broker down'));
+        }
         ends.push([topic, run.id]);
         return Promise.resolve();
       },
     });
-    worker = await temporalSagas.worker({ connection: native, taskQueue });
+    worker = await temporalSagas.worker({ connection: native, taskQueue, namespace });
     running = worker.run();
   }, 120_000);
 
@@ -223,7 +243,7 @@ describe.skipIf(address === undefined)('sagas on Temporal (FLOW_TEMPORAL_ADDRESS
       state = await temporalSagas.find(id);
     }
     assert.deepEqual(state.waiting, { event: 'velo.payments.received', key: id });
-    await temporalSagas.signal(id, 'velo.payments.received', { amount: 90 });
+    await temporalSagas.signal(id, 'velo.payments.received', id, { amount: 90 });
     const run = await temporalSagas.result(id);
     assert.deepEqual([run.status, run.results['paid']], ['completed', { amount: 90 }]);
     const late = order();
@@ -246,5 +266,47 @@ describe.skipIf(address === undefined)('sagas on Temporal (FLOW_TEMPORAL_ADDRESS
       ['failed', 'leyyo.flow.saga.SagaTimeoutError', 'pay', getFqn(ServiceUnavailableError)],
     );
     assert.deepEqual(ends.at(-1), ['velo.shop.slow-order.failed', id]);
+  }, 60_000);
+
+  test('[flow-t186] a start with the id of an ended run answers it and does nothing again; another saga is refused', async () => {
+    reset();
+    const id = order();
+    await temporalSagas.start(placeOrder, { orderId: id }, { id });
+    await temporalSagas.result(id);
+    const calls = script.calls.length;
+    const again = await temporalSagas.start(placeOrder, { orderId: id }, { id });
+    assert.deepEqual([again.status, script.calls.length], ['completed', calls]);
+    const taken = await testTool.rejectionOf(
+      temporalSagas.start(transferOrder, { orderId: id }, { id }),
+    );
+    assert.equal((taken as DeveloperError).code, 'leyyo.flow.temporal.id-taken');
+  }, 60_000);
+
+  test('[flow-t187] an event sent before its wait is kept, a wrong key is not taken; a slow try is SagaStepTimeoutError', async () => {
+    reset();
+    const id = order();
+    await temporalSagas.start(transferOrder, { orderId: id }, { id });
+    await temporalSagas.signal(id, 'velo.payments.received', 'another-order', { amount: 1 });
+    await temporalSagas.signal(id, 'velo.payments.received', id, { amount: 70 });
+    const run = await temporalSagas.result(id);
+    assert.deepEqual([run.status, run.results['paid']], ['completed', { amount: 70 }]);
+    script.charge = 'slow';
+    const slow = order();
+    await temporalSagas.start(timedOrder, { orderId: slow }, { id: slow });
+    const timed = await temporalSagas.result(slow);
+    assert.deepEqual(
+      [timed.status, timed.error?.name, timed.error?.step],
+      ['compensated', 'leyyo.flow.saga.SagaStepTimeoutError', 'pay'],
+    );
+  }, 60_000);
+
+  test('[flow-t188] an end handler that keeps failing is given up after its tries; the run still ends', async () => {
+    reset();
+    script.endFails = true;
+    const id = order();
+    await temporalSagas.start(placeOrder, { orderId: id }, { id });
+    const run = await temporalSagas.result(id);
+    assert.equal(run.status, 'completed');
+    assert.notDeepEqual(ends.at(-1), ['velo.shop.place-order.completed', id]);
   }, 60_000);
 });
