@@ -5,6 +5,7 @@ import { SagaSettings, type Saga, type SagaStep } from '@leyyo/flow-saga';
 import { WorkflowExecutionAlreadyStartedError, type Client } from '@temporalio/client';
 import { Worker, type NativeConnection } from '@temporalio/worker';
 import { SagaActivitiesImpl, type SagaEndHandler } from './saga-activities.ts';
+import { TemporalRuns } from './temporal-runs.ts';
 import type { PlannedStep, SagaInput, TemporalSagaRun } from './workflow-types.ts';
 
 const TASK_QUEUE = 'leyyo-sagas';
@@ -40,8 +41,36 @@ export interface TemporalSagas {
     data: D,
     options?: { readonly id?: string },
   ): Promise<TemporalSagaRun>;
-  /** Waits for the end of a run and answers it. */
+  /**
+   * Waits until the run ended (completed, compensated or failed) and answers it; a failed run
+   * stays open on Temporal until it is closed or undone by `retryCompensation`.
+   */
   result(id: string): Promise<TemporalSagaRun>;
+  /**
+   * Tries the compensation of a `failed` run again, from the step where it stopped; answers the
+   * run as it ended.
+   * @throws {SagaRunNotFailedError} for a run that is not failed, or is closed.
+   */
+  retryCompensation(id: string): Promise<TemporalSagaRun>;
+  /**
+   * Closes a `failed` run as handled by a person (`closedAt`, an optional note); it stays failed
+   * and its workflow ends.
+   * @throws {SagaRunNotFailedError} for a run that is not failed, or is closed.
+   */
+  close(id: string, note?: string): Promise<TemporalSagaRun>;
+  /**
+   * Registers the search attribute `LeyyoSagaWait` (a keyword list) in the client's namespace, so
+   * the runs started from now on can be found by the event and key they wait for
+   * (`signalWaiting`); call it at start, after `use`.
+   */
+  prepare(): Promise<void>;
+  /**
+   * Hands the event to every running run that waits for it with the key, found through Temporal's
+   * visibility (eventually consistent: a wait of the last moments may be missed); answers how
+   * many. Like `sagas.signal` of the entity store.
+   * @throws {DeveloperError} `leyyo.flow.temporal.not-prepared` without `prepare`.
+   */
+  signalWaiting(event: string, key: string, data?: unknown): Promise<number>;
   /** A run as it is now (its status, results, wait). */
   find(id: string): Promise<TemporalSagaRun>;
   /**
@@ -63,6 +92,7 @@ export interface TemporalSagas {
 
 class TemporalSagasImpl implements TemporalSagas {
   private _parts: TemporalSagaParts | undefined;
+  private readonly _runs = new TemporalRuns(() => this._partsOf().client);
 
   use(parts: TemporalSagaParts): void {
     this._parts = parts;
@@ -80,6 +110,7 @@ class TemporalSagasImpl implements TemporalSagas {
       data,
       steps: this._plan(saga),
       ...(saga.spec.timeoutMs === undefined ? {} : { timeoutMs: saga.spec.timeoutMs }),
+      ...(this._runs.isSearchable ? { isSearchable: true } : {}),
     };
     try {
       await client.workflow.start(WORKFLOW, {
@@ -94,13 +125,35 @@ class TemporalSagasImpl implements TemporalSagas {
       if (!(e instanceof WorkflowExecutionAlreadyStartedError)) {
         throw e;
       }
-      return this._existing(id, saga.fqn);
+      return this._runs.existing(id, saga.fqn);
     }
-    return { id, saga: saga.fqn, status: 'running', results: {} };
+    return {
+      id,
+      saga: saga.fqn,
+      status: 'running',
+      results: {},
+      startedAt: new Date().toISOString(),
+    };
   }
 
   result(id: string): Promise<TemporalSagaRun> {
-    return this._partsOf().client.workflow.getHandle(id).result() as Promise<TemporalSagaRun>;
+    return this._runs.ended(id);
+  }
+
+  retryCompensation(id: string): Promise<TemporalSagaRun> {
+    return this._runs.retryCompensation(id);
+  }
+
+  close(id: string, note?: string): Promise<TemporalSagaRun> {
+    return this._runs.close(id, note);
+  }
+
+  prepare(): Promise<void> {
+    return this._runs.prepare();
+  }
+
+  signalWaiting(event: string, key: string, data: unknown = null): Promise<number> {
+    return this._runs.signalWaiting(event, key, data);
   }
 
   find(id: string): Promise<TemporalSagaRun> {
@@ -126,23 +179,6 @@ class TemporalSagasImpl implements TemporalSagas {
       ),
       activities: { ...this._activities() },
     });
-  }
-
-  /** The run that holds the id: as it is now, or as it ended; one of another saga is refused. */
-  private async _existing(id: string, fqn: string): Promise<TemporalSagaRun> {
-    const handle = this._partsOf().client.workflow.getHandle(id);
-    const described = await handle.describe();
-    const taken = described.memo?.['saga'];
-    if (taken !== fqn) {
-      throw new DeveloperError(
-        'leyyo.flow.temporal.id-taken',
-        `The id ${id} is a run of ${String(taken)}, not of ${fqn}`,
-        { id, saga: fqn },
-      );
-    }
-    return described.status.name === 'RUNNING'
-      ? handle.query<TemporalSagaRun>(STATE)
-      : (handle.result() as Promise<TemporalSagaRun>);
   }
 
   /** The activities as Temporal registers them: functions by name. */

@@ -54,6 +54,14 @@ const run = await temporalSagas.result('o-1'); // { status, results, error, comp
 await temporalSagas.find('o-1'); // where it is now, its `waiting` event and key
 await temporalSagas.signal('o-1', 'velo.payments.received', 'o-1', { amount: 90 }); // run, event, key, data
 
+// A failed run (a compensation that kept failing) stays open until a person handles it.
+await temporalSagas.retryCompensation('o-1'); // from the step where it stopped
+await temporalSagas.close('o-1', 'refunded by hand'); // closedAt, closeNote; it stays failed
+
+// Signals by event and key, like sagas.signal: prepare once at start, after use.
+await temporalSagas.prepare(); // registers the search attribute LeyyoSagaWait
+await temporalSagas.signalWaiting('velo.payments.received', 'o-1', { amount: 90 }); // how many runs
+
 // The process that runs the steps: the sagas are defined there too.
 // In the client's namespace unless `namespace` is given.
 const worker = await temporalSagas.worker({
@@ -71,7 +79,12 @@ await worker.run(); // worker.shutdown() at the drain
   with the step's `retry` (the `SagaSettings` retry by default) and `timeoutMs` (one minute by
   default); a refusal is not. After a failure the completed steps are undone in reverse order, the
   failed one too when it failed at runtime; a compensation that keeps failing leaves the run
-  `failed` with `compensationError`.
+  `failed` with `compensationError`, and its workflow open until `retryCompensation` (from the
+  compensation that failed; `compensated` or `failed` again) or `close` (`closedAt`,
+  `closeNote`). Either on a run that is not failed, or closed, is `SagaRunNotFailedError`.
+- `result` waits until the run ended (`completed`, `compensated` or `failed`) and its end was
+  handled. A workflow Temporal closed by itself (terminated, cancelled, timed out) is answered as
+  `failed` with `WorkflowClosedError` (409), its last state when a worker can replay it.
 - A saga's `timeoutMs` ends the run with `leyyo.flow.saga.SagaTimeoutError`, a wait's with
   `leyyo.flow.saga.SagaWaitTimeoutError`; errors keep the FQN of their class (`name`).
 - A try past the step's `timeoutMs` is `leyyo.flow.saga.SagaStepTimeoutError`, a runtime failure
@@ -80,11 +93,18 @@ await worker.run(); // worker.shutdown() at the drain
   again (ids are never reused); the id of a run of another saga is the developer error
   `leyyo.flow.temporal.id-taken`. The step key of a command is
   `{runId}.{step}` (`.compensate` for its compensation), its `attempt` Temporal's.
-- The end of a run calls `onEnd` with the topic of its end; there is no outbox on Temporal, so the
-  application publishes it. An `onEnd` that keeps failing is tried 5 times, then logged; the run
-  ends anyway.
-- Unlike the entity store: a signal names the run (`signal(id, event, key, data)`), there is no
-  `recover` (Temporal resumes the workflows), and `retryCompensation` and `close` are not there yet.
+- The end of a run is counted by `sagaMetrics` of `@leyyo/flow-saga` (`saga_runs_total`,
+  `saga_run_duration_seconds`), logged once, and given to `onEnd` with the topic of its end; there
+  is no outbox on Temporal, so the application publishes it. An `onEnd` that keeps failing is tried
+  5 times, then logged; the run ends anyway.
+- A run keeps at most 100 events that no wait took yet, only of the events its waits take; the
+  oldest is dropped with a warning.
+- `signalWaiting` finds the runs through Temporal's visibility, which follows a wait a moment
+  later: a signal right after a run reached its wait may find none. Only runs started after
+  `prepare` are found; without it, `signalWaiting` is `leyyo.flow.temporal.not-prepared`.
+- Unlike the entity store: there is no `recover` (Temporal resumes the workflows), and a run
+  started before 0.1.2 has no saga in its memo, so a start with its id answers it whatever saga
+  asks.
 
 Local server: the container `my-temporal` (`FLOW_TEMPORAL_ADDRESS=127.0.0.1:17233`,
 `FLOW_TEMPORAL_NAMESPACE=default`); the tests are skipped without the address.

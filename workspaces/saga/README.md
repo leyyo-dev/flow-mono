@@ -170,6 +170,9 @@ The failed runs a person still has to look at are `status = failed` without `clo
 | `saga_runs_total`           | `saga`, `status` |
 | `saga_run_duration_seconds` | `saga`, `status` |
 
+`sagaMetrics` is public: another driver (`@leyyo/flow-saga-temporal`) counts its runs with
+`sagaMetrics.finished(saga, status, seconds)`, so one dashboard shows every saga.
+
 ## End events
 
 The last write of a run and its event go in one transaction to the outbox of `@leyyo/entity`

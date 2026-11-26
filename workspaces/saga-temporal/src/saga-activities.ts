@@ -1,6 +1,6 @@
 import { BaseError, getFqn, logger } from '@leyyo/core';
 import { commands } from '@leyyo/cqrs';
-import { sagas, type SagaStep, type SagaStepContext } from '@leyyo/flow-saga';
+import { sagaMetrics, sagas, type SagaStep, type SagaStepContext } from '@leyyo/flow-saga';
 import { Context } from '@temporalio/activity';
 import { ApplicationFailure } from '@temporalio/common';
 import type { StepCall, TemporalSagaRun } from './workflow-types.ts';
@@ -15,7 +15,7 @@ export interface SagaActivities {
   compensateStep(call: StepCall): Promise<unknown>;
   /** The correlation key of a waiting step. */
   waitKey(call: StepCall): Promise<string>;
-  /** The end of a run: its end event. */
+  /** The end of a run: its metrics and its end event. */
   finished(run: TemporalSagaRun): Promise<void>;
 }
 
@@ -47,12 +47,27 @@ export class SagaActivitiesImpl implements SagaActivities {
     const saga = sagas.find(run.saga);
     const topics = saga?.topics as Readonly<Record<string, string>> | undefined;
     const topic = topics?.[run.status] ?? `${run.saga}.${run.status}`;
+    // The end is counted and logged once; the tries that follow only call onEnd again.
+    if (Context.current().info.attempt === 1) {
+      this._record(run);
+    }
+    await this._onEnd?.(topic, run);
+  }
+
+  /** The metrics and the log line of the end of a run. */
+  private _record(run: TemporalSagaRun): void {
+    const seconds = (Date.parse(run.finishedAt ?? '') - Date.parse(run.startedAt)) / 1000;
+    try {
+      sagaMetrics.finished(run.saga, run.status, Number.isNaN(seconds) ? 0 : seconds);
+    } catch (e) {
+      // Metrics never keep the end of a run from being handled.
+      log.warn('the metrics of a saga run were not written', e, { saga: run.saga, id: run.id });
+    }
     if (run.status === 'failed') {
       log.error('a saga run failed in its compensation', { saga: run.saga, id: run.id });
     } else {
       log.info(`saga ${run.status}`, { saga: run.saga, id: run.id });
     }
-    await this._onEnd?.(topic, run);
   }
 
   /** Builds and sends the command; an error leaves as a failure that names its class. */

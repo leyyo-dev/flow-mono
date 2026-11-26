@@ -653,6 +653,16 @@ key and are kept until their wait, a try past `timeoutMs` is `SagaStepTimeoutErr
 bound only by its `waitFor.timeoutMs`, `onEnd` is tried 5 times and never keeps a run open, and the
 worker follows the client's namespace.
 
+flow-179, built 2026-11-26: a failed run keeps its workflow open; the updates
+`leyyo.flow.saga.retry-compensation` and `leyyo.flow.saga.close` (refused by their validator for a
+run that is not failed, or closed: `SagaRunNotFailedError`) handle it, and the update
+`leyyo.flow.saga.ended` answers `result` once the end was handled. The end counts in `sagaMetrics`
+of `@leyyo/flow-saga`, now public. `prepare` registers the keyword-list search attribute
+`LeyyoSagaWait` (`{event}|{key}`), which the workflow keeps while it waits, so `signalWaiting(event,
+key, data)` finds the runs like `sagas.signal`. Also from the site's review: a workflow Temporal
+closed is answered as `failed` with `WorkflowClosedError`, a run without the saga in its memo is
+answered, the end is logged and counted once, and a run keeps at most 100 events of its own waits.
+
 ### 5.8 Later
 
 In the `flow` section of leyyo/common-mono `docs/todo.md`: replies from a queue, waiting for events, a timeout of a whole run, metrics, a way

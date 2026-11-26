@@ -20,6 +20,8 @@ export interface SagaInput {
   readonly steps: readonly PlannedStep[];
   /** How long the whole run may take. */
   readonly timeoutMs?: number;
+  /** Whether the waits are kept in the search attribute `LeyyoSagaWait` (`temporalSagas.prepare`). */
+  readonly isSearchable?: boolean;
 }
 
 /** An error as a run keeps it: the FQN of its class, its message, the step. */
@@ -46,6 +48,12 @@ export interface TemporalSagaRun {
   readonly compensationError?: TemporalSagaError;
   /** The event a waiting run waits for, and its key. */
   readonly waiting?: { readonly event: string; readonly key: string };
+  /** When it started and ended (ISO 8601, UTC). */
+  readonly startedAt: string;
+  readonly finishedAt?: string;
+  /** When a person closed a failed run as handled, and their note. */
+  readonly closedAt?: string;
+  readonly closeNote?: string;
 }
 
 /** The call of a step's activity. */

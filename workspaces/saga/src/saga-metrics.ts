@@ -48,8 +48,8 @@ class SagaMetricsImpl implements SagaMetrics {
 }
 
 /**
- * The metrics of the sagas.
- * @internal
+ * The metrics of the sagas, `saga_runs_total` and `saga_run_duration_seconds`; another driver
+ * (`@leyyo/flow-saga-temporal`) counts its runs here too, so a dashboard sees every saga.
  */
 export const sagaMetrics: SagaMetrics = new SagaMetricsImpl();
 

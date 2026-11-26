@@ -1,19 +1,29 @@
 // The workflow of every saga, run in Temporal's deterministic sandbox: it imports only
-// `@temporalio/workflow` and types. The worker bundles this file (`workflowsPath`).
+// `@temporalio/workflow`, its own pieces and types. The worker bundles this file (`workflowsPath`).
 import {
-  ActivityFailure,
-  log,
-  TimeoutFailure,
+  allHandlersFinished,
   ApplicationFailure,
   CancellationScope,
   condition,
-  defineQuery,
-  defineSignal,
-  proxyActivities,
+  log,
   setHandler,
+  upsertSearchAttributes,
   workflowInfo,
 } from '@temporalio/workflow';
-import type { SagaActivities } from './saga-activities.ts';
+import {
+  activitiesOf,
+  closeUpdate,
+  endActivities,
+  endedUpdate,
+  errorOf,
+  eventSignal,
+  notFailed,
+  retryUpdate,
+  SAGA_TIMEOUT,
+  stateQuery,
+  WAIT_TIMEOUT,
+  waitKey,
+} from './workflow-parts.ts';
 import type {
   PlannedStep,
   SagaInput,
@@ -22,66 +32,26 @@ import type {
   TemporalSagaStatus,
 } from './workflow-types.ts';
 
-/** Asks a run where it is. */
-export const stateQuery = defineQuery<TemporalSagaRun>('leyyo.flow.saga.state');
-/** Ends the wait of a run for an event (`temporalSagas.signal`). */
-export const eventSignal =
-  defineSignal<[{ event: string; key: string; data: unknown }]>('leyyo.flow.saga.event');
-
-const MINUTE = 60_000;
-const WAIT_TIMEOUT = 'leyyo.flow.saga.SagaWaitTimeoutError';
-const SAGA_TIMEOUT = 'leyyo.flow.saga.SagaTimeoutError';
-const STEP_TIMEOUT = 'leyyo.flow.saga.SagaStepTimeoutError';
-const END_TRIES = 5;
-
-/** The activities of a step, with its own timeout and retry. */
-function activitiesOf(step: PlannedStep): SagaActivities {
-  const { times, delayMs, maxDelayMs } = step.retry;
-  return proxyActivities<SagaActivities>({
-    startToCloseTimeout: step.timeoutMs ?? MINUTE,
-    retry: {
-      maximumAttempts: times + 1,
-      initialInterval: Math.max(1, delayMs),
-      maximumInterval: Math.max(1, maxDelayMs, delayMs),
-      backoffCoefficient: 2,
-    },
-  });
-}
-
-/** The error of a failure: the FQN and message an activity gave, and whether it was a refusal. */
-function errorOf(e: unknown, step: string): { error: TemporalSagaError; isRefusal: boolean } {
-  const cause = e instanceof ActivityFailure ? e.cause : e;
-  if (cause instanceof TimeoutFailure) {
-    // A try past the step's timeoutMs: a runtime failure, as on the entity store.
-    return {
-      error: {
-        step,
-        name: STEP_TIMEOUT,
-        message: `A try of ${step} took longer than its timeoutMs`,
-      },
-      isRefusal: false,
-    };
-  }
-  if (cause instanceof ApplicationFailure) {
-    return {
-      error: { step, name: cause.type ?? 'Error', message: cause.message },
-      isRefusal: cause.nonRetryable === true,
-    };
-  }
-  const message = e instanceof Error ? e.message : String(e);
-  return { error: { step, name: 'Error', message }, isRefusal: false };
-}
+/** How many events a run keeps that no wait took yet. */
+const INBOX_SIZE = 100;
 
 /** A run of a saga inside its workflow: its state, its steps, its compensations. */
 class SagaWorkflow {
   private readonly _id = workflowInfo().workflowId;
+  private readonly _startedAt = workflowInfo().startTime.toISOString();
   private readonly _results: Record<string, unknown> = {};
   private readonly _done: PlannedStep[] = [];
+  /** The compensations still to run, the next first; a failed one stays for a retry. */
+  private _toUndo: PlannedStep[] = [];
   private readonly _deadline: number | undefined;
   private _status: TemporalSagaStatus = 'running';
   private _error: TemporalSagaError | undefined;
   private _compensationError: TemporalSagaError | undefined;
   private _waiting: { event: string; key: string } | undefined;
+  private _finishedAt: string | undefined;
+  /** Whether the end of the run was handled (its metrics and end event); `result` waits for it. */
+  private _isFinished = false;
+  private _closed: { readonly at: string; readonly note?: string } | undefined;
   /** The events signalled, kept until a wait takes them: one may come before its wait. */
   private readonly _inbox: {
     readonly event: string;
@@ -92,9 +62,40 @@ class SagaWorkflow {
   constructor(private readonly _input: SagaInput) {
     this._deadline = _input.timeoutMs === undefined ? undefined : Date.now() + _input.timeoutMs;
     setHandler(stateQuery, () => this.state());
+    const events = new Set(_input.steps.flatMap((s) => (s.event === undefined ? [] : [s.event])));
     setHandler(eventSignal, (signal) => {
+      // Only the events a wait of this saga takes are kept, at most INBOX_SIZE, the oldest dropped.
+      if (!events.has(signal.event)) {
+        return;
+      }
       this._inbox.push(signal);
+      if (this._inbox.length > INBOX_SIZE) {
+        const [dropped] = this._inbox.splice(0, 1);
+        log.warn('an event of a saga run was dropped: too many waited', {
+          id: this._id,
+          event: dropped?.event,
+          key: dropped?.key,
+        });
+      }
     });
+    setHandler(endedUpdate, async () => {
+      await condition(() => this._isEnded() && this._isFinished);
+      return this.state();
+    });
+    setHandler(retryUpdate, () => this.retry(), {
+      validator: () => {
+        this._mustBeFailed();
+      },
+    });
+    setHandler<TemporalSagaRun, [{ note?: string }], typeof closeUpdate>(
+      closeUpdate,
+      (closing) => Promise.resolve(this.close(closing.note)),
+      {
+        validator: () => {
+          this._mustBeFailed();
+        },
+      },
+    );
   }
 
   /** The run as it is now. */
@@ -109,6 +110,10 @@ class SagaWorkflow {
         ? {}
         : { compensationError: this._compensationError }),
       ...(this._waiting === undefined ? {} : { waiting: this._waiting }),
+      startedAt: this._startedAt,
+      ...(this._finishedAt === undefined ? {} : { finishedAt: this._finishedAt }),
+      ...(this._closed === undefined ? {} : { closedAt: this._closed.at }),
+      ...(this._closed?.note === undefined ? {} : { closeNote: this._closed.note }),
     };
   }
 
@@ -133,24 +138,75 @@ class SagaWorkflow {
     return true;
   }
 
-  /** The compensations of the steps done, in reverse order; the first that keeps failing stops them. */
+  /** Undoes the steps done, in reverse order. */
   async compensate(): Promise<void> {
+    this._toUndo = [...this._done].reverse().filter((s) => s.hasCompensate);
+    await this._undo();
+  }
+
+  /** Ends the run: its time, its end event (tried a few times, never keeping it open). */
+  async finish(): Promise<void> {
+    this._finishedAt = new Date().toISOString();
+    const ended = this.state();
+    try {
+      await endActivities().finished(ended);
+    } catch (e) {
+      log.error('the end of a saga run was not handled', {
+        id: ended.id,
+        saga: ended.saga,
+        error: e instanceof Error ? e.message : 'unknown',
+      });
+    }
+    this._isFinished = true;
+  }
+
+  /** Waits until the run is over for good: done, undone, or failed and closed by a person. */
+  async settle(): Promise<void> {
+    await condition(
+      () =>
+        this._status === 'completed' ||
+        this._status === 'compensated' ||
+        this._closed !== undefined,
+    );
+    await condition(allHandlersFinished);
+  }
+
+  /** Runs the compensations left of a failed run again, from the one that failed. */
+  async retry(): Promise<TemporalSagaRun> {
+    this._compensationError = undefined;
+    this._isFinished = false;
+    await this._undo();
+    await this.finish();
+    return this.state();
+  }
+
+  /** Closes a failed run as handled, with a note. */
+  close(note: string | undefined): TemporalSagaRun {
+    this._closed = { at: new Date().toISOString(), ...(note === undefined ? {} : { note }) };
+    return this.state();
+  }
+
+  /** The compensations to run, the next first; the first that keeps failing stops them. */
+  private async _undo(): Promise<void> {
     this._status = 'compensating';
-    for (const step of [...this._done].reverse()) {
-      if (!step.hasCompensate) {
-        continue;
+    while (this._toUndo.length > 0) {
+      const [step] = this._toUndo;
+      if (step === undefined) {
+        break;
       }
       try {
         await activitiesOf(step).compensateStep(this._callOf(step));
+        this._toUndo.shift();
       } catch (e) {
         this._compensationError = errorOf(e, step.name).error;
-        break;
+        this._status = 'failed';
+        return;
       }
     }
-    this._status = this._compensationError === undefined ? 'compensated' : 'failed';
+    this._status = 'compensated';
   }
 
-  /** A step: its command, or its wait for an event. */
+  /** A step: its command, or its wait for an event with its key. */
   private async _step(step: PlannedStep): Promise<unknown> {
     if (step.kind === 'run') {
       return activitiesOf(step).runStep(this._callOf(step));
@@ -159,10 +215,12 @@ class SagaWorkflow {
     const event = step.event ?? '';
     this._waiting = { event, key };
     this._status = 'waiting';
+    this._search([`${event}|${key}`]);
     const indexOf = (): number => this._inbox.findIndex((i) => i.event === event && i.key === key);
     const isArrived = await condition(() => indexOf() >= 0, step.timeoutMs ?? '10000 days');
     this._waiting = undefined;
     this._status = 'running';
+    this._search(null);
     if (!isArrived) {
       throw ApplicationFailure.create({
         type: WAIT_TIMEOUT,
@@ -171,6 +229,13 @@ class SagaWorkflow {
     }
     const [arrived] = this._inbox.splice(indexOf(), 1);
     return arrived?.data ?? null;
+  }
+
+  /** Sets or clears the wait in the search attribute, when the saga was prepared for it. */
+  private _search(value: string[] | null): void {
+    if (this._input.isSearchable === true) {
+      upsertSearchAttributes([{ key: waitKey, value }]);
+    }
   }
 
   /** Keeps the error of a failed step; one that failed at runtime may have done its work, so it is undone too. */
@@ -183,9 +248,25 @@ class SagaWorkflow {
         }
       : errorOf(e, step.name);
     this._error = failure.error;
-    this._waiting = undefined;
+    if (this._waiting !== undefined) {
+      this._waiting = undefined;
+      this._search(null);
+    }
     if (!failure.isRefusal && step.kind === 'run') {
       this._done.push(step);
+    }
+  }
+
+  private _isEnded(): boolean {
+    return (
+      this._status === 'completed' || this._status === 'compensated' || this._status === 'failed'
+    );
+  }
+
+  /** Refuses a retry or a close of a run that is not failed, or is closed. */
+  private _mustBeFailed(): void {
+    if (this._status !== 'failed' || this._closed !== undefined) {
+      throw notFailed(this.state());
     }
   }
 
@@ -206,25 +287,17 @@ class SagaWorkflow {
   }
 }
 
-/** Runs a saga: its steps in order, then, after a failure, the compensations in reverse. */
+/**
+ * Runs a saga: its steps in order, then, after a failure, the compensations in reverse. A run
+ * whose compensation keeps failing stays open as `failed` until a person tries it again
+ * (`retryUpdate`) or closes it (`closeUpdate`).
+ */
 export async function leyyoSaga(input: SagaInput): Promise<TemporalSagaRun> {
   const run = new SagaWorkflow(input);
   if (!(await run.runSteps())) {
     await run.compensate();
   }
-  const ended = run.state();
-  try {
-    await proxyActivities<SagaActivities>({
-      startToCloseTimeout: MINUTE,
-      retry: { maximumAttempts: END_TRIES, initialInterval: 200, backoffCoefficient: 2 },
-    }).finished(ended);
-  } catch (e) {
-    // The run ended; an end handler that keeps failing must not keep it open for ever.
-    log.error('the end of a saga run was not handled', {
-      id: ended.id,
-      saga: ended.saga,
-      error: e instanceof Error ? e.message : 'unknown',
-    });
-  }
-  return ended;
+  await run.finish();
+  await run.settle();
+  return run.state();
 }

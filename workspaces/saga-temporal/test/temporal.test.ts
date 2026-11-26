@@ -6,13 +6,18 @@ import {
   defineNamespace,
   Field,
   getFqn,
+  metricFactory,
   ServiceUnavailableError,
   type DeveloperError,
 } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { Command, CommandDto, CommandHandler, type CommandExecutor } from '@leyyo/cqrs';
-import { sagas } from '@leyyo/flow-saga';
-import { temporalSagas, type TemporalSagaRun } from '@leyyo/flow-saga-temporal';
+import { sagaMetrics, SagaRunNotFailedError, sagas } from '@leyyo/flow-saga';
+import {
+  temporalSagas,
+  WorkflowClosedError,
+  type TemporalSagaRun,
+} from '@leyyo/flow-saga-temporal';
 import { Client, Connection } from '@temporalio/client';
 import { NativeConnection, type Worker } from '@temporalio/worker';
 
@@ -308,5 +313,101 @@ describe.skipIf(address === undefined)('sagas on Temporal (FLOW_TEMPORAL_ADDRESS
     const run = await temporalSagas.result(id);
     assert.equal(run.status, 'completed');
     assert.notDeepEqual(ends.at(-1), ['velo.shop.place-order.completed', id]);
+  }, 60_000);
+
+  test('[flow-t189] a failed run stays open until a person tries its compensation again or closes it', async () => {
+    reset();
+    script.refund = 'down';
+    const id = order();
+    await temporalSagas.start(slowOrder, { orderId: id }, { id });
+    assert.equal((await temporalSagas.result(id)).status, 'failed');
+    assert.equal((await temporalSagas.retryCompensation(id)).status, 'failed');
+    script.refund = 'ok';
+    const undone = await temporalSagas.retryCompensation(id);
+    assert.deepEqual(
+      [undone.status, undone.compensationError, script.calls.slice(-2)],
+      ['compensated', undefined, [`refund pay-${id}`, `release res-${id}`]],
+    );
+    const again = await testTool.rejectionOf(temporalSagas.retryCompensation(id));
+    assert.ok(again instanceof SagaRunNotFailedError);
+    script.refund = 'down';
+    const other = order();
+    await temporalSagas.start(slowOrder, { orderId: other }, { id: other });
+    await temporalSagas.result(other);
+    const closed = await temporalSagas.close(other, 'refunded by hand');
+    assert.deepEqual(
+      [closed.status, closed.closeNote, closed.closedAt !== undefined],
+      ['failed', 'refunded by hand', true],
+    );
+    const late = await testTool.rejectionOf(temporalSagas.close(other));
+    assert.deepEqual(
+      [late instanceof SagaRunNotFailedError, (late as SagaRunNotFailedError).params['status']],
+      [true, 'closed'],
+    );
+  }, 60_000);
+
+  test('[flow-t190] the runs on Temporal are counted by the saga metrics', async () => {
+    reset();
+    const counted: [string, unknown][] = [];
+    metricFactory.$testReset();
+    metricFactory.use({
+      createCounter: (spec) => ({ inc: (labels) => void counted.push([spec.name, labels]) }),
+      createHistogram: (spec) => ({ observe: (labels) => void counted.push([spec.name, labels]) }),
+      createGauge: () => ({ inc: () => undefined, dec: () => undefined, set: () => undefined }),
+    });
+    sagaMetrics.$testReset();
+    try {
+      const id = order();
+      await temporalSagas.start(placeOrder, { orderId: id }, { id });
+      await temporalSagas.result(id);
+      for (
+        let i = 0;
+        i < 50 && counted.filter(([name]) => name.startsWith('saga_')).length < 2;
+        i++
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    } finally {
+      metricFactory.$testReset();
+      sagaMetrics.$testReset();
+    }
+    const labels = { saga: FQN.of('PlaceOrder').toString(), status: 'completed' };
+    assert.deepEqual(
+      counted.filter(([name]) => name.startsWith('saga_')),
+      [
+        ['saga_runs_total', labels],
+        ['saga_run_duration_seconds', labels],
+      ],
+    );
+  }, 60_000);
+
+  test('[flow-t191] after prepare, an event with its key finds the runs that wait for it', async () => {
+    reset();
+    const unprepared = await testTool.rejectionOf(
+      temporalSagas.signalWaiting('velo.payments.received', 'x'),
+    );
+    assert.equal((unprepared as DeveloperError).code, 'leyyo.flow.temporal.not-prepared');
+    await temporalSagas.prepare();
+    const id = order();
+    await temporalSagas.start(transferOrder, { orderId: id }, { id });
+    let found = 0;
+    // Temporal's visibility follows the waits a moment later.
+    for (let i = 0; i < 100 && found === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      found = await temporalSagas.signalWaiting('velo.payments.received', id, { amount: 55 });
+    }
+    const run = await temporalSagas.result(id);
+    assert.deepEqual([found, run.status, run.results['paid']], [1, 'completed', { amount: 55 }]);
+  }, 60_000);
+
+  test('[flow-t192] a run whose workflow Temporal closed is answered as failed with WorkflowClosedError', async () => {
+    reset();
+    const id = order();
+    await temporalSagas.start(transferOrder, { orderId: id }, { id });
+    assert.ok(connection !== undefined);
+    await new Client({ connection, namespace }).workflow.getHandle(id).terminate('by hand');
+    const again = await temporalSagas.start(transferOrder, { orderId: id }, { id });
+    assert.deepEqual([again.status, again.error?.name], ['failed', getFqn(WorkflowClosedError)]);
+    assert.equal((await temporalSagas.result(id)).status, 'failed');
   }, 60_000);
 });
