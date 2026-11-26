@@ -10,6 +10,12 @@ export {
   FlowRunRecord,
   type EntityFlowStorage,
 } from './entity-run-store.ts';
+export {
+  entityTableStore,
+  FlowTableRecord,
+  type EntityTableStorage,
+  type EntityTableStore,
+} from './entity-table-store.ts';
 export { entityTaskStore, FlowTaskRecord, type EntityTaskStorage } from './entity-task-store.ts';
 export { entityMachines } from './entity-machines.ts';
 export { BlueprintPublishedError } from './errors/blueprint-published.error.ts';

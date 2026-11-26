@@ -53,6 +53,14 @@ export interface SagaStep<D> {
    */
   readonly waitFor?: SagaWait<D>;
   /**
+   * With `run`: its command goes through a queue with a reply queue (`reply` of `cqrsQueue` of
+   * `@leyyo/cqrs-queue`), so `send` answers a job id; the run waits for the reply of that job
+   * (`sagas.reply`), whose result is the step's result. A refused command (an `error` in the
+   * reply) did nothing: the steps before are undone. Past `timeoutMs` the wait fails with
+   * `SagaWaitTimeoutError` and the step is undone too, as its command may have run.
+   */
+  readonly awaitReply?: SagaReplyWait;
+  /**
    * The command that undoes the step, sent in reverse order when a later step fails; a step without
    * one is skipped then. It must also do nothing harm when there is nothing to undo: a step that
    * failed at runtime (its effect is unknown) is compensated too.
@@ -77,6 +85,25 @@ export interface SagaStep<D> {
    * starts the compensation at once; `sagas.isRetryable` when missing.
    */
   readonly isRetryable?: (error: unknown) => boolean;
+}
+
+/** How a step waits for the reply of its queued command. */
+export interface SagaReplyWait {
+  /** How long it waits at most, in milliseconds; for ever when missing. */
+  readonly timeoutMs?: number;
+}
+
+/**
+ * The reply of a command sent through a queue (`CqrsQueueReply` of `@leyyo/cqrs-queue`), as
+ * `sagas.reply` takes it.
+ */
+export interface SagaReply {
+  /** The id of the job the command was sent as. */
+  readonly jobId: string;
+  /** What the handler returned. */
+  readonly result?: unknown;
+  /** The refusal of the handler: the FQN of its class and its message. */
+  readonly error?: { readonly name: string; readonly message: string };
 }
 
 /** What a waiting step waits for. */

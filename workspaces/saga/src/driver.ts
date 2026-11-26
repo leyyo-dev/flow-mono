@@ -1,16 +1,17 @@
-import { BaseError, DeveloperError, getFqn, logger, settings, type ErrorParams } from '@leyyo/core';
+import { BaseError, DeveloperError, getFqn, logger, settings } from '@leyyo/core';
 import { commands } from '@leyyo/cqrs';
 import { RecordNotFoundError, RevisionConflictError, type RecordOutboxEvent } from '@leyyo/entity';
-import { retryTool, type RetryOptions } from '@leyyo/util-retry';
-import { SagaStepTimeoutError } from './errors/saga-step-timeout.error.ts';
+import { retryTool } from '@leyyo/util-retry';
 import { SagaTimeoutError } from './errors/saga-timeout.error.ts';
 import { sagaDelayer } from './saga-delayer.ts';
 import { sagaMetrics } from './saga-metrics.ts';
+import { stepTools } from './step-tools.ts';
 import { runStore } from './run-store.ts';
 import type { SagaRunError, SagaRunRecord } from './saga-run.ts';
 import { SagaSettings } from './saga.settings.ts';
 import type { SagaStatus } from './saga-status.ts';
 import type { SagaStep, SagaStepContext } from './saga.ts';
+import { REPLY_EVENT } from './saga-reply.ts';
 
 /**
  * A saga as the driver runs it.
@@ -191,6 +192,9 @@ class SagaDriverImpl implements SagaDriver {
     }
     const outcome = await this._call(plan, start, step, 'run');
     const run = outcome.run;
+    if (outcome.ok && step.awaitReply !== undefined) {
+      return { run: await this._waitReply(plan, run, step, outcome.result), isDone: true };
+    }
     if (outcome.ok) {
       return {
         run: await this._write(run, {
@@ -250,6 +254,42 @@ class SagaDriverImpl implements SagaDriver {
       await sagaDelayer.schedule(run.id, until);
     }
     log.info('saga waits for an event', { saga: plan.fqn, id: run.id, event: wait.event, key });
+    return run;
+  }
+
+  /**
+   * Puts the run to wait for the reply of the step's queued command, named by the job id its send
+   * answered (kept as the step's result until the reply replaces it).
+   */
+  private async _waitReply<D>(
+    plan: SagaPlan<D>,
+    start: SagaRunRecord<D>,
+    step: SagaStep<D>,
+    jobId: unknown,
+  ): Promise<SagaRunRecord<D>> {
+    const key = typeof jobId === 'string' ? jobId : JSON.stringify(jobId);
+    const timeoutMs = step.awaitReply?.timeoutMs;
+    const until =
+      timeoutMs === undefined ? undefined : new Date(Date.now() + timeoutMs).toISOString();
+    const run = await this._write(
+      start,
+      {
+        status: 'waiting',
+        attempts: 0,
+        results: { ...start.results, [step.name]: key },
+        waitKey: JSON.stringify([REPLY_EVENT, key]),
+        ...(until === undefined ? {} : { waitUntil: until }),
+      },
+      { unset: ['owner', 'leaseUntil'] },
+    );
+    if (until !== undefined) {
+      await sagaDelayer.schedule(run.id, until);
+    }
+    log.info('saga waits for the reply of a queued command', {
+      saga: plan.fqn,
+      id: run.id,
+      jobId: key,
+    });
     return run;
   }
 
@@ -317,7 +357,7 @@ class SagaDriverImpl implements SagaDriver {
     step: SagaStep<D>,
     kind: 'run' | 'compensate',
   ): Promise<Outcome<D>> {
-    const retry = this._retryOf(step);
+    const retry = stepTools.retryOf(step);
     const isRetryable = step.isRetryable ?? plan.isRetryable;
     let run = start;
     for (let attempt = run.attempts + 1; ; attempt++) {
@@ -343,10 +383,10 @@ class SagaDriverImpl implements SagaDriver {
         if (command === undefined) {
           return { ok: true, result: null, run };
         }
-        const result = await this._timed(plan, step, commands.send(command));
+        const result = await stepTools.timed(plan, step, commands.send(command));
         return { ok: true, result: result === undefined ? null : structuredClone(result), run };
       } catch (e) {
-        const isRuntime = this._isRetryable(isRetryable, e);
+        const isRuntime = stepTools.isRetryable(isRetryable, e);
         if (!isRuntime || attempt > retry.times) {
           return { ok: false, error: e, isRuntime, run };
         }
@@ -367,49 +407,6 @@ class SagaDriverImpl implements SagaDriver {
         });
         await retryTool.wait(delayMs);
       }
-    }
-  }
-
-  /** Asks the classifier; one that throws counts as a refusal. */
-  private _isRetryable(isRetryable: (error: unknown) => boolean, error: unknown): boolean {
-    try {
-      return isRetryable(error);
-    } catch (e) {
-      log.warn('an isRetryable of a saga step failed; the error counts as a refusal', e);
-      return false;
-    }
-  }
-
-  /** The retry of a step, else the settings'. */
-  private _retryOf<D>(step: SagaStep<D>): RetryOptions {
-    if (step.retry !== undefined) {
-      return step.retry;
-    }
-    const s = settings.get(SagaSettings);
-    return { times: s.retryTimes, delayMs: s.retryDelayMs, maxDelayMs: s.retryMaxDelayMs };
-  }
-
-  /** The call within the step's `timeoutMs`, else `SagaStepTimeoutError`. */
-  private async _timed<D>(
-    plan: SagaPlan<D>,
-    step: SagaStep<D>,
-    call: Promise<unknown>,
-  ): Promise<unknown> {
-    const { timeoutMs } = step;
-    if (timeoutMs === undefined) {
-      return call;
-    }
-    let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        const params: ErrorParams = { saga: plan.fqn, step: step.name, timeoutMs };
-        reject(new SagaStepTimeoutError(params));
-      }, timeoutMs);
-    });
-    try {
-      return await Promise.race([call, late]);
-    } finally {
-      clearTimeout(timer);
     }
   }
 

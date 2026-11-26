@@ -105,6 +105,34 @@ class BlueprintCheck {
   }
 
   /**
+   * Every own port of a node whose connector asks for it (`isEveryPortConnected`) has an edge.
+   * @throws {DeveloperError} `leyyo.flow.engine.unconnected-port`.
+   */
+  checkConnected(blueprint: BlueprintJson): void {
+    const flow = `${blueprint.fqn}@${String(blueprint.version)}`;
+    for (const node of blueprint.nodes) {
+      if (flowConnectors.find(node.connector)?.isEveryPortConnected !== true) {
+        continue;
+      }
+      const free = (node.ports ?? []).find(
+        (p) => !blueprint.edges.some((e) => e.source === node.id && e.sourcePort === p.name),
+      );
+      if (free !== undefined) {
+        throw new DeveloperError(
+          'leyyo.flow.engine.unconnected-port',
+          `The flow ${flow} leaves the port ${free.name} of ${node.id} free`,
+          {
+            flow,
+            node: node.id,
+            port: free.name,
+            fix: 'Lead the port to the node that handles it, or remove the button.',
+          },
+        );
+      }
+    }
+  }
+
+  /**
    * Keeps a version in the store; one kept already must be the same, since a version never
    * changes and runs read it again after a wait.
    * @throws {DeveloperError} `leyyo.flow.engine.changed-version`.

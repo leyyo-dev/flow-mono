@@ -97,6 +97,22 @@ flowEngine.use({
 - A blueprint is kept by its reference (`fqn@version`) as it was saved first; one the engine
   saves itself is `published`.
 
+## Named tables on entities
+
+```ts
+import { entityTableStore } from '@leyyo/flow-entity';
+import { flowEngine } from '@leyyo/flow-engine';
+
+const tables = entityTableStore(); // collection flow_tables; { store, tables } to change
+await tables.save('velo.tax.Rates@2', { TR: 0.2, NL: 0.21 });
+flowEngine.use({ tables }); // Lookup and DecisionTable read `table: 'velo.tax.Rates@2'`
+```
+
+- A table is one record (`FlowTableRecord`) by its name with its version; `save` of a kept version
+  with the same contents does nothing, other contents are `leyyo.flow.entity.changed-table`: a
+  change is a new version, so the flows that name the old one keep it. A name without its version
+  is `leyyo.flow.entity.invalid-table-ref`.
+
 ## Human tasks on entities
 
 ```ts
@@ -126,6 +142,8 @@ const kept = await flowBlueprints.find('velo.shop.OnOrder@2'); // { status, blue
 - A draft saved over a published or archived version is `BlueprintPublishedError` (409): a change
   is a new version.
 - `BlueprintStatusItems` lists the statuses.
+- `flowBlueprints.saveSamples(ref, samples)` keeps the samples of a version's simulations with it,
+  whatever its status; `find` answers them (`samples`).
 - Archived means its triggers stop, so no run starts by itself; the engine knows no status, so
   `flowEngine.start` with an archived (or draft) version still runs it. Refuse that where the
   application starts runs by hand.

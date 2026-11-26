@@ -109,4 +109,16 @@ describe('the life of a blueprint', () => {
     const second = await flowEngine.start(order, { input: {} });
     assert.equal(second.status, 'completed');
   });
+
+  test('[flow-t198] the samples of a version are kept with it and give its simulation', async () => {
+    await flowBlueprints.saveDraft(draft('order', 5));
+    const samples = { note: { done: { output: { ok: true } } } };
+    await flowBlueprints.saveSamples('velo.shop.OnOrder@5', samples);
+    const kept = await flowBlueprints.find('velo.shop.OnOrder@5');
+    assert.deepEqual(kept?.samples, samples);
+    const missing = await testTool.rejectionOf(
+      flowBlueprints.saveSamples('velo.shop.None@1', samples),
+    );
+    assert.ok(missing instanceof RecordNotFoundError);
+  });
 });

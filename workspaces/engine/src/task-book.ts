@@ -5,11 +5,13 @@ import type { FlowTask, TaskStore } from './task-types.ts';
 class TaskBook {
   store: TaskStore = memoryTaskStore();
 
-  /** Opens the task of a node's visit once; a step tried again finds it. */
-  async open(task: FlowTask): Promise<void> {
-    if ((await this.store.find(task.id)) === undefined) {
-      await this.store.insert(task);
+  /** Opens the task of a node's visit once; a step tried again finds it. Answers whether it opened. */
+  async open(task: FlowTask): Promise<boolean> {
+    if ((await this.store.find(task.id)) !== undefined) {
+      return false;
     }
+    await this.store.insert(task);
+    return true;
   }
 }
 

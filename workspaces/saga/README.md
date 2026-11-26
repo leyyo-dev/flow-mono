@@ -153,6 +153,30 @@ await sagas.signal('velo.payments.transfer-received', orderId, { iban });
 sagas.wake(id, at)) })` of `@leyyo/flow-entity`. The recovery of `FlowHost` also wakes the
   waiting runs whose time passed, in case a wake was lost.
 
+## Replies of queued commands
+
+```ts
+import { cqrsQueue, cqrsQueueReplies } from '@leyyo/cqrs-queue';
+
+commands.route(ChargeCard, cqrsQueue({ queue: 'payments.charge-card', reply: 'payments.replies' }));
+cqrsQueueReplies('payments.replies', (reply) => sagas.reply(reply));
+
+{
+  name: 'charge',
+  awaitReply: { timeoutMs: 3_600_000 }, // the command goes through a queue with a reply queue
+  run: (data, ctx) => Object.assign(new ChargeCard(), { orderId: data.orderId, key: ctx.key }),
+  compensate: (_, results) => Object.assign(new Refund(), { paymentId: results['charge'] }),
+}
+```
+
+- A step with `awaitReply` sends its command (`send` answers the job id), then the run is
+  `waiting` for the reply of that job; `sagas.reply(reply)` goes on with its `result` as the
+  step's result.
+- A reply with an `error` (the handler refused) did nothing: the steps before are undone, with the
+  error's name and message as the run's `error`.
+- Past `timeoutMs` the wait fails with `SagaWaitTimeoutError` and the step is undone too, since its
+  command may have run.
+
 ## Failed runs
 
 A run whose compensation kept failing ends `failed` and waits for a person:
@@ -209,17 +233,17 @@ application starts (`main`, `saga_runs`, `outbox` by default).
 
 ## Developer errors
 
-| Key                                | When                                                                                                                                                                    |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `leyyo.flow.saga.invalid-fqn`      | the FQN gives no valid topic, or starts with `leyyo.`                                                                                                                   |
-| `leyyo.flow.saga.no-steps`         | a saga without steps                                                                                                                                                    |
-| `leyyo.flow.saga.invalid-step`     | a step without a kebab-case name, a name given twice, neither or both of `run` and `waitFor`, a `waitFor`, `compensate`, `timeoutMs` or `isRetryable` of the wrong kind |
-| `leyyo.flow.saga.invalid-timeout`  | a saga `timeoutMs` that is not a whole number from 1                                                                                                                    |
-| `leyyo.util.retry.invalid-options` | a wrong `retry` of a step                                                                                                                                               |
-| `leyyo.flow.saga.duplicate`        | a second `sagas.define` of an FQN                                                                                                                                       |
-| `leyyo.flow.saga.id-taken`         | `start` with the id of a run of another saga                                                                                                                            |
-| `leyyo.flow.saga.late-configure`   | `sagas.configure` after the repository of the runs was made                                                                                                             |
-| `leyyo.flow.saga.steps-changed`    | a run whose saga has other steps now; the run fails and is logged (not thrown)                                                                                          |
+| Key                                | When                                                                                                                                                                                                                               |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `leyyo.flow.saga.invalid-fqn`      | the FQN gives no valid topic, or starts with `leyyo.`                                                                                                                                                                              |
+| `leyyo.flow.saga.no-steps`         | a saga without steps                                                                                                                                                                                                               |
+| `leyyo.flow.saga.invalid-step`     | a step without a kebab-case name, a name given twice, neither or both of `run` and `waitFor`, a `waitFor`, an `awaitReply` without `run` or with a wrong `timeoutMs`, `compensate`, `timeoutMs` or `isRetryable` of the wrong kind |
+| `leyyo.flow.saga.invalid-timeout`  | a saga `timeoutMs` that is not a whole number from 1                                                                                                                                                                               |
+| `leyyo.util.retry.invalid-options` | a wrong `retry` of a step                                                                                                                                                                                                          |
+| `leyyo.flow.saga.duplicate`        | a second `sagas.define` of an FQN                                                                                                                                                                                                  |
+| `leyyo.flow.saga.id-taken`         | `start` with the id of a run of another saga                                                                                                                                                                                       |
+| `leyyo.flow.saga.late-configure`   | `sagas.configure` after the repository of the runs was made                                                                                                                                                                        |
+| `leyyo.flow.saga.steps-changed`    | a run whose saga has other steps now; the run fails and is logged (not thrown)                                                                                                                                                     |
 
 Errors of the steps are kept in the run and its end event (`error`, `compensationError`: step,
 name, message). The `name` is the FQN of the error's class (`leyyo.core.ConflictError`), the name

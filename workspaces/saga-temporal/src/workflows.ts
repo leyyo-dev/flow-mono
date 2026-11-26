@@ -21,6 +21,7 @@ import {
   retryUpdate,
   SAGA_TIMEOUT,
   stateQuery,
+  REPLY_EVENT,
   WAIT_TIMEOUT,
   waitKey,
 } from './workflow-parts.ts';
@@ -62,10 +63,19 @@ class SagaWorkflow {
   constructor(private readonly _input: SagaInput) {
     this._deadline = _input.timeoutMs === undefined ? undefined : Date.now() + _input.timeoutMs;
     setHandler(stateQuery, () => this.state());
-    const events = new Set(_input.steps.flatMap((s) => (s.event === undefined ? [] : [s.event])));
+    const events = new Set(
+      _input.steps.flatMap((s) => [
+        ...(s.event === undefined ? [] : [s.event]),
+        ...(s.awaitsReply === true ? [REPLY_EVENT] : []),
+      ]),
+    );
     setHandler(eventSignal, (signal) => {
       // Only the events a wait of this saga takes are kept, at most INBOX_SIZE, the oldest dropped.
       if (!events.has(signal.event)) {
+        log.info('an event no wait of the saga takes was dropped', {
+          id: this._id,
+          event: signal.event,
+        });
         return;
       }
       this._inbox.push(signal);
@@ -209,15 +219,46 @@ class SagaWorkflow {
   /** A step: its command, or its wait for an event with its key. */
   private async _step(step: PlannedStep): Promise<unknown> {
     if (step.kind === 'run') {
-      return activitiesOf(step).runStep(this._callOf(step));
+      const result = await activitiesOf(step).runStep(this._callOf(step));
+      return step.awaitsReply === true ? this._reply(step, result) : result;
     }
     const key = await activitiesOf(step).waitKey(this._callOf(step));
-    const event = step.event ?? '';
+    return this._await(step, step.event ?? '', key, step.timeoutMs);
+  }
+
+  /**
+   * Waits for the reply of a step's queued command, named by the job id it answered: its result,
+   * or its refusal, thrown as a refusal (the steps before are undone, this one did nothing).
+   */
+  private async _reply(step: PlannedStep, jobId: unknown): Promise<unknown> {
+    const key = typeof jobId === 'string' ? jobId : JSON.stringify(jobId);
+    this._results[step.name] = key;
+    const reply = (await this._await(step, REPLY_EVENT, key, step.replyTimeoutMs)) as {
+      readonly result?: unknown;
+      readonly error?: { readonly name: string; readonly message: string };
+    } | null;
+    if (reply?.error !== undefined) {
+      throw ApplicationFailure.create({
+        type: reply.error.name,
+        message: reply.error.message,
+        nonRetryable: true,
+      });
+    }
+    return reply?.result ?? null;
+  }
+
+  /** Waits for the event with the key, at most `timeoutMs`; answers its data. */
+  private async _await(
+    step: PlannedStep,
+    event: string,
+    key: string,
+    timeoutMs: number | undefined,
+  ): Promise<unknown> {
     this._waiting = { event, key };
     this._status = 'waiting';
     this._search([`${event}|${key}`]);
     const indexOf = (): number => this._inbox.findIndex((i) => i.event === event && i.key === key);
-    const isArrived = await condition(() => indexOf() >= 0, step.timeoutMs ?? '10000 days');
+    const isArrived = await condition(() => indexOf() >= 0, timeoutMs ?? '10000 days');
     this._waiting = undefined;
     this._status = 'running';
     this._search(null);

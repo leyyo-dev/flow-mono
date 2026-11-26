@@ -359,6 +359,21 @@ draws only the inbox.
 
 **flow-u154** flow-t148, flow-t149, flow-t150, flow-t151, flow-t152, flow-t153, flow-t155, flow-t182
 
+## A claim nobody answers: reminders and escalations (2026-11-26)
+
+**Situation.** An expense claim sits with a manager on holiday; the employee wants it reminded
+daily, the manager wants to push it to tomorrow, and after two days the finance lead must be able
+to answer it too.
+
+**What Leyyo offers.** `remindMs` and `flowTasks.onRemind` remind until the deadline,
+`flowTasks.snooze` moves the next reminder, `escalations` add assignees after their time
+(`flowTasks.onEscalate`), on timers or delayed jobs; publishing refuses a button that leads
+nowhere.
+
+**What it brings.** Tasks that do not stall, without a scheduler written for each flow.
+
+**flow-u203** flow-t200, flow-t201, flow-t202
+
 ## Trying a flow before it is published: simulation (2026-11-26)
 
 **Situation.** The clerk who builds the confirmation flow wants to see what happens when the email
@@ -374,6 +389,21 @@ without samples, waits nobody answers).
 
 **flow-u161** flow-t156, flow-t157, flow-t158, flow-t159, flow-t160, flow-t185
 
+## Every failure tried in CI: scenarios, callees and kept samples (2026-11-26)
+
+**Situation.** The order flow has a dozen samples, a payment flow it calls, and a team that wants
+every failing path of it tried before each deploy.
+
+**What Leyyo offers.** `flowEngine.scenarios(blueprint, samples)` makes one scenario per sample
+that leaves by a negative or error port; `callees` simulates the called payment flow with its own
+samples; the trace shows the callee and the state changes; `flowBlueprints.saveSamples` keeps the
+samples with the version.
+
+**What it brings.** The failures of a flow tried as a matter of course, with samples that travel
+with the flow.
+
+**flow-u199** flow-t196, flow-t197, flow-t198
+
 ## Prices from tables: lookups and decision tables (2026-11-26)
 
 **Situation.** The shop's pricing flow needs the tax rate of a country and the discount of a
@@ -387,6 +417,19 @@ read from a table store the application attaches, so several flows share it.
 **What it brings.** Business rules as data that a person edits and a simulation tries, not code.
 
 **flow-u165** flow-t162, flow-t163, flow-t164
+
+## Rates that finance changes: named tables on entities (2026-11-26)
+
+**Situation.** Finance publishes a new tax table every quarter; the flows that price orders name
+the table they were built on, and a running flow must never see its table change.
+
+**What Leyyo offers.** `entityTableStore()` of `@leyyo/flow-entity`: tables saved by name and
+version (`velo.tax.Rates@2`) in the service's database, a kept version never changing, read by the
+`Lookup` and `DecisionTable` nodes through `flowEngine.use({ tables })`.
+
+**What it brings.** Business tables that change without a deploy and without touching running flows.
+
+**flow-u195** flow-t194
 
 ## Totals without code: expressions (2026-11-26)
 
@@ -558,6 +601,20 @@ where it stopped; `sagas.close(id, note)` marks the run handled. The runs end in
 **What it brings.** A failed run is a task with two buttons, not a database edit.
 
 **saga-u48** saga-t45, saga-t46, saga-t47
+
+## A payment through a queue, its result in the saga (2026-11-26)
+
+**Situation.** The order saga charges the card through the payments service's queue; the next
+step needs the id of the payment, and a declined card must undo the reservation.
+
+**What Leyyo offers.** `awaitReply` on the step: the run waits for the reply of the queued command
+(the reply queue of `@leyyo/cqrs-queue`), takes its result, or undoes the steps before on a
+refusal, and undoes the step too when no reply comes in time; on Temporal the same with
+`temporalSagas.reply`.
+
+**What it brings.** Queued commands inside sagas, with their results, surviving restarts.
+
+**saga-u52** saga-t49, saga-t50, saga-t51, flow-t193
 
 ## A refusal undoes, a runtime failure is tried again
 

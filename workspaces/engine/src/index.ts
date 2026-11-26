@@ -53,6 +53,7 @@ export type {
   NodeSample,
   SimulateOptions,
   Simulation,
+  SimulationScenario,
   SimulationStep,
 } from './simulation-types.ts';
 export type {

@@ -16,7 +16,8 @@ import { sagaDelayer } from './saga-delayer.ts';
 import { SagaOperations } from './saga-operations.ts';
 import { SagaWaits } from './saga-waits.ts';
 import { SagaSettings } from './saga.settings.ts';
-import type { Saga, SagaSpec, SagaStartOptions, SagaStep, SagaTopics } from './saga.ts';
+import type { Saga, SagaReply, SagaSpec, SagaStartOptions, SagaStep, SagaTopics } from './saga.ts';
+import { REPLY_EVENT } from './saga-reply.ts';
 
 /** The sagas of the process: `sagas.define({ fqn, steps })`. */
 export interface Sagas {
@@ -63,6 +64,12 @@ export interface Sagas {
    * the step's result. Answers how many runs went on.
    */
   signal(event: string, key: string, data?: unknown): Promise<number>;
+  /**
+   * Goes on with the run waiting for the reply of a queued command (`awaitReply` of a step): its
+   * result is the step's result, its refusal undoes the steps before. Answers how many runs went
+   * on. `cqrsQueueReplies('payments.replies', (reply) => sagas.reply(reply))`.
+   */
+  reply(reply: SagaReply): Promise<number>;
   /**
    * Ends the wait of a run and its deadline when they are due at `at` (ISO 8601; now by default):
    * what the delayer calls. A wait that timed out undoes the completed steps
@@ -196,6 +203,10 @@ class SagasImpl implements Sagas {
 
   close(id: string, note?: string): Promise<SagaRunRecord> {
     return this._operations.close(id, note);
+  }
+
+  reply(reply: SagaReply): Promise<number> {
+    return this._waits.signal(REPLY_EVENT, reply.jobId, reply);
   }
 
   signal(event: string, key: string, data?: unknown): Promise<number> {
@@ -378,13 +389,44 @@ class SagasImpl implements Sagas {
     );
   }
 
+  /** The first optional field of a step that is wrong, or `undefined`. */
+  private _wrongOptionOf<D>(
+    step: SagaStep<D>,
+    hasRun: boolean,
+  ): 'awaitReply' | 'compensate' | 'timeoutMs' | 'isRetryable' | undefined {
+    if (step.awaitReply !== undefined && (!hasRun || !this._isReplyWait(step.awaitReply))) {
+      return 'awaitReply';
+    }
+    if (step.compensate !== undefined && typeof step.compensate !== 'function') {
+      return 'compensate';
+    }
+    const { timeoutMs } = step;
+    if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1)) {
+      return 'timeoutMs';
+    }
+    return step.isRetryable !== undefined && typeof step.isRetryable !== 'function'
+      ? 'isRetryable'
+      : undefined;
+  }
+
+  /** A reply wait: an object with no timeout or a whole number of milliseconds from 1. */
+  private _isReplyWait(wait: unknown): boolean {
+    if (typeof wait !== 'object' || wait === null) {
+      return false;
+    }
+    const { timeoutMs } = wait as { timeoutMs?: unknown };
+    return (
+      timeoutMs === undefined || (Number.isSafeInteger(timeoutMs) && (timeoutMs as number) >= 1)
+    );
+  }
+
   /**
    * Checks one step of a saga.
    * @throws {DeveloperError} `leyyo.flow.saga.invalid-step`, `leyyo.util.retry.invalid-options`.
    */
   private _checkStep<D>(fqn: string, step: SagaStep<D>, names: Set<string>): void {
     const fail = (
-      field: 'name' | 'run' | 'waitFor' | 'compensate' | 'timeoutMs' | 'isRetryable',
+      field: 'name' | 'run' | 'waitFor' | 'awaitReply' | 'compensate' | 'timeoutMs' | 'isRetryable',
     ): never => {
       // The fix of each field is written here as it is, so leyyo/site's catalog reads every choice.
       throw new DeveloperError(
@@ -402,11 +444,13 @@ class SagasImpl implements Sagas {
                 ? 'Give run as a function of the data and the context that answers a command, or waitFor instead, never both.'
                 : field === 'waitFor'
                   ? "Give waitFor as { event: 'velo.payments.transfer-received', key: (data) => data.orderId, timeoutMs? }, without run."
-                  : field === 'compensate'
-                    ? 'Give compensate as a function that answers a command, or leave it out.'
-                    : field === 'timeoutMs'
-                      ? 'Give timeoutMs as a whole number of milliseconds from 1, or leave it out.'
-                      : 'Give isRetryable as a function of the error, or leave it out.',
+                  : field === 'awaitReply'
+                    ? 'Give awaitReply as { timeoutMs? } on a step with run whose command goes through a queue with a reply.'
+                    : field === 'compensate'
+                      ? 'Give compensate as a function that answers a command, or leave it out.'
+                      : field === 'timeoutMs'
+                        ? 'Give timeoutMs as a whole number of milliseconds from 1, or leave it out.'
+                        : 'Give isRetryable as a function of the error, or leave it out.',
         },
       );
     };
@@ -421,17 +465,9 @@ class SagasImpl implements Sagas {
     if (hasRun === (step.waitFor !== undefined) || !this._isWait(step.waitFor)) {
       fail(step.waitFor === undefined ? 'run' : 'waitFor');
     }
-    if (step.compensate !== undefined && typeof step.compensate !== 'function') {
-      fail('compensate');
-    }
-    if (
-      step.timeoutMs !== undefined &&
-      (!Number.isSafeInteger(step.timeoutMs) || step.timeoutMs < 1)
-    ) {
-      fail('timeoutMs');
-    }
-    if (step.isRetryable !== undefined && typeof step.isRetryable !== 'function') {
-      fail('isRetryable');
+    const wrong = this._wrongOptionOf(step, hasRun);
+    if (wrong !== undefined) {
+      fail(wrong);
     }
     if (step.retry !== undefined) {
       retryTool.check(step.retry);

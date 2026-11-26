@@ -1,3 +1,4 @@
+import type { FlowDelayer } from '@leyyo/flow';
 import type { JsonSchemaObject, LocalText } from '@leyyo/flow-types';
 import type { TaskStatus } from './task-status.ts';
 
@@ -66,8 +67,24 @@ export interface FlowTask {
   readonly createdAt: string;
   readonly dueAt?: string;
   readonly closedAt?: string;
+  /** How often its people are reminded, until the deadline. */
+  readonly remindMs?: number;
+  /** When the next reminder comes (`snooze` moves it). */
+  readonly nextRemindAt?: string;
+  /** How many reminders went out. */
+  readonly reminded?: number;
+  /** Who is added after how long, in order. */
+  readonly escalations?: readonly TaskEscalation[];
+  /** How many escalations happened. */
+  readonly escalated?: number;
   /** Moves on with every write; a write of another revision fails. */
   readonly revision: number;
+}
+
+/** An escalation of a task: after `afterMs` from its opening, `assignees` may answer too. */
+export interface TaskEscalation {
+  readonly afterMs: number;
+  readonly assignees: TaskAssignees;
 }
 
 /** A page of tasks. */
@@ -150,6 +167,23 @@ export interface FlowTasks {
    * @throws {TaskNotFoundError}; {TaskClosedError}.
    */
   cancel(id: string): Promise<FlowTask>;
+  /**
+   * The delayer of the reminders and escalations; timers of this process by default,
+   * `delayedDelayer('leyyo.flow.tasks', (target, at) => flowTasks.wake(target, at))` of
+   * `@leyyo/flow-entity` in production.
+   */
+  useDelayer(delayer: FlowDelayer): void;
+  /** A timer of a task came (`target`, `at`): what the delayer calls. */
+  wake(target: string, at: string): Promise<void>;
+  /** Called with a task when its people are reminded (the application mails them). */
+  onRemind(callback: (task: FlowTask) => void | Promise<void>): void;
+  /** Called with a task when an escalation added its assignees. */
+  onEscalate(callback: (task: FlowTask) => void | Promise<void>): void;
+  /**
+   * "Remind me later": moves the next reminder of an open task by `delayMs` from now.
+   * @throws {TaskNotFoundError}; {TaskClosedError}; {TaskNotAssignedError}; {TaskRequesterError}.
+   */
+  snooze(id: string, actor: TaskActor, delayMs: number): Promise<FlowTask>;
   /** Forgets the store; only for tests. */
   $testReset(): void;
 }

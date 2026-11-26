@@ -26,6 +26,18 @@ export interface SimulateOptions {
   readonly scenario?: Readonly<Record<string, string>>;
   /** The steps it may take; 1000 by default. */
   readonly maxSteps?: number;
+  /**
+   * The flows its `FlowCall` nodes call, by `fqn@version`, simulated with their own samples and
+   * scenario when a call has no sample of its own; the callee must be kept in the blueprint store.
+   */
+  readonly callees?: Readonly<Record<string, Omit<SimulateOptions, 'input' | 'ctx' | 'settings'>>>;
+}
+
+/** A scenario made from the samples: one sample that leaves by a negative or error port. */
+export interface SimulationScenario {
+  /** `{node}:{sample}`. */
+  readonly name: string;
+  readonly scenario: Readonly<Record<string, string>>;
 }
 
 /** A step of a simulation. */
@@ -41,6 +53,10 @@ export interface SimulationStep {
   readonly isSampled: boolean;
   /** Whether it waits (a time, a signal) instead of leaving by a port; it has no port then. */
   readonly isWaiting?: boolean;
+  /** What the node keeps for its next visits after this step, when the step changed it. */
+  readonly state?: unknown;
+  /** The simulation of the flow a `FlowCall` called with its own samples (`callees`). */
+  readonly callee?: Simulation;
 }
 
 /** What a simulation did: every step, the nodes it never reached, and what looked wrong. */

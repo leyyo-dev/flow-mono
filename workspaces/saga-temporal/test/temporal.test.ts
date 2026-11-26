@@ -147,6 +147,10 @@ const timedOrder = sagas.define<Order>({
   fqn: FQN.of('TimedOrder'),
   steps: [reserve, { ...pay, timeoutMs: 300, retry: { times: 0, delayMs: 10, maxDelayMs: 10 } }],
 });
+const queuedOrder = sagas.define<Order>({
+  fqn: FQN.of('QueuedOrder'),
+  steps: [reserve, { ...pay, awaitReply: { timeoutMs: 10_000 } }, dispatch],
+});
 const slowOrder = sagas.define<Order>({
   fqn: FQN.of('SlowOrder'),
   timeoutMs: 1500,
@@ -409,5 +413,36 @@ describe.skipIf(address === undefined)('sagas on Temporal (FLOW_TEMPORAL_ADDRESS
     const again = await temporalSagas.start(transferOrder, { orderId: id }, { id });
     assert.deepEqual([again.status, again.error?.name], ['failed', getFqn(WorkflowClosedError)]);
     assert.equal((await temporalSagas.result(id)).status, 'failed');
+    const retried = await testTool.rejectionOf(temporalSagas.retryCompensation(id));
+    assert.equal((retried as SagaRunNotFailedError).params['status'], 'terminated');
+  }, 60_000);
+
+  test('[flow-t193] a step waits for the reply of its queued command; a refused reply undoes the steps before', async () => {
+    reset();
+    await temporalSagas.prepare();
+    const id = order();
+    await temporalSagas.start(queuedOrder, { orderId: id }, { id });
+    let found = 0;
+    for (let i = 0; i < 100 && found === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      found = await temporalSagas.reply({ jobId: `pay-${id}`, result: 'payment-9' });
+    }
+    const run = await temporalSagas.result(id);
+    assert.deepEqual([run.status, run.results['pay']], ['completed', 'payment-9']);
+    const refused = order();
+    await temporalSagas.start(queuedOrder, { orderId: refused }, { id: refused });
+    found = 0;
+    for (let i = 0; i < 100 && found === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      found = await temporalSagas.reply({
+        jobId: `pay-${refused}`,
+        error: { name: 'velo.payments.CardDeclinedError', message: 'declined' },
+      });
+    }
+    const undone = await temporalSagas.result(refused);
+    assert.deepEqual(
+      [undone.status, undone.error?.name, script.calls.at(-1)],
+      ['compensated', 'velo.payments.CardDeclinedError', `release res-${refused}`],
+    );
   }, 60_000);
 });

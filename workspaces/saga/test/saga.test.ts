@@ -885,3 +885,101 @@ describe('failed runs and metrics', () => {
     );
   });
 });
+
+describe('replies of queued commands', () => {
+  const HOUR = 3_600_000;
+  const later = (ms: number): string => new Date(Date.now() + ms).toISOString();
+
+  /** Charges through a queue (here a local handler answers the "job id") and waits for the reply. */
+  function definePayQueued(): Saga<PlaceOrderData> {
+    sagas.use({ delayer: { schedule: () => Promise.resolve() } });
+    return sagas.define<PlaceOrderData>({
+      fqn: 'velo.sales.PayQueued',
+      steps: [
+        {
+          name: 'reserve-stock',
+          run: (data, ctx) =>
+            Object.assign(new ReserveStock(), { orderId: data.orderId, key: ctx.key }),
+          compensate: (_, results) =>
+            Object.assign(new ReleaseStock(), {
+              reservationId: results['reserve-stock'] as string,
+            }),
+        },
+        {
+          name: 'charge',
+          awaitReply: { timeoutMs: HOUR },
+          run: (data, ctx) =>
+            Object.assign(new Charge(), {
+              orderId: data.orderId,
+              amount: data.amount,
+              runId: ctx.runId,
+              key: ctx.key,
+              attempt: ctx.attempt,
+            }),
+          compensate: (_, results) =>
+            Object.assign(new Refund(), { paymentId: results['charge'] as string }),
+        },
+        { name: 'ship', run: (data) => Object.assign(new Ship(), { orderId: data.orderId }) },
+      ],
+    });
+  }
+
+  test('[saga-t49] a step waits for the reply of its queued command and goes on with its result', async () => {
+    const saga = definePayQueued();
+    await withHandlers(async () => {
+      const run = await saga.start({ orderId: 'q1', amount: 10 }, { id: 'queued-1' });
+      assert.deepEqual([run.status, run.results['charge']], ['waiting', 'pay-q1']);
+      assert.equal(await sagas.reply({ jobId: 'pay-other', result: 'x' }), 0);
+      assert.equal(await sagas.reply({ jobId: 'pay-q1', result: 'payment-77' }), 1);
+      const done = await saga.find('queued-1');
+      assert.deepEqual([done?.status, done?.results['charge']], ['completed', 'payment-77']);
+      testMatch.same(script.calls, ['reserve q1', 'charge q1', 'ship q1']);
+    });
+  });
+
+  test('[saga-t50] a refused reply undoes the steps before; a reply that never comes undoes the step too', async () => {
+    const saga = definePayQueued();
+    await withHandlers(async () => {
+      await saga.start({ orderId: 'q2', amount: 10 }, { id: 'queued-2' });
+      await sagas.reply({
+        jobId: 'pay-q2',
+        error: { name: 'velo.payments.CardDeclinedError', message: 'declined' },
+      });
+      const refused = await saga.find('queued-2');
+      assert.deepEqual(
+        [refused?.status, refused?.error?.name, refused?.error?.step],
+        ['compensated', 'velo.payments.CardDeclinedError', 'charge'],
+      );
+      testMatch.same(script.calls, ['reserve q2', 'charge q2', 'release res-q2']);
+      script.calls.length = 0;
+      await saga.start({ orderId: 'q3', amount: 10 }, { id: 'queued-3' });
+      const lapsed = await sagas.wake('queued-3', later(2 * HOUR));
+      assert.deepEqual(
+        [lapsed?.status, lapsed?.error?.name],
+        ['compensated', getFqn(SagaWaitTimeoutError)],
+      );
+      testMatch.same(script.calls, ['reserve q3', 'charge q3', 'refund pay-q3', 'release res-q3']);
+    });
+  });
+
+  test('[saga-t51] awaitReply belongs to a step with run, with a whole timeoutMs', () => {
+    const code = (steps: unknown[]): string => {
+      try {
+        sagas.define({ fqn: 'velo.sales.BadReply', steps: steps as never });
+        return '';
+      } catch (e) {
+        return String((e as DeveloperError).params['field']);
+      } finally {
+        sagas.$testReset();
+      }
+    };
+    assert.equal(
+      code([{ name: 'paid', waitFor: { event: 'velo.x.y', key: () => 'k' }, awaitReply: {} }]),
+      'awaitReply',
+    );
+    assert.equal(
+      code([{ name: 'charge', run: () => new Charge(), awaitReply: { timeoutMs: 0 } }]),
+      'awaitReply',
+    );
+  });
+});

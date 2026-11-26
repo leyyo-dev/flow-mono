@@ -4,6 +4,7 @@ import { sagaDriver, type SagaPlan } from './driver.ts';
 import { SagaWaitTimeoutError } from './errors/saga-wait-timeout.error.ts';
 import { runStore } from './run-store.ts';
 import type { SagaRunRecord } from './saga-run.ts';
+import type { SagaReply, SagaStep } from './saga.ts';
 import { SagaSettings } from './saga.settings.ts';
 
 const log = logger.named('leyyo.flow.saga.SagaWaits');
@@ -34,11 +35,7 @@ export class SagaWaits {
       if (plan === undefined || step === undefined) {
         continue;
       }
-      const claimed = await this._claim(run, {
-        status: 'running',
-        step: run.step + 1,
-        results: { ...run.results, [step.name]: data === undefined ? null : structuredClone(data) },
-      });
+      const claimed = await this._claim(run, this._resumed(run, step, data));
       if (claimed !== undefined) {
         count++;
         log.info('saga event came; the run goes on', { saga: run.saga, id: run.id, event });
@@ -46,6 +43,41 @@ export class SagaWaits {
       }
     }
     return count;
+  }
+
+  /**
+   * The changes that end a wait: the event's data as the step's result, or, for the reply of a
+   * queued command (`awaitReply`), its result, or its refusal, which undoes the steps before.
+   */
+  private _resumed(
+    run: SagaRunRecord<object>,
+    step: SagaStep<object>,
+    data: unknown,
+  ): Partial<SagaRunRecord<object>> {
+    if (step.awaitReply === undefined) {
+      return {
+        status: 'running',
+        step: run.step + 1,
+        results: { ...run.results, [step.name]: data === undefined ? null : structuredClone(data) },
+      };
+    }
+    const reply = (data ?? {}) as SagaReply;
+    if (reply.error !== undefined) {
+      // A refused command did nothing: only the steps before are undone.
+      return {
+        status: 'compensating',
+        step: run.step - 1,
+        error: { step: step.name, name: reply.error.name, message: reply.error.message },
+      };
+    }
+    return {
+      status: 'running',
+      step: run.step + 1,
+      results: {
+        ...run.results,
+        [step.name]: reply.result === undefined ? null : structuredClone(reply.result),
+      },
+    };
   }
 
   /** Ends a run's wait and deadline when due at `at`; what the delayer calls; see `Sagas`. */
@@ -76,11 +108,12 @@ export class SagaWaits {
     const error = new SagaWaitTimeoutError({
       saga: plan.fqn,
       step: step?.name,
-      timeoutMs: step?.waitFor?.timeoutMs,
+      timeoutMs: step?.waitFor?.timeoutMs ?? step?.awaitReply?.timeoutMs,
     });
+    // A queued command that never answered may have run: its step is undone too.
     const claimed = await this._claim(run, {
       status: 'compensating',
-      step: run.step - 1,
+      step: step?.awaitReply === undefined ? run.step - 1 : run.step,
       error: {
         step: step?.name ?? '',
         name: getFqn(SagaWaitTimeoutError) ?? SagaWaitTimeoutError.name,

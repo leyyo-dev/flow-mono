@@ -2,6 +2,7 @@ import { DeveloperError, ValidationError } from '@leyyo/core';
 import type { BlueprintJson, NodeJson } from '@leyyo/flow-types';
 import { blueprintCheck } from './blueprint-check.ts';
 import { blueprintGraph } from './blueprint-graph.ts';
+import { engineHost } from './engine-host.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { jsonSchemas } from './json-schemas.ts';
 import { memoryRunStore } from './memory-run-store.ts';
@@ -11,12 +12,16 @@ import type {
   NodeSample,
   SimulateOptions,
   Simulation,
+  SimulationScenario,
   SimulationStep,
 } from './simulation-types.ts';
 import { stepRunner, type StepOutcome } from './step-runner.ts';
 
 const MAX_STEPS = 1000;
 const NO_SAMPLE = 'leyyo.flow.engine.no-sample';
+const FLOW_CALL = 'leyyo.flow.engine.FlowCall@1';
+/** The port kinds a scenario of failures tries. */
+const FAILING = ['negative', 'error'];
 
 /** One simulation: its own store in memory, its trace, its problems, its sample visits. */
 interface Sim {
@@ -25,6 +30,8 @@ interface Sim {
   readonly store: RunStore;
   readonly steps: SimulationStep[];
   readonly problems: string[];
+  /** The simulations of called flows, by the step key of their call, for the trace. */
+  readonly callees: Map<string, Simulation>;
 }
 
 /**
@@ -35,7 +42,14 @@ class FlowSimulator {
   async run(blueprint: BlueprintJson, options: SimulateOptions): Promise<Simulation> {
     const starts = blueprintCheck.check(blueprint);
     this._checkScenario(options);
-    const sim: Sim = { blueprint, options, store: memoryRunStore(), steps: [], problems: [] };
+    const sim: Sim = {
+      blueprint,
+      options,
+      store: memoryRunStore(),
+      steps: [],
+      problems: [],
+      callees: new Map(),
+    };
     let run = runWrites.create({
       blueprint,
       options,
@@ -82,7 +96,11 @@ class FlowSimulator {
       visits: { ...run.visits, [node.id]: visit },
       steps: run.steps + 1,
     };
-    sim.steps.push(this._traceOf(run, { node, visit, isSampled: sample !== undefined }, outcome));
+    const callee = sim.callees.get(`${node.id}:${String(visit)}`);
+    sim.steps.push({
+      ...this._traceOf(run, { node, visit, isSampled: sample !== undefined }, outcome),
+      ...(callee === undefined ? {} : { callee }),
+    });
     return runWrites.write(
       {
         runs: sim.store,
@@ -101,6 +119,12 @@ class FlowSimulator {
     at: { readonly node: NodeJson; readonly visit: number; readonly from: string | undefined },
   ): Promise<StepOutcome> {
     const { node } = at;
+    if (node.connector === FLOW_CALL) {
+      const called = await this._call(sim, run, at);
+      if (called !== undefined) {
+        return called;
+      }
+    }
     const spec = flowConnectors.find(node.connector);
     const example = this._exampleOf(node.connector);
     if (spec?.sideEffects === true && spec.kind !== 'trigger') {
@@ -121,6 +145,68 @@ class FlowSimulator {
       // Secrets are never read in a simulation; a placeholder stands in their place.
       secrets: (key) => `<secret:${key}>`,
     });
+  }
+
+  /**
+   * A `FlowCall` without a sample of its own whose callee has samples (`callees`): the callee is
+   * simulated with them, its outputs leave by `default`, its failure by `error`.
+   */
+  private async _call(
+    sim: Sim,
+    run: FlowRun,
+    at: { readonly node: NodeJson; readonly visit: number },
+  ): Promise<StepOutcome | undefined> {
+    const scope = { ...run.outputs, $input: run.input, $ctx: run.ctx, $settings: run.settings };
+    const input = stepRunner.inputOf(at.node, scope) as { flow?: unknown; input?: unknown };
+    const ref = typeof input.flow === 'string' ? input.flow : '';
+    const options = sim.options.callees?.[ref];
+    if (options === undefined) {
+      return undefined;
+    }
+    const blueprint = await engineHost.get().blueprints().find(ref);
+    if (blueprint === undefined) {
+      sim.problems.push(`the flow ${ref}, which ${at.node.id} calls, is not kept`);
+      return undefined;
+    }
+    const callee = await this.run(blueprint, {
+      ...options,
+      input: input.input ?? null,
+      ctx: run.ctx,
+      settings: run.settings,
+    });
+    sim.callees.set(`${at.node.id}:${String(at.visit)}`, callee);
+    sim.problems.push(...callee.problems.map((p) => `in ${ref}: ${p}`));
+    if (callee.status === 'completed') {
+      return { port: 'default', output: callee.outputs, isHeld: false };
+    }
+    const error = callee.error ?? {
+      name: NO_SAMPLE,
+      message: `The flow ${ref} did not end: ${callee.status}`,
+      node: at.node.id,
+    };
+    return { error: { ...error, node: at.node.id }, isDeveloper: false };
+  }
+
+  /**
+   * The scenarios that try every failure the samples give: one per sample that leaves by a port
+   * of a negative or error kind, or fails.
+   */
+  scenarios(
+    blueprint: BlueprintJson,
+    samples: NonNullable<SimulateOptions['samples']>,
+  ): SimulationScenario[] {
+    const scenarios: SimulationScenario[] = [];
+    for (const node of blueprint.nodes) {
+      for (const [name, sample] of Object.entries(samples[node.id] ?? {})) {
+        const first = (Array.isArray(sample) ? sample[0] : sample) as NodeSample | undefined;
+        const port = first?.error === undefined ? (first?.port ?? 'default') : 'error';
+        const kind = flowConnectors.portKindOf(node.connector, port, node.ports ?? []);
+        if (FAILING.includes(kind)) {
+          scenarios.push({ name: `${node.id}:${name}`, scenario: { [node.id]: name } });
+        }
+      }
+    }
+    return scenarios;
   }
 
   /** No step left: a wait with a time passes at once; a wait for a signal stays unanswered. */
@@ -235,6 +321,7 @@ class FlowSimulator {
         : outcome.wait === undefined
           ? { port: outcome.port, output: outcome.output }
           : { isWaiting: true }),
+      ...('error' in outcome || outcome.state === undefined ? {} : { state: outcome.state }),
     };
   }
 

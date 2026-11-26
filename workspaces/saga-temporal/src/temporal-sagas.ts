@@ -13,6 +13,19 @@ const WORKFLOW = 'leyyoSaga';
 const STATE = 'leyyo.flow.saga.state';
 const EVENT = 'leyyo.flow.saga.event';
 
+/** The reply of a queued command, as `reply` takes it (`CqrsQueueReply` of `@leyyo/cqrs-queue`). */
+export interface TemporalSagaReply {
+  /** The id of the job the command was sent as. */
+  readonly jobId: string;
+  /** What the handler returned. */
+  readonly result?: unknown;
+  /** The refusal of the handler: the FQN of its class and its message. */
+  readonly error?: { readonly name: string; readonly message: string };
+}
+
+/** The event of the replies of queued commands, keyed by the job id. */
+const REPLY_EVENT = 'leyyo.cqrs.reply';
+
 /** What the process gives the sagas on Temporal. */
 export interface TemporalSagaParts {
   /** The client of the application's Temporal namespace. */
@@ -71,6 +84,13 @@ export interface TemporalSagas {
    * @throws {DeveloperError} `leyyo.flow.temporal.not-prepared` without `prepare`.
    */
   signalWaiting(event: string, key: string, data?: unknown): Promise<number>;
+  /**
+   * Hands the reply of a queued command (`CqrsQueueReply` of `@leyyo/cqrs-queue`) to the run
+   * whose step waits for it (`awaitReply`), found by its job id like `signalWaiting`:
+   * `cqrsQueueReplies('payments.replies', (reply) => temporalSagas.reply(reply))`.
+   * @throws {DeveloperError} `leyyo.flow.temporal.not-prepared` without `prepare`.
+   */
+  reply(reply: TemporalSagaReply): Promise<number>;
   /** A run as it is now (its status, results, wait). */
   find(id: string): Promise<TemporalSagaRun>;
   /**
@@ -112,8 +132,9 @@ class TemporalSagasImpl implements TemporalSagas {
       ...(saga.spec.timeoutMs === undefined ? {} : { timeoutMs: saga.spec.timeoutMs }),
       ...(this._runs.isSearchable ? { isSearchable: true } : {}),
     };
+    let started: Awaited<ReturnType<typeof client.workflow.start>>;
     try {
-      await client.workflow.start(WORKFLOW, {
+      started = await client.workflow.start(WORKFLOW, {
         taskQueue: taskQueue ?? TASK_QUEUE,
         workflowId: id,
         args: [input],
@@ -127,12 +148,14 @@ class TemporalSagasImpl implements TemporalSagas {
       }
       return this._runs.existing(id, saga.fqn);
     }
+    // The start time is Temporal's, as in every later answer of the run.
+    const described = await started.describe();
     return {
       id,
       saga: saga.fqn,
       status: 'running',
       results: {},
-      startedAt: new Date().toISOString(),
+      startedAt: described.startTime.toISOString(),
     };
   }
 
@@ -154,6 +177,10 @@ class TemporalSagasImpl implements TemporalSagas {
 
   signalWaiting(event: string, key: string, data: unknown = null): Promise<number> {
     return this._runs.signalWaiting(event, key, data);
+  }
+
+  reply(reply: TemporalSagaReply): Promise<number> {
+    return this._runs.signalWaiting(REPLY_EVENT, reply.jobId, reply);
   }
 
   find(id: string): Promise<TemporalSagaRun> {
@@ -202,6 +229,14 @@ class TemporalSagasImpl implements TemporalSagas {
       ...(step.waitFor === undefined ? {} : { event: step.waitFor.event }),
       // A wait is bound by its own timeoutMs only, a step's try by the step's.
       ...this._timeoutOf(step),
+      ...(step.awaitReply === undefined
+        ? {}
+        : {
+            awaitsReply: true,
+            ...(step.awaitReply.timeoutMs === undefined
+              ? {}
+              : { replyTimeoutMs: step.awaitReply.timeoutMs }),
+          }),
       retry: {
         times: step.retry?.times ?? s.retryTimes,
         delayMs: step.retry?.delayMs ?? s.retryDelayMs,

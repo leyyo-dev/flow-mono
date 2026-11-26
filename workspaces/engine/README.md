@@ -294,6 +294,13 @@ await flowTasks.cancel(taskId); // the run goes on by `cancelled`
 - A task is one record of a `TaskStore` (`flowTasks.use(store)`; `memoryTaskStore()` by default,
   `entityTaskStore()` of `@leyyo/flow-entity`); its id is the step key of its node's visit.
 - A deadline that passes expires the task; a run that fails or is cancelled cancels it.
+- `remindMs` reminds the people of a task every so often until its deadline
+  (`flowTasks.onRemind(task => mail(task))`); `flowTasks.snooze(id, actor, delayMs)` moves the next
+  reminder ("remind me later"). `escalations: [{ afterMs, assignees }]` add assignees after their
+  time (`flowTasks.onEscalate`). They run on a delayer: `flowTasks.useDelayer(delayer)` (timers of
+  this process by default), whose wake calls `flowTasks.wake(target, at)`.
+- `flowEngine.checkPublishing(blueprint)` (what `flowBlueprints.publish` runs) refuses a button of
+  a task that leads nowhere: `leyyo.flow.engine.unconnected-port`.
 - Who may answer (`flowTasks.mayAnswer`): an assignee by user, role or group, but never the
   requester, nobody while another one holds the claim, and not one who handed the task off with
   `delegate` (`handedOff`), by role or group either. The inbox lists only those tasks.
@@ -334,7 +341,15 @@ const simulation = await flowEngine.simulate(blueprint, {
 - `problems` lists samples off their output schema or with a port the node lacks, side effects
   without a sample and waits nobody answers. A scenario naming a missing sample, for a node reached
   or not, is the developer error `leyyo.flow.engine.unknown-sample`.
-- A step that waits has `isWaiting` and no port in the trace.
+- A step that waits has `isWaiting` and no port in the trace; a step that changes its node's state
+  shows it (`state`).
+- `callees: { 'velo.shop.Charge@1': { samples, scenario } }` simulates the flow a `FlowCall` calls
+  with its own samples, when the call has no sample of its own; its simulation is the step's
+  `callee`, its outputs leave by `default`, its failure by `error`. The callee must be kept in the
+  blueprint store.
+- `flowEngine.scenarios(blueprint, samples)` answers one scenario (`{ name, scenario }`) per sample
+  that leaves by a port of a negative or error kind, or fails: run each in CI to try every
+  failure.
 
 ## Made ids
 

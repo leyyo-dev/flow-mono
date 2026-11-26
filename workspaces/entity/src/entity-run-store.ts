@@ -53,6 +53,8 @@ export class FlowBlueprintRecord {
    */
   @Field('leyyo.core.PlainText') @Filterable() status!: string;
   @Field('unknown') blueprint!: unknown;
+  /** The samples of the simulations of the version (`flowBlueprints.saveSamples`). */
+  @Field('unknown') samples?: unknown;
 }
 
 class RunRecordRepo extends Repo<FlowRunRecord> {

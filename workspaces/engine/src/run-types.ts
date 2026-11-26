@@ -1,7 +1,7 @@
 import type { FlowDelayer, FlowQueue } from '@leyyo/flow';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import type { RunStatus } from './run-status.ts';
-import type { SimulateOptions, Simulation } from './simulation-types.ts';
+import type { SimulateOptions, Simulation, SimulationScenario } from './simulation-types.ts';
 import type { TableStore } from './types.ts';
 
 /** The error that ended a run or that an `error` edge carries: its class by FQN, its message. */
@@ -184,6 +184,13 @@ export interface FlowEngine {
    */
   checkCalls(blueprint: BlueprintJson): Promise<void>;
   /**
+   * Everything a flow is checked for before it is published: `check`, `checkCalls`, and every
+   * button of a task leading somewhere.
+   * @throws {DeveloperError} `leyyo.flow.engine.invalid-blueprint`, `unknown-flow`, `call-cycle`,
+   * `unconnected-port`.
+   */
+  checkPublishing(blueprint: BlueprintJson): Promise<void>;
+  /**
    * Stops a run that has not ended (`cancelled`) and the runs it waits for; a caller waiting for it
    * goes on by its `error` port with `RunCancelledError`. An ended run is answered as it is.
    */
@@ -196,6 +203,14 @@ export interface FlowEngine {
    * that names a sample the node does not have.
    */
   simulate(blueprint: BlueprintJson, options?: SimulateOptions): Promise<Simulation>;
+  /**
+   * The scenarios that try every failure the samples give: one per sample that leaves by a port
+   * of a negative or error kind, or fails; for `simulate({ samples, scenario })` each, in CI.
+   */
+  scenarios(
+    blueprint: BlueprintJson,
+    samples: NonNullable<SimulateOptions['samples']>,
+  ): SimulationScenario[];
   /** A run by its id, or `undefined`. */
   find(id: string): Promise<FlowRun | undefined>;
   /** Forgets the parts and the settings; only for tests. */

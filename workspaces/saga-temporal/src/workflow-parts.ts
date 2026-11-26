@@ -29,24 +29,20 @@ export const closeUpdate = defineUpdate<TemporalSagaRun, [{ note?: string }]>(
 /** The waits of the runs as `{event}|{key}`, so a signal by event and key finds its runs. */
 export const waitKey = defineSearchAttributeKey('LeyyoSagaWait', 'KEYWORD_LIST');
 
-/**
- *
- */
+/** The time limit of an activity without its own `timeoutMs`. */
 const MINUTE = 60_000;
-/**
- *
- */
+/** The error of a wait that timed out (`SagaWaitTimeoutError` of `@leyyo/flow-saga`). */
 export const WAIT_TIMEOUT = 'leyyo.flow.saga.SagaWaitTimeoutError';
-/**
- *
- */
+/** The error of a run past the saga's `timeoutMs` (`SagaTimeoutError`). */
 export const SAGA_TIMEOUT = 'leyyo.flow.saga.SagaTimeoutError';
-/**
- *
- */
+/** The refusal of an operation for a failed run (`SagaRunNotFailedError`). */
 const NOT_FAILED = 'leyyo.flow.saga.SagaRunNotFailedError';
+/** The error of a try past the step's `timeoutMs` (`SagaStepTimeoutError`). */
 const STEP_TIMEOUT = 'leyyo.flow.saga.SagaStepTimeoutError';
+/** How many times the end of a run is tried. */
 const END_TRIES = 5;
+/** The event of the replies of queued commands (`temporalSagas.reply`), keyed by the job id. */
+export const REPLY_EVENT = 'leyyo.cqrs.reply';
 
 /** The activities of a step, with its own timeout and retry. */
 export function activitiesOf(step: PlannedStep): SagaActivities {

@@ -11,6 +11,10 @@ export interface PlannedStep {
   /** How long one try (`run`) or the wait (`wait`) may take. */
   readonly timeoutMs?: number;
   readonly retry: { readonly times: number; readonly delayMs: number; readonly maxDelayMs: number };
+  /** Whether the run waits for the reply of the step's queued command (`awaitReply`). */
+  readonly awaitsReply?: boolean;
+  /** How long it waits for that reply. */
+  readonly replyTimeoutMs?: number;
 }
 
 /** What the workflow of a saga starts with. */

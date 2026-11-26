@@ -246,4 +246,62 @@ describe('human tasks', () => {
     await flowTasks.complete(id, { user: 'selin' }, 'approve');
     assert.equal(await statusOf(run), 'completed');
   });
+
+  test('[flow-t200] a task reminds its people until its deadline; remind me later moves the next one', async () => {
+    const scheduled: [string, string][] = [];
+    const reminded: number[] = [];
+    flowTasks.useDelayer({
+      schedule: (target, at) => {
+        scheduled.push([target, at]);
+        return Promise.resolve();
+      },
+    });
+    flowTasks.onRemind((task) => {
+      reminded.push(task.reminded ?? 0);
+    });
+    const run = await flowEngine.start(approval({ remindMs: DAY }), { input: claim });
+    const id = taskOf(run);
+    const first = (await flowTasks.find(id))?.nextRemindAt ?? '';
+    assert.deepEqual(scheduled, [[`task:${id}:remind`, first]]);
+    await flowTasks.wake(`task:${id}:remind`, first);
+    const second = (await flowTasks.find(id))?.nextRemindAt ?? '';
+    assert.ok(second > first);
+    const snoozed = await flowTasks.snooze(id, { user: 'mert' }, 5 * DAY);
+    // The old time of the reminder is no longer due; the snoozed one is the last before the deadline.
+    await flowTasks.wake(`task:${id}:remind`, second);
+    await flowTasks.wake(`task:${id}:remind`, snoozed.nextRemindAt ?? '');
+    const after = await flowTasks.find(id);
+    assert.deepEqual([reminded, after?.reminded, after?.nextRemindAt], [[1, 2], 2, undefined]);
+  });
+
+  test('[flow-t201] an escalation adds its assignees after its time and tells the application', async () => {
+    const escalated: string[][] = [];
+    flowTasks.useDelayer({ schedule: () => Promise.resolve() });
+    flowTasks.onEscalate((task) => {
+      escalated.push([...(task.assignees.users ?? [])]);
+    });
+    const run = await flowEngine.start(
+      approval({ escalations: [{ afterMs: DAY, assignees: { users: ['boss'] } }] }),
+      { input: claim },
+    );
+    const id = taskOf(run);
+    const early = await testTool.rejectionOf(flowTasks.complete(id, { user: 'boss' }, 'approve'));
+    assert.ok(early instanceof TaskNotAssignedError);
+    await flowTasks.wake(`task:${id}:escalate:0`, new Date(Date.now() + DAY).toISOString());
+    await flowTasks.wake(`task:${id}:escalate:0`, new Date(Date.now() + DAY).toISOString());
+    assert.deepEqual(escalated, [['mert', 'boss']]);
+    await flowTasks.complete(id, { user: 'boss' }, 'approve');
+    assert.equal(await statusOf(run), 'completed');
+  });
+
+  test('[flow-t202] publishing refuses a button of a task that leads nowhere', async () => {
+    const base = approval();
+    const free = { ...base, edges: base.edges.filter((e) => e.sourcePort !== 'reject') };
+    const refused = await testTool.rejectionOf(flowEngine.checkPublishing(free));
+    assert.deepEqual(
+      [(refused as DeveloperError).code, (refused as DeveloperError).params['port']],
+      ['leyyo.flow.engine.unconnected-port', 'reject'],
+    );
+    await flowEngine.checkPublishing(base);
+  });
 });

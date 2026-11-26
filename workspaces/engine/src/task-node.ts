@@ -4,7 +4,8 @@ import { flowConnectors } from './flow-connectors.ts';
 import { TASK_SIGNAL } from './flow-tasks.ts';
 import { FQN } from './namespace.ts';
 import { taskBook } from './task-book.ts';
-import type { TaskAssignees } from './task-types.ts';
+import { taskTimers } from './task-timers.ts';
+import type { FlowTask, TaskAssignees, TaskEscalation } from './task-types.ts';
 import type { ConnectorContext, ConnectorResult } from './types.ts';
 
 /** The input of a Task node. */
@@ -20,6 +21,10 @@ interface TaskInput {
   readonly decisive?: readonly string[];
   readonly dueMs?: number;
   readonly requester?: string;
+  /** How often its people are reminded until the deadline. */
+  readonly remindMs?: number;
+  /** Who is added after how long. */
+  readonly escalations?: readonly TaskEscalation[];
 }
 
 /** The ports every task has besides its buttons. */
@@ -37,6 +42,7 @@ class TaskNode {
       kind: 'logic',
       sideEffects: true,
       dynamicPorts: true,
+      isEveryPortConnected: true,
       ports: [
         { name: 'timeout', kind: 'warning' },
         { name: 'cancelled', kind: 'neutral' },
@@ -60,7 +66,7 @@ class TaskNode {
     const now = new Date();
     const dueAt =
       input.dueMs === undefined ? undefined : new Date(now.getTime() + input.dueMs).toISOString();
-    await taskBook.open({
+    const task: FlowTask = {
       id: ctx.stepKey,
       run: node.run.id,
       node: node.id,
@@ -76,14 +82,55 @@ class TaskNode {
       answers: [],
       createdAt: now.toISOString(),
       ...(dueAt === undefined ? {} : { dueAt }),
+      ...this._timersOf(input, now),
       revision: 1,
-    });
+    };
+    if (await taskBook.open(task)) {
+      await taskTimers.plan(task);
+    }
     return {
       wait: {
         signal: { name: TASK_SIGNAL, key: ctx.stepKey },
         ...(input.dueMs === undefined ? {} : { delayMs: input.dueMs, onTime: 'timeout' }),
       },
     };
+  }
+
+  /** The reminders and escalations of a task opened at `now`. */
+  private _timersOf(input: TaskInput, now: Date): Partial<FlowTask> {
+    const { remindMs, escalations } = input;
+    return {
+      ...(remindMs === undefined
+        ? {}
+        : {
+            remindMs,
+            nextRemindAt: new Date(now.getTime() + remindMs).toISOString(),
+            reminded: 0,
+          }),
+      ...(escalations === undefined || escalations.length === 0
+        ? {}
+        : { escalations, escalated: 0 }),
+    };
+  }
+
+  /** A sound `remindMs` and `escalations`, or the problem. */
+  private _checkTimers(inputs: Readonly<Record<string, unknown>>): string | undefined {
+    const { remindMs } = inputs;
+    if (remindMs !== undefined && !(Number.isSafeInteger(remindMs) && (remindMs as number) > 0)) {
+      return 'has a remindMs that is not a whole number of milliseconds from 1';
+    }
+    const escalations = inputs['escalations'];
+    if (
+      escalations !== undefined &&
+      (!Array.isArray(escalations) ||
+        escalations.some(
+          (e: { afterMs?: unknown; assignees?: unknown }) =>
+            !Number.isSafeInteger(e.afterMs) || typeof e.assignees !== 'object',
+        ))
+    ) {
+      return 'has escalations that are not a list of { afterMs, assignees }';
+    }
+    return undefined;
   }
 
   /** At least two buttons, none named like a fixed port, someone to answer, a sound quorum. */
@@ -100,6 +147,10 @@ class TaskNode {
     const hasAssignees = ['users', 'roles', 'groups'].some((k) => assignees?.[k] !== undefined);
     if (!hasAssignees) {
       return 'has no assignees (users, roles or groups)';
+    }
+    const timers = this._checkTimers(inputs);
+    if (timers !== undefined) {
+      return timers;
     }
     const { quorum } = inputs;
     if (

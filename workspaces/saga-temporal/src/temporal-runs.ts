@@ -34,9 +34,7 @@ export class TemporalRuns {
 
   constructor(private readonly _clientOf: () => Client) {}
 
-  /**
-   *
-   */
+  /** Whether `prepare` registered the search attribute, so new runs are searchable. */
   get isSearchable(): boolean {
     return this._isSearchable;
   }
@@ -53,7 +51,7 @@ export class TemporalRuns {
 
   /**
    * The run that holds an id a start asked for: as it is now, or as it ended. A run of another
-   * saga is refused; a run started before the saga was kept in its memo (0.1.1) is answered.
+   * saga is refused; a run started before 0.1.2, whose memo holds no saga, is answered.
    */
   async existing(id: string, fqn: string): Promise<TemporalSagaRun> {
     const handle = this._clientOf().workflow.getHandle(id);
@@ -71,16 +69,12 @@ export class TemporalRuns {
       : this._closedRun(handle, described);
   }
 
-  /**
-   *
-   */
+  /** Tries the compensation of a failed run again; see `TemporalSagas`. */
   retryCompensation(id: string): Promise<TemporalSagaRun> {
     return this._failedRun(id, RETRY);
   }
 
-  /**
-   *
-   */
+  /** Closes a failed run as handled; see `TemporalSagas`. */
   close(id: string, note: string | undefined): Promise<TemporalSagaRun> {
     return this._failedRun(id, CLOSE, note === undefined ? {} : { note });
   }
@@ -168,11 +162,14 @@ export class TemporalRuns {
     const described = await handle.describe();
     if (described.status.name !== 'RUNNING') {
       const run = await this._closedRun(handle, described);
-      throw new SagaRunNotFailedError({
-        id,
-        saga: run.saga,
-        status: run.closedAt === undefined ? run.status : 'closed',
-      });
+      // A workflow Temporal ended itself says how (terminated, ...); one that ended is closed.
+      const status =
+        described.status.name === 'COMPLETED'
+          ? run.closedAt === undefined
+            ? run.status
+            : 'closed'
+          : described.status.name.toLowerCase();
+      throw new SagaRunNotFailedError({ id, saga: run.saga, status });
     }
     try {
       return await (arg === undefined

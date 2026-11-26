@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-entity",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Flows of the Leyyo platform on entities: state machines of @leyyo/flow-fsm on the status field of an entity (moves with the revision and an outbox event, timed moves as delayed jobs), and the runs, blueprints and delayer of @leyyo/flow-engine on entities and delayed jobs",
   "keywords": [
     "leyyo",

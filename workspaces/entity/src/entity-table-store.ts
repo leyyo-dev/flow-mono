@@ -1,0 +1,91 @@
+import { DeveloperError, Field } from '@leyyo/core';
+import { Entity, Repo, repositories, UniqueConflictError } from '@leyyo/entity';
+import type { TableStore } from '@leyyo/flow-engine';
+import { FQN } from './namespace.ts';
+
+/** Where the named tables of the flows are kept on entities. */
+export interface EntityTableStorage {
+  /** The entity store, by name; `main` when missing. */
+  readonly store?: string;
+  /** The collection of the tables; `flow_tables` when missing. */
+  readonly tables?: string;
+}
+
+/** A named table of `Lookup` or `DecisionTable` with its version (`velo.tax.Rates@2`). */
+@Entity(FQN, { softDelete: false })
+export class FlowTableRecord {
+  @Field('leyyo.core.PlainText') id!: string;
+  /** The table as the node reads it: a map of a lookup, or `{ hitPolicy, rows }`. */
+  @Field('unknown') table!: unknown;
+}
+
+class TableRecordRepo extends Repo<FlowTableRecord> {
+  constructor(storage: EntityTableStorage) {
+    super(FlowTableRecord, {
+      ...(storage.store === undefined ? {} : { store: storage.store }),
+      collection: storage.tables ?? 'flow_tables',
+      ids: 'given',
+      leyyoOwned: true,
+    });
+  }
+}
+
+/** The named tables on entities, and their saving. */
+export interface EntityTableStore extends TableStore {
+  /**
+   * Keeps a version of a table; a version kept already must be the same, since flows read it
+   * by name: a change is a new version.
+   * @throws {DeveloperError} `leyyo.flow.entity.invalid-table-ref` for a name without its version
+   * (`fqn@version`), `leyyo.flow.entity.changed-table` for other contents under a kept version.
+   */
+  save(ref: string, table: unknown): Promise<void>;
+}
+
+const REF = /^[a-z][a-z0-9]*(\.[a-z][a-z0-9-]*)*\.[A-Z][A-Za-z0-9]*@[1-9]\d*$/;
+
+class EntityTableStoreImpl implements EntityTableStore {
+  constructor(private readonly _storage: EntityTableStorage) {}
+
+  async find(ref: string): Promise<unknown> {
+    const doc = await this._repo().find(ref);
+    return doc?.['table'];
+  }
+
+  async save(ref: string, table: unknown): Promise<void> {
+    if (!REF.test(ref)) {
+      throw new DeveloperError(
+        'leyyo.flow.entity.invalid-table-ref',
+        `${ref} is no name of a table with its version`,
+        { ref, fix: "Name a table with its version: 'velo.tax.Rates@2'." },
+      );
+    }
+    const kept = await this.find(ref);
+    if (kept === undefined) {
+      try {
+        await this._repo().insert({ id: ref, table });
+        return;
+      } catch (e) {
+        // Another pod saved the same version at the same moment: it must be the same table.
+        if (!(e instanceof UniqueConflictError)) {
+          throw e;
+        }
+      }
+    }
+    if (JSON.stringify(await this.find(ref)) !== JSON.stringify(table)) {
+      throw new DeveloperError(
+        'leyyo.flow.entity.changed-table',
+        `The table ${ref} is kept with other contents; a change is a new version`,
+        { ref },
+      );
+    }
+  }
+
+  private _repo(): Repo {
+    return repositories.find(FlowTableRecord) ?? new TableRecordRepo(this._storage);
+  }
+}
+
+/** The named tables on entities: `flowEngine.use({ tables: entityTableStore() })`. */
+export function entityTableStore(storage: EntityTableStorage = {}): EntityTableStore {
+  return new EntityTableStoreImpl(storage);
+}

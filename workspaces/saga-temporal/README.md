@@ -58,6 +58,9 @@ await temporalSagas.signal('o-1', 'velo.payments.received', 'o-1', { amount: 90 
 await temporalSagas.retryCompensation('o-1'); // from the step where it stopped
 await temporalSagas.close('o-1', 'refunded by hand'); // closedAt, closeNote; it stays failed
 
+// The reply of a queued command for a step with awaitReply (after prepare):
+// cqrsQueueReplies('payments.replies', (reply) => temporalSagas.reply(reply));
+
 // Signals by event and key, like sagas.signal: prepare once at start, after use.
 await temporalSagas.prepare(); // registers the search attribute LeyyoSagaWait
 await temporalSagas.signalWaiting('velo.payments.received', 'o-1', { amount: 90 }); // how many runs

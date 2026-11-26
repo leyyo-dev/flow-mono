@@ -27,7 +27,7 @@ import type {
   WaitEntry,
 } from './run-types.ts';
 import { runWrites } from './run-writes.ts';
-import type { SimulateOptions, Simulation } from './simulation-types.ts';
+import type { SimulateOptions, Simulation, SimulationScenario } from './simulation-types.ts';
 import { waitEnds } from './wait-ends.ts';
 import { tableNodes } from './table-nodes.ts';
 import { stepRunner, type StepOutcome } from './step-runner.ts';
@@ -89,8 +89,21 @@ class FlowEngineImpl implements FlowEngine {
     return flowSimulator.run(blueprint, options);
   }
 
+  scenarios(
+    blueprint: BlueprintJson,
+    samples: NonNullable<SimulateOptions['samples']>,
+  ): SimulationScenario[] {
+    return flowSimulator.scenarios(blueprint, samples);
+  }
+
   checkCalls(blueprint: BlueprintJson): Promise<void> {
     return flowCalls.check(blueprint);
+  }
+
+  async checkPublishing(blueprint: BlueprintJson): Promise<void> {
+    blueprintCheck.check(blueprint);
+    blueprintCheck.checkConnected(blueprint);
+    await flowCalls.check(blueprint);
   }
 
   cancel(runId: string): Promise<FlowRun | undefined> {

@@ -118,6 +118,11 @@ export interface ConnectorSpec<I = unknown, O = unknown> {
   readonly ports?: readonly PortSpec[];
   /** Whether a node of it gives ports of its own (`NodeJson.ports`). */
   readonly dynamicPorts?: boolean;
+  /**
+   * Whether every own port of its nodes must lead somewhere when a flow is published
+   * (`flowEngine.checkPublishing`): the buttons of a task, each a decision someone takes.
+   */
+  readonly isEveryPortConnected?: boolean;
   /** The `$config` keys it needs. */
   readonly secrets?: readonly string[];
   /**

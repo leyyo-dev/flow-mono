@@ -375,8 +375,13 @@ engine's `engineHost.answer` takes (a signal has one port, a task many). `quorum
 the same button, or one pressing a `decisive` button, decide; `requester` never answers (four
 eyes). `dueMs` is the deadline: the engine's wake takes `timeout`, and a hook of the waits
 (`waitEnds`) expires the task; a run that fails or is cancelled cancels its open tasks the same
-way. Left: reminders and "remind me later", escalation steps and a business calendar, every port
-connected at publishing, and who did what in the history.
+way. Grown the same day (flow-39): `remindMs` reminds the people of a task until its deadline
+(`flowTasks.onRemind`), `flowTasks.snooze` moves the next reminder ("remind me later"),
+`escalations` add assignees after their `afterMs` (`flowTasks.onEscalate`), all on a delayer
+(`flowTasks.useDelayer`; timers by default, delayed jobs in production; the targets are
+`task:{id}:remind` and `task:{id}:escalate:{n}`), and `flowEngine.checkPublishing` refuses a
+button of a task that leads nowhere (`isEveryPortConnected` of a connector; `flowBlueprints.publish`
+runs it). Left: a business calendar for the deadlines and who did what in the history.
 
 **Port kinds.** Every port has a kind, a literal like a log level; a user interface colours it by
 its kind, so red means the same in every flow. leyyo carries the kind and draws nothing; a port may
@@ -427,9 +432,12 @@ sample takes the first `examples` of its connector's output schema, else fails w
 a wait with a time passes at once by its time port, a wait for a signal without a sample ends the
 simulation `waiting`. The answer lists the steps (inputs filled, port, output or error, sampled or
 not), the outputs, the unreached nodes and the problems (a sample off its output schema or with a
-port the node lacks, a side effect without a sample, an unanswered wait). Left: samples kept with
-the draft and taken by an export when asked, scenarios made from the negative ports, called flows
-simulated with their own samples, and the state changes in the trace.
+port the node lacks, a side effect without a sample, an unanswered wait). Grown the same day
+(flow-41): `flowEngine.scenarios(blueprint, samples)` makes one scenario per sample that leaves by
+a negative or error port, or fails; a `FlowCall` without a sample runs its callee's simulation
+with the callee's own samples (`callees`, kept in the trace as `callee`); a step that changes its
+node's state shows it (`state`); `flowBlueprints.saveSamples` of `@leyyo/flow-entity` keeps the
+samples with a version. Left: an export that takes the samples when asked.
 
 ### 4.5 Transforming values (the user, 2026-11-25)
 
@@ -469,8 +477,9 @@ with the operators of `pag` or `-` for any value, `then` outputs; the hit polici
 `all`, which answers `{ results }`; the port `no-match`). A table lives in the node or is named
 (`velo.tax.Rates@2`) and read from the `TableStore` the application attaches
 (`flowEngine.use({ tables })`). `flowEngine.check` refuses a table without columns, an unknown hit
-policy, a row on a missing column or an unknown operator. Left: a store of named tables on entities
-with versions.
+policy, a row on a missing column or an unknown operator. `entityTableStore()` of `@leyyo/flow-entity`
+keeps the named tables on entities (flow-42, 2026-11-26): `save(ref, table)` with the version in
+the name, a kept version never changing (`leyyo.flow.entity.changed-table`).
 
 ### 4.6 Names (the user, 2026-11-25)
 
@@ -662,6 +671,16 @@ of `@leyyo/flow-saga`, now public. `prepare` registers the keyword-list search a
 key, data)` finds the runs like `sagas.signal`. Also from the site's review: a workflow Temporal
 closed is answered as `failed` with `WorkflowClosedError`, a run without the saga in its memo is
 answered, the end is logged and counted once, and a run keeps at most 100 events of its own waits.
+
+### 5.7.1 Replies of queued commands (flow-27, 2026-11-26)
+
+A step whose command goes through a queue answered only its job id. With `reply` of `cqrsQueue`
+(cqrs-1, the user chose a durable reply queue), the worker of the other service answers on a reply
+queue, which any pod of the sending service takes (`cqrsQueueReplies`). A step with `awaitReply`
+waits for that reply like a `waitFor` of the event `leyyo.cqrs.reply` keyed by the job id;
+`sagas.reply(reply)` (and `temporalSagas.reply`, after `prepare`) hands it on. A refused reply did
+nothing, so only the steps before are undone; a reply that never comes (`timeoutMs`) undoes the
+step too, as its command may have run.
 
 ### 5.8 Later
 

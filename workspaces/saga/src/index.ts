@@ -13,6 +13,8 @@ export { SagaStatusItems, type SagaStatus } from './saga-status.ts';
 export { SagaSettings } from './saga.settings.ts';
 export type {
   Saga,
+  SagaReply,
+  SagaReplyWait,
   SagaResults,
   SagaSpec,
   SagaStartOptions,

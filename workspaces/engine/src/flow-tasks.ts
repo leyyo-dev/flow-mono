@@ -1,4 +1,5 @@
 import { InvalidValueError, ValidationError } from '@leyyo/core';
+import type { FlowDelayer } from '@leyyo/flow';
 import { engineHost } from './engine-host.ts';
 import { TaskAnsweredError } from './errors/task-answered.error.ts';
 import { TaskChangedError } from './errors/task-changed.error.ts';
@@ -10,6 +11,7 @@ import { jsonSchemas } from './json-schemas.ts';
 import { memoryTaskStore } from './memory-task-store.ts';
 import { taskBook } from './task-book.ts';
 import { taskRights } from './task-rights.ts';
+import { taskTimers } from './task-timers.ts';
 import type { TaskStatus } from './task-status.ts';
 import type {
   FlowTask,
@@ -133,8 +135,37 @@ class FlowTasksImpl implements FlowTasks {
     return cancelled;
   }
 
+  useDelayer(delayer: FlowDelayer): void {
+    taskTimers.use(delayer);
+  }
+
+  wake(target: string, at: string): Promise<void> {
+    return taskTimers.wake(target, at);
+  }
+
+  onRemind(callback: (task: FlowTask) => void | Promise<void>): void {
+    taskTimers.onRemind(callback);
+  }
+
+  onEscalate(callback: (task: FlowTask) => void | Promise<void>): void {
+    taskTimers.onEscalate(callback);
+  }
+
+  async snooze(id: string, actor: TaskActor, delayMs: number): Promise<FlowTask> {
+    const task = await this.find(id);
+    if (task === undefined) {
+      throw new TaskNotFoundError({ id });
+    }
+    if (task.status !== 'open') {
+      throw new TaskClosedError({ id, status: task.status });
+    }
+    this._mayAct(task, actor);
+    return taskTimers.snooze(task, new Date(Date.now() + delayMs).toISOString());
+  }
+
   $testReset(): void {
     taskBook.store = memoryTaskStore();
+    taskTimers.$testReset();
   }
 
   /** The task without its claim. */

@@ -206,4 +206,65 @@ describe('simulation', () => {
     );
     assert.equal((unknown as DeveloperError).code, 'leyyo.flow.engine.unknown-sample');
   });
+
+  test('[flow-t196] the scenarios of failures come from the samples that leave by negative or error ports', () => {
+    const approval: BlueprintJson = {
+      fqn: 'velo.shop.Approve',
+      version: 1,
+      nodes: [
+        {
+          ...node('approve', 'leyyo.flow.engine.Task@1', { assignees: { roles: ['support'] } }),
+          ports: [
+            { name: 'approve', kind: 'positive' },
+            { name: 'reject', kind: 'negative' },
+          ],
+        },
+        node('mail', 'velo.shop.SendEmail@1', {}),
+      ],
+      edges: [edge('approve', 'approve', 'mail')],
+    };
+    const scenarios = flowEngine.scenarios(approval, {
+      approve: { yes: { port: 'approve' }, no: { port: 'reject' } },
+      mail: {
+        sent: { output: { id: 'm' } },
+        bounced: { error: { name: 'velo.shop.BouncedError' } },
+      },
+    });
+    assert.deepEqual(scenarios, [
+      { name: 'approve:no', scenario: { approve: 'no' } },
+      { name: 'mail:bounced', scenario: { mail: 'bounced' } },
+    ]);
+  });
+
+  test('[flow-t197] a called flow is simulated with its own samples; the trace keeps it and the states', async () => {
+    const charge: BlueprintJson = {
+      fqn: 'velo.shop.Charge',
+      version: 1,
+      nodes: [node('mail', 'velo.shop.SendEmail@1', { to: '{{$input.email}}' })],
+      edges: [],
+    };
+    await flowEngine.activate(charge);
+    const order: BlueprintJson = {
+      fqn: 'velo.shop.Order',
+      version: 1,
+      nodes: [
+        node('pay', 'leyyo.flow.engine.FlowCall@1', {
+          flow: 'velo.shop.Charge@1',
+          input: { email: '{{$input.email}}' },
+        }),
+        node('each', 'leyyo.flow.engine.Foreach@1', { items: ['a'] }),
+      ],
+      edges: [edge('pay', 'default', 'each')],
+    };
+    const simulation = await flowEngine.simulate(order, {
+      input: { email: 'ada@velo.test' },
+      callees: { 'velo.shop.Charge@1': { samples: { mail: { sent: { output: { id: 'm-5' } } } } } },
+    });
+    const pay = simulation.steps.find((s) => s.node === 'pay');
+    assert.deepEqual(
+      [simulation.status, pay?.port, pay?.output, pay?.callee?.steps.map((s) => s.node)],
+      ['completed', 'default', { mail: { id: 'm-5' } }, ['mail']],
+    );
+    assert.notEqual(simulation.steps.find((s) => s.node === 'each')?.state, undefined);
+  });
 });

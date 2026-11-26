@@ -1,5 +1,5 @@
 import { RecordNotFoundError } from '@leyyo/entity';
-import { flowEngine } from '@leyyo/flow-engine';
+import { flowEngine, type SimulateOptions } from '@leyyo/flow-engine';
 import { stateMachines } from '@leyyo/flow-fsm';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { BlueprintStatusItems, type BlueprintStatus } from './blueprint-status.ts';
@@ -11,6 +11,8 @@ import { FQN } from './namespace.ts';
 export interface KeptBlueprint {
   readonly status: BlueprintStatus;
   readonly blueprint: BlueprintJson;
+  /** The samples of its simulations, when saved (`saveSamples`). */
+  readonly samples?: NonNullable<SimulateOptions['samples']>;
 }
 
 /** The life of the versions of flows on entities: drafts, published and archived versions. */
@@ -26,7 +28,8 @@ export interface FlowBlueprints {
    * Publishes a draft (or an archived version again): checks it and the flows it calls, makes it immutable and lets its
    * triggers listen (`flowEngine.activate`).
    * @throws {RecordNotFoundError}; {DeveloperError} `leyyo.flow.engine.invalid-blueprint`,
-   * `unknown-flow` or `call-cycle` (the flows it calls must be kept, none calling back);
+   * `unknown-flow` or `call-cycle` (the flows it calls must be kept, none calling back),
+   * `unconnected-port` (a button of a task that leads nowhere);
    * {TransitionNotAllowedError} of `@leyyo/flow-fsm` for a version that is published already.
    */
   publish(ref: string): Promise<void>;
@@ -35,6 +38,12 @@ export interface FlowBlueprints {
    * @throws {RecordNotFoundError}; {TransitionNotAllowedError} for a version that is not published.
    */
   archive(ref: string): Promise<void>;
+  /**
+   * Keeps the samples of a version's simulations with it, whatever its status: they are test data
+   * of the flow, not part of it (`flowEngine.simulate(blueprint, { samples })`).
+   * @throws {RecordNotFoundError} for a version that is not kept.
+   */
+  saveSamples(ref: string, samples: NonNullable<SimulateOptions['samples']>): Promise<void>;
   /** A version and its status, or `undefined`. */
   find(ref: string): Promise<KeptBlueprint | undefined>;
 }
@@ -74,8 +83,7 @@ class FlowBlueprintsImpl implements FlowBlueprints {
   async publish(ref: string): Promise<void> {
     const found = await this._get(ref);
     const blueprint = found['blueprint'] as BlueprintJson;
-    flowEngine.check(blueprint);
-    await flowEngine.checkCalls(blueprint);
+    await flowEngine.checkPublishing(blueprint);
     await this._move(found, 'published');
     await flowEngine.activate(blueprint);
   }
@@ -85,6 +93,15 @@ class FlowBlueprintsImpl implements FlowBlueprints {
     await flowEngine.deactivate(ref);
   }
 
+  async saveSamples(ref: string, samples: NonNullable<SimulateOptions['samples']>): Promise<void> {
+    const found = await this._get(ref);
+    await this._repo().update(
+      ref,
+      { samples: JSON.parse(JSON.stringify(samples)) as unknown },
+      { revision: found['_revision'] as number },
+    );
+  }
+
   async find(ref: string): Promise<KeptBlueprint | undefined> {
     const found = await this._repo().find(ref);
     return found === undefined
@@ -92,6 +109,9 @@ class FlowBlueprintsImpl implements FlowBlueprints {
       : {
           status: found['status'] as BlueprintStatus,
           blueprint: found['blueprint'] as BlueprintJson,
+          ...(found['samples'] === undefined
+            ? {}
+            : { samples: found['samples'] as NonNullable<SimulateOptions['samples']> }),
         };
   }
 
