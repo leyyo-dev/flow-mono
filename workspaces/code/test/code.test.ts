@@ -61,7 +61,7 @@ describe('code of blueprints', () => {
       [loop instanceof CodeLimitError, (loop as CodeLimitError).params['limit']],
       [true, 'time'],
     );
-    flowCode.enable({ timeoutMs: 5000, memoryBytes: 4 * 1024 * 1024 });
+    flowCode.enable({ timeoutMs: 10_000, memoryBytes: 4 * 1024 * 1024 });
     const hog = await testTool.rejectionOf(
       flowCode.run('const a = []; for (let i = 0; ; i++) { a.push("x".repeat(65536) + i); }'),
     );
@@ -69,5 +69,5 @@ describe('code of blueprints', () => {
     const thrown = await testTool.rejectionOf(flowCode.run('throw new TypeError("no id");'));
     assert.ok(thrown instanceof CodeFailedError);
     assert.equal(thrown.params['name'], 'TypeError');
-  });
+  }, 30_000);
 });

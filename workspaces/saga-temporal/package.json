@@ -1,0 +1,77 @@
+{
+  "name": "@leyyo/flow-saga-temporal",
+  "version": "0.1.0",
+  "description": "Sagas of @leyyo/flow-saga on Temporal: the same step definitions, with the state, the retries, the waits and the deadlines kept by a Temporal cluster instead of the entity store",
+  "keywords": [
+    "leyyo",
+    "typescript",
+    "flow",
+    "saga",
+    "temporal",
+    "x-be-component",
+    "x-mr-child"
+  ],
+  "homepage": "https://github.com/leyyo-dev/flow-mono#readme",
+  "bugs": {
+    "url": "https://github.com/leyyo-dev/flow-mono/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leyyo-dev/flow-mono.git",
+    "directory": "workspaces/saga-temporal"
+  },
+  "license": "ISC",
+  "author": {
+    "name": "Mustafa Yelmer"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "@leyyo/flow-mono": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --check .",
+    "format:fix": "prettier --write .",
+    "test:fix": "vitest run --update",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "check": "npm run x:type && npm run lint && npm run format && npm run test",
+    "fix": "npm run format:fix && npm run lint:fix",
+    "clean": "rimraf dist",
+    "clean:all": "rimraf dist",
+    "x:type": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@leyyo/core": "^2.0.92",
+    "@leyyo/cqrs": "^2.0.2",
+    "@leyyo/flow-saga": "^2.0.18",
+    "@temporalio/activity": "^1.27.0",
+    "@temporalio/client": "^1.27.0",
+    "@temporalio/common": "^1.27.0",
+    "@temporalio/worker": "^1.27.0",
+    "@temporalio/workflow": "^1.27.0"
+  },
+  "devDependencies": {
+    "@leyyo/core": "^2.0.92",
+    "@leyyo/cqrs": "^2.0.2",
+    "@leyyo/flow-saga": "^2.0.18",
+    "@temporalio/activity": "^1.27.0",
+    "@temporalio/client": "^1.27.0",
+    "@temporalio/common": "^1.27.0",
+    "@temporalio/worker": "^1.27.0",
+    "@temporalio/workflow": "^1.27.0"
+  }
+}

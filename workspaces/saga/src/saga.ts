@@ -136,6 +136,8 @@ export interface Saga<D> {
   readonly steps: readonly string[];
   /** The topics of its end events. */
   readonly topics: SagaTopics;
+  /** Its definition as `sagas.define` checked it; another driver (Temporal) runs its steps. */
+  readonly spec: SagaSpec<D>;
   /**
    * Starts a run and drives it to its end in the caller's flow: answers the run as it ended
    * (`completed`, `compensated` or `failed`), or as it is when another driver took it over. A

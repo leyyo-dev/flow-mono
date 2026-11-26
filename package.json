@@ -26,6 +26,7 @@
     "workspaces/base",
     "workspaces/fsm",
     "workspaces/saga",
+    "workspaces/saga-temporal",
     "workspaces/entity",
     "workspaces/engine",
     "workspaces/expression",

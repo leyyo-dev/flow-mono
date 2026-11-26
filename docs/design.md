@@ -619,6 +619,21 @@ the outbox the services have already cover them. A Temporal driver (`@leyyo/flow
 when long-running processes are needed (flow-31); the step definitions (`run` / `compensate` as
 commands) stay the same, the driver keeps the state and the recovery in Temporal instead.
 
+Built on 2026-11-26 (flow-31, decided by the user the same day): `@leyyo/flow-saga-temporal`. One
+workflow, `leyyoSaga`, runs every saga from a plan the starting process makes of its definition
+(step names and kinds, `retry`, `timeoutMs`, the events of the waits; never the functions). Each
+`run` step and compensation is an activity in the worker, where the sagas are defined too: it
+builds the command with the step's function and sends it with `@leyyo/cqrs`; an error leaves as a
+Temporal `ApplicationFailure` named by the FQN of its class, non-retryable when it is a refusal
+(`isRetryable`), so Temporal tries again only runtime failures, with the step's retry. A
+`waitFor` step waits for the signal `leyyo.flow.saga.event` (`temporalSagas.signal(id, event,
+data)`); the saga's `timeoutMs` is a cancellation scope around each step. The query
+`leyyo.flow.saga.state` answers where a run is (`temporalSagas.find`). The end calls the
+application's `onEnd` with the topic of the end (no outbox on Temporal). Unlike the entity store,
+a signal names its run and `retryCompensation`, `close` and the saga metrics are not there yet.
+`Saga.spec` (new in `@leyyo/flow-saga`) gives the driver the definition. The local server is the
+container `my-temporal` (`FLOW_TEMPORAL_ADDRESS`).
+
 ### 5.8 Later
 
 In the `flow` section of leyyo/common-mono `docs/todo.md`: replies from a queue, waiting for events, a timeout of a whole run, metrics, a way

@@ -178,6 +178,11 @@ topics of an entity: `velo.sales.PlaceOrder` gives `velo.sales.place-order.compl
 `.compensated` and `.failed` (`placeOrder.topics`). The data is `{ saga, id, revision, status,
 data, results, error?, compensationError? }`; keep the saga's data small and free of secrets.
 
+## On Temporal
+
+`placeOrder.spec` is the definition as `sagas.define` checked it; `@leyyo/flow-saga-temporal`
+runs the same steps on a Temporal cluster (`temporalSagas.start(placeOrder, data)`).
+
 ## Recovery
 
 A driver holds its run with a lease (`owner`, `leaseUntil`, renewed before every try). `SagaHost`

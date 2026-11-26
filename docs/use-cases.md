@@ -416,6 +416,23 @@ names who may write such code.
 
 **flow-u173** flow-t170, flow-t171, flow-t172
 
+## A saga that waits for days, on Temporal (2026-11-26)
+
+**Situation.** A service whose company already runs Temporal wants its order sagas there: waits of
+days for a bank transfer, the retries and the deadlines kept by the cluster, the history in
+Temporal's UI.
+
+**What Leyyo offers.** `@leyyo/flow-saga-temporal`: the same `sagas.define` steps, started with
+`temporalSagas.start(saga, data, { id })` and run by `temporalSagas.worker(...)`; refusals undo
+the completed steps at once, runtime failures are tried again by Temporal with the step's retry,
+waits end with `temporalSagas.signal`, the saga's `timeoutMs` undoes a late run, and `onEnd`
+publishes the end.
+
+**What it brings.** One way to write a saga, two places to keep it: the service's database or
+Temporal.
+
+**flow-u178** flow-t174, flow-t175, flow-t176, flow-t177
+
 ## Names an editor makes, outcomes a dashboard counts (2026-11-26)
 
 **Situation.** An editor adds nodes without asking for a name, and samples and runs refer to them

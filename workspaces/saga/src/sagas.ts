@@ -99,11 +99,13 @@ class SagaImpl<D extends object> implements Saga<D> {
   readonly fqn: string;
   readonly steps: readonly string[];
   readonly topics: SagaTopics;
+  readonly spec: SagaSpec<D>;
   /** What the driver runs. */
   readonly plan: SagaPlan<D>;
 
   constructor(spec: SagaSpec<D>, topicKey: string, isRetryable: (error: unknown) => boolean) {
     this.fqn = spec.fqn;
+    this.spec = spec;
     this.steps = Object.freeze(spec.steps.map((s) => s.name));
     this.topics = Object.freeze({
       completed: `${topicKey}.completed`,

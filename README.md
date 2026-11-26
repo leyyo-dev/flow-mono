@@ -28,6 +28,8 @@ Workspaces (each versions on its own):
 
 - `workspaces/saga`: `@leyyo/flow-saga`, sagas with compensating steps, moved from leyyo/saga-mono (`x-be-component`).
 
+- `workspaces/saga-temporal`: `@leyyo/flow-saga-temporal`, the same sagas on Temporal (`x-be-component`).
+
 - `workspaces/entity`: `@leyyo/flow-entity`, a machine on the state field of an entity, timed moves as delayed jobs (`x-be-component`).
 
 - `workspaces/types`: `@leyyo/flow-types`, the JSON shapes of blueprints and connector descriptors (`x-js-component`).
