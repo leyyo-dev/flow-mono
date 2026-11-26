@@ -56,6 +56,7 @@ class FlowExpressionsImpl implements FlowExpressions {
       version: 1,
       kind: 'transform',
       sideEffects: false,
+      literalInputs: ['expression'],
       check: (inputs) => {
         const { expression } = inputs;
         if (typeof expression !== 'string') {

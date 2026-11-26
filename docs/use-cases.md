@@ -230,7 +230,7 @@ with the first). Their ports are the node's own, so one `If` has two branches an
 - Routing is part of the drawn flow, with the same operators as the filters of every list.
 - A join that waits for parallel checks, without code that counts them.
 
-**flow-u98** flow-t91, flow-t92, flow-t94, flow-t95, flow-t96, flow-t97
+**flow-u98** flow-t91, flow-t92, flow-t94, flow-t95, flow-t96, flow-t97, flow-t184
 
 ## Waiting for a bank transfer: waits, signals and recovery (2026-11-26)
 
@@ -252,7 +252,7 @@ again by its connector's `defaults.retry`.
 - The webhook only sends the signal; the flow knows what comes next.
 - A run outlives the pod that drives it.
 
-**flow-u105** flow-t99, flow-t100, flow-t101, flow-t102, flow-t103, flow-t104
+**flow-u105** flow-t99, flow-t100, flow-t101, flow-t102, flow-t103, flow-t104, flow-t183
 
 ## One recovery for every kind of run (2026-11-26)
 
@@ -357,7 +357,7 @@ person may answer; `claim`, `release`, `delegate`, `complete` and `cancel` work 
 **What it brings.** Approvals inside the flow, without a second workflow product; the application
 draws only the inbox.
 
-**flow-u154** flow-t148, flow-t149, flow-t150, flow-t151, flow-t152, flow-t153, flow-t155
+**flow-u154** flow-t148, flow-t149, flow-t150, flow-t151, flow-t152, flow-t153, flow-t155, flow-t182
 
 ## Trying a flow before it is published: simulation (2026-11-26)
 
@@ -372,7 +372,7 @@ without samples, waits nobody answers).
 
 **What it brings.** A flow tried in the editor and asserted in CI with the same samples.
 
-**flow-u161** flow-t156, flow-t157, flow-t158, flow-t159, flow-t160
+**flow-u161** flow-t156, flow-t157, flow-t158, flow-t159, flow-t160, flow-t185
 
 ## Prices from tables: lookups and decision tables (2026-11-26)
 
@@ -399,7 +399,7 @@ broken expression is refused when the flow is checked, a failing one is `Express
 
 **What it brings.** The computations of a flow as data an editor shows, with no code to deploy.
 
-**flow-u169** flow-t166, flow-t167, flow-t168
+**flow-u169** flow-t166, flow-t167, flow-t168, flow-t181
 
 ## A few lines of a partner's code, isolated: the Code node (2026-11-26)
 
@@ -414,7 +414,7 @@ names who may write such code.
 
 **What it brings.** The rare case that needs code, without remote code execution.
 
-**flow-u173** flow-t170, flow-t171, flow-t172
+**flow-u173** flow-t170, flow-t171, flow-t172, flow-t180
 
 ## A saga that waits for days, on Temporal (2026-11-26)
 

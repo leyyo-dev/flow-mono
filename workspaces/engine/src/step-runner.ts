@@ -32,7 +32,7 @@ class StepRunner {
     const scope = { ...run.outputs, $input: run.input, $ctx: run.ctx, $settings: run.settings };
     const secrets = this._secretsOf(spec?.secrets ?? [], visit.secrets);
     const call = {
-      input: references.resolve(node.inputs, scope),
+      input: this.inputOf(node, scope),
       secrets,
       stepKey: `${run.id}:${node.id}:${String(visit.visit)}`,
       node: this._nodeOf(run, visit),
@@ -57,6 +57,17 @@ class StepRunner {
         isDeveloper,
       };
     }
+  }
+
+  /** The inputs of a node with their references filled, but for its connector's literal inputs. */
+  inputOf(node: NodeJson, scope: Readonly<Record<string, unknown>>): unknown {
+    const literal = flowConnectors.find(node.connector)?.literalInputs ?? [];
+    return Object.fromEntries(
+      Object.entries(node.inputs).map(([key, value]) => [
+        key,
+        literal.includes(key) ? value : references.resolve(value, scope),
+      ]),
+    );
   }
 
   /** The node as its connector sees it: its ports, its state, its run. */

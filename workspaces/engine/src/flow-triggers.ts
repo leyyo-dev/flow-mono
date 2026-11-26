@@ -68,10 +68,13 @@ class FlowTriggers {
     await this._stopAll(stopping);
   }
 
+  /** Forgets the flows and stops what still listens, without waiting for it; only for tests. */
   $testReset(): void {
+    const stopping = this._listening;
     this._active.clear();
     this._listening = [];
     this._isOn = false;
+    void this._stopAll(stopping);
   }
 
   /** Starts the triggers of the flow: its start nodes whose connector is a trigger. */

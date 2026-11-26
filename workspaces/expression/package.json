@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-expression",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Expressions for the flows of the Leyyo platform: the Expression node of @leyyo/flow-engine on JSONata, which computes values from the values it is given, without eval",
   "keywords": [
     "leyyo",

@@ -39,6 +39,8 @@ export interface SimulationStep {
   readonly error?: RunError;
   /** Whether a sample answered it. */
   readonly isSampled: boolean;
+  /** Whether it waits (a time, a signal) instead of leaving by a port; it has no port then. */
+  readonly isWaiting?: boolean;
 }
 
 /** What a simulation did: every step, the nodes it never reached, and what looked wrong. */

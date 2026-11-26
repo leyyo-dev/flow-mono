@@ -99,7 +99,7 @@ describe('simulation', () => {
       simulation.steps.map((s) => [s.node, s.port, s.isSampled]),
       [
         ['mail', 'default', true],
-        ['later', 'default', false],
+        ['later', undefined, false],
         ['thanks', 'default', false],
       ],
     );
@@ -118,7 +118,7 @@ describe('simulation', () => {
       [
         ['mail', 'velo.shop.BouncedError'],
         ['sms', 'default'],
-        ['later', 'default'],
+        ['later', undefined],
         ['thanks', 'default'],
       ],
     );
@@ -193,6 +193,16 @@ describe('simulation', () => {
     );
     const unknown = await testTool.rejectionOf(
       flowEngine.simulate(approval, { samples: { approve: {} }, scenario: { approve: 'maybe' } }),
+    );
+    assert.equal((unknown as DeveloperError).code, 'leyyo.flow.engine.unknown-sample');
+  });
+
+  test('[flow-t185] a step that waits has no port in the trace; a scenario for a node without samples is refused', async () => {
+    const simulation = await flowEngine.simulate(confirm, { samples });
+    const later = simulation.steps.find((s) => s.node === 'later');
+    assert.deepEqual([later?.port, later?.isWaiting], [undefined, true]);
+    const unknown = await testTool.rejectionOf(
+      flowEngine.simulate(confirm, { samples, scenario: { thanks: 'signed' } }),
     );
     assert.equal((unknown as DeveloperError).code, 'leyyo.flow.engine.unknown-sample');
   });

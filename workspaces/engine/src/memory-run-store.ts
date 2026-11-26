@@ -53,11 +53,12 @@ class MemoryRunStore implements RunStore {
 class MemoryBlueprintStore implements BlueprintStore {
   private readonly _blueprints = new Map<string, string>();
 
+  /** Keeps a version as it was saved first: a version never changes. */
   save(blueprint: BlueprintJson): Promise<void> {
-    this._blueprints.set(
-      `${blueprint.fqn}@${String(blueprint.version)}`,
-      JSON.stringify(blueprint),
-    );
+    const ref = `${blueprint.fqn}@${String(blueprint.version)}`;
+    if (!this._blueprints.has(ref)) {
+      this._blueprints.set(ref, JSON.stringify(blueprint));
+    }
     return Promise.resolve();
   }
 

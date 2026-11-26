@@ -70,4 +70,30 @@ describe('code of blueprints', () => {
     assert.ok(thrown instanceof CodeFailedError);
     assert.equal(thrown.params['name'], 'TypeError');
   }, 30_000);
+
+  test('[flow-t180] a value of the run reaches code only as data; a reference in the code is refused', async () => {
+    flowCode.enable({ timeoutMs: 1000 });
+    const blueprint = (code: string): BlueprintJson => ({
+      fqn: 'velo.partner.Greet',
+      version: 1,
+      nodes: [
+        {
+          id: 'greet',
+          connector: 'leyyo.flow.code.Code@1',
+          inputs: { code, input: { name: '{{$input.name}}' } },
+        },
+      ],
+      edges: [],
+    });
+    const run = await flowEngine.start(blueprint('return "Hi " + input.name;'), {
+      input: { name: '" + (1+1) + "' },
+    });
+    assert.deepEqual(run.outputs['greet'], { value: 'Hi " + (1+1) + "' });
+    assert.throws(
+      () => {
+        flowEngine.check(blueprint('return "{{$input.name}}";'));
+      },
+      (e: unknown) => String((e as DeveloperError).params['problem']).includes('reference in code'),
+    );
+  });
 });

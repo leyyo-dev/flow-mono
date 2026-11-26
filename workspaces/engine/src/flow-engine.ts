@@ -105,7 +105,7 @@ class FlowEngineImpl implements FlowEngine {
     caller: RunCaller | undefined,
   ): Promise<FlowRun> {
     const starts = blueprintCheck.check(blueprint);
-    await this._blueprints.save(blueprint);
+    await blueprintCheck.keep(this._blueprints, blueprint);
     const run = runWrites.create({
       blueprint,
       options,
@@ -190,7 +190,7 @@ class FlowEngineImpl implements FlowEngine {
   }
 
   async activate(blueprint: BlueprintJson): Promise<void> {
-    await this._blueprints.save(blueprint);
+    await blueprintCheck.keep(this._blueprints, blueprint);
     await flowTriggers.activate(blueprint);
   }
 
@@ -430,11 +430,8 @@ class FlowEngineImpl implements FlowEngine {
   }
 }
 
-/** Runs flows: `flowEngine.start(blueprint, { input })`. */
 const flowEngineImpl = new FlowEngineImpl();
-/**
- *
- */
+/** Runs flows: `flowEngine.start(blueprint, { input })`. */
 export const flowEngine: FlowEngine = flowEngineImpl;
 flowTriggers.bind(flowEngineImpl);
 

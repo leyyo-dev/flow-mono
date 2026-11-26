@@ -49,12 +49,13 @@ flowCode.enable({ timeoutMs: 100, memoryBytes: 16 * 1024 * 1024 }); // the defau
 // the output: { value: { ref: 'P-7', lines: 2 } }
 ```
 
-- The code is the body of a function of `input`; what it returns goes out as JSON.
+- The code is the body of a function of `input`; what it returns goes out as JSON, and what
+  JSON cannot keep (`undefined`, a function) goes out as `null`.
 - Before `enable()` the `Code` node is not attached, so `flowEngine.check` refuses a blueprint that
   uses it, and `flowCode.run` is the developer error `leyyo.flow.code.disabled`.
 - `flowEngine.check` refuses empty code and code longer than 20000 characters.
 
-| Error             | Status | When                                                  |
-| ----------------- | ------ | ----------------------------------------------------- |
-| `CodeLimitError`  | 422    | stopped at its `time`, `memory` or `stack` limit      |
-| `CodeFailedError` | 422    | the code threw (`name`, `reason`) or answered no JSON |
+| Error             | Status | When                                             |
+| ----------------- | ------ | ------------------------------------------------ |
+| `CodeLimitError`  | 422    | stopped at its `time`, `memory` or `stack` limit |
+| `CodeFailedError` | 422    | the code threw (`name`, `reason`)                |

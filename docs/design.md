@@ -277,7 +277,20 @@ triggers deactivated, its running runs go on, `find` still reads it) with the ma
 `leyyo.flow.entity.BlueprintLife` of `@leyyo/flow-fsm`; an archived version may be published
 again. A draft saved over a published or archived version is `BlueprintPublishedError`. A version
 the engine saves itself (`start` with a blueprint, `entityBlueprintStore().save`) is written as
-`published`, since a flow defined in code never has a draft.
+`published`, since a flow defined in code never has a draft. The engine knows no status:
+archiving stops the triggers, so no run starts by itself, but `flowEngine.start` with the version
+still runs it (found by the site session, 2026-11-26; the application refuses it where it starts
+runs by hand). A start or activation with other contents under a kept `fqn@version` is the
+developer error `leyyo.flow.engine.changed-version`, in memory and on entities alike: a run read
+again after a wait must find what it started with.
+
+Fixed on 2026-11-26 after the site session's review: inputs of code and expressions are literal
+(`literalInputs`), never filled with references, so no value of a run becomes program text; a
+version is kept as first saved and other contents under it are refused (`changed-version`), the
+store in memory like the one on entities; a wrong input of a built-in logic node is
+`invalid-logic` with or without Ajv; the inbox and the answers ask one rule of who may answer
+(`flowTasks.mayAnswer`, `handedOff` after `delegate`); a test reset stops listening triggers; a
+waiting step has no port in a simulation's trace and a scenario is checked whole.
 
 ### 4.2 Flows that call flows (the user, 2026-11-25)
 

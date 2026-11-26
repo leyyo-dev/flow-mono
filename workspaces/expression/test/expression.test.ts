@@ -77,4 +77,25 @@ describe('expressions', () => {
     const failed = await testTool.rejectionOf(flowExpressions.evaluate('"a" + 1'));
     assert.ok(failed instanceof ExpressionFailedError);
   });
+
+  test('[flow-t181] a reference inside an expression is refused; values come in through values', () => {
+    assert.throws(
+      () => {
+        flowEngine.check({
+          fqn: 'velo.shop.Rate',
+          version: 1,
+          nodes: [
+            {
+              id: 'e',
+              connector: 'leyyo.flow.expression.Expression@1',
+              inputs: { expression: 'total * {{$input.rate}}', values: { total: 10 } },
+            },
+          ],
+          edges: [],
+        });
+      },
+      (e: unknown) =>
+        String((e as DeveloperError).params['problem']).includes('reference in expression'),
+    );
+  });
 });

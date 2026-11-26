@@ -202,4 +202,19 @@ describe('logic nodes', () => {
       flowEngine.check(blueprint);
     }, /unknown operator "near"/);
   });
+
+  test('[flow-t184] a logic input a reference left empty is invalid-logic and fails the run, error edge or not', async () => {
+    const failed = await run(
+      [
+        node('pick', 'leyyo.flow.engine.Foreach@1', { items: '{{$input.missing}}' }),
+        step('fallback'),
+      ],
+      [edge('pick', 'error', 'fallback')],
+      {},
+    );
+    assert.deepEqual(
+      [failed.status, failed.error?.name, visited],
+      ['failed', 'leyyo.core.DeveloperError', []],
+    );
+  });
 });

@@ -126,6 +126,9 @@ const kept = await flowBlueprints.find('velo.shop.OnOrder@2'); // { status, blue
 - A draft saved over a published or archived version is `BlueprintPublishedError` (409): a change
   is a new version.
 - `BlueprintStatusItems` lists the statuses.
+- Archived means its triggers stop, so no run starts by itself; the engine knows no status, so
+  `flowEngine.start` with an archived (or draft) version still runs it. Refuse that where the
+  application starts runs by hand.
 - `delayedDelayer` wakes waiting runs with delayed jobs of `@leyyo/delayed`, which survive restarts
   and run once across pods; every process that runs delayed jobs makes the delayer with the same
   name (`leyyo.flow.entity.unknown-delayer` otherwise).

@@ -44,7 +44,8 @@ await flowExpressions.evaluate('$sum(items.(price * qty))', order); // 54
 ```
 
 - The expression reads only `values` (`$` and its fields); references fill `values`, never the
-  expression, so an expression holds no `{{ }}`.
+  expression (a literal input), and `flowEngine.check` refuses `{{` in it, so a value of the run
+  never becomes text of the expression.
 - `flowEngine.check` refuses an expression that does not compile or is longer than 4000
   characters (`flowExpressions.check`); compiled expressions are kept (500 at most).
 - A missing path answers `null`.

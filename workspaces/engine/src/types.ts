@@ -120,6 +120,12 @@ export interface ConnectorSpec<I = unknown, O = unknown> {
   readonly dynamicPorts?: boolean;
   /** The `$config` keys it needs. */
   readonly secrets?: readonly string[];
+  /**
+   * Inputs taken as written, never filled with references: code and expressions, where a value
+   * of the run must come in as data, never as text of the program. `flowEngine.check` refuses
+   * `{{` in them.
+   */
+  readonly literalInputs?: readonly string[];
   /** Whether it changes something outside the run; a simulation never runs it. */
   readonly sideEffects: boolean;
   readonly defaults?: ConnectorDefaultsJson;

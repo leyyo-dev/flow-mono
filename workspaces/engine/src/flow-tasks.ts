@@ -9,6 +9,7 @@ import { TaskRequesterError } from './errors/task-requester.error.ts';
 import { jsonSchemas } from './json-schemas.ts';
 import { memoryTaskStore } from './memory-task-store.ts';
 import { taskBook } from './task-book.ts';
+import { taskRights } from './task-rights.ts';
 import type { TaskStatus } from './task-status.ts';
 import type {
   FlowTask,
@@ -46,6 +47,10 @@ class FlowTasksImpl implements FlowTasks {
 
   find(id: string): Promise<FlowTask | undefined> {
     return taskBook.store.find(id);
+  }
+
+  mayAnswer(task: FlowTask, actor: TaskActor): boolean {
+    return taskRights.refusalOf(task, actor) === undefined;
   }
 
   inbox(
@@ -110,6 +115,7 @@ class FlowTasksImpl implements FlowTasks {
       return Promise.resolve({
         ...this._unclaimed(task),
         assignees: { ...task.assignees, users: [...users, to] },
+        handedOff: [...(task.handedOff ?? []).filter((u) => u !== to), actor.user],
       });
     });
   }
@@ -176,16 +182,11 @@ class FlowTasksImpl implements FlowTasks {
 
   /** The actor is an assignee, did not ask for it, and nobody else holds it. */
   private _mayAct(task: FlowTask, actor: TaskActor): void {
-    const { users = [], roles = [], groups = [] } = task.assignees;
-    const isAssigned =
-      users.includes(actor.user) ||
-      roles.some((r) => actor.roles?.includes(r) === true) ||
-      groups.some((g) => actor.groups?.includes(g) === true);
-    const isHeldElsewhere = task.claimedBy !== undefined && task.claimedBy !== actor.user;
-    if (!isAssigned || isHeldElsewhere) {
+    const refusal = taskRights.refusalOf(task, actor);
+    if (refusal === 'not-assigned') {
       throw new TaskNotAssignedError({ id: task.id, user: actor.user });
     }
-    if (task.requester === actor.user) {
+    if (refusal === 'requester') {
       throw new TaskRequesterError({ id: task.id, user: actor.user });
     }
   }

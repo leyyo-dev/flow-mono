@@ -1,5 +1,6 @@
 import { DeveloperError } from '@leyyo/core';
 import type { BlueprintJson, NodeJson } from '@leyyo/flow-types';
+import type { BlueprintStore } from './run-types.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { PortKindItems } from './port-kind.ts';
 
@@ -21,6 +22,15 @@ class BlueprintCheck {
       const connector = flowConnectors.find(node.connector);
       if (connector === undefined) {
         this._fail(flow, `the node ${node.id} names ${node.connector}, which is not attached`);
+      }
+      const literal = (connector.literalInputs ?? []).find(
+        (key) => typeof node.inputs[key] === 'string' && node.inputs[key].includes('{{'),
+      );
+      if (literal !== undefined) {
+        this._fail(
+          flow,
+          `the node ${node.id} has a reference in ${literal}, which is never filled`,
+        );
       }
       const inputProblem = connector.check?.(node.inputs, node);
       if (inputProblem !== undefined) {
@@ -92,6 +102,33 @@ class BlueprintCheck {
       names.push(port.name);
     }
     return names;
+  }
+
+  /**
+   * Keeps a version in the store; one kept already must be the same, since a version never
+   * changes and runs read it again after a wait.
+   * @throws {DeveloperError} `leyyo.flow.engine.changed-version`.
+   */
+  async keep(store: BlueprintStore, blueprint: BlueprintJson): Promise<void> {
+    await store.save(blueprint);
+    const ref = `${blueprint.fqn}@${String(blueprint.version)}`;
+    const kept = await store.find(ref);
+    if (kept !== undefined && this._canonical(kept) !== this._canonical(blueprint)) {
+      throw new DeveloperError(
+        'leyyo.flow.engine.changed-version',
+        `The flow ${ref} is kept with other contents; a change is a new version`,
+        { flow: ref },
+      );
+    }
+  }
+
+  /** JSON with the keys of every object in order, so two equal blueprints compare equal. */
+  private _canonical(value: unknown): string {
+    return JSON.stringify(value, (_key, v: unknown) =>
+      typeof v === 'object' && v !== null && !Array.isArray(v)
+        ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+        : v,
+    );
   }
 
   private _fail(flow: string, problem: string): never {

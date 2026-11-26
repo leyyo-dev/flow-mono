@@ -8,6 +8,7 @@ import {
   type EntityDocument,
 } from '@leyyo/entity';
 import {
+  flowTasks,
   TaskChangedError,
   type FlowTask,
   type TaskActor,
@@ -97,7 +98,9 @@ class EntityTaskStore implements TaskStore {
         { name: 'status', op: 'eq', values: ['open'] },
         { name, op, values: [...values] },
       ])) {
-        found.set(task.id, task);
+        if (flowTasks.mayAnswer(task, actor)) {
+          found.set(task.id, task);
+        }
       }
     }
     const open = [...found.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt));

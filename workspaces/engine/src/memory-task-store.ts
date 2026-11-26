@@ -1,4 +1,5 @@
 import { TaskChangedError } from './errors/task-changed.error.ts';
+import { taskRights } from './task-rights.ts';
 import type { FlowTask, TaskActor, TaskPage, TaskStore } from './task-types.ts';
 
 /** Tasks in the memory of one process: for tests and tasks that need not survive a restart. */
@@ -31,21 +32,12 @@ class MemoryTaskStore implements TaskStore {
   ): Promise<TaskPage> {
     const open = [...this._tasks.values()]
       .map((json) => JSON.parse(json) as FlowTask)
-      .filter((t) => t.status === 'open' && this._isFor(t, actor))
+      .filter((t) => t.status === 'open' && taskRights.refusalOf(t, actor) === undefined)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return Promise.resolve({
       items: open.slice(page.offset, page.offset + page.limit),
       pagination: { limit: page.limit, offset: page.offset, total: open.length },
     });
-  }
-
-  private _isFor(task: FlowTask, actor: TaskActor): boolean {
-    const { users = [], roles = [], groups = [] } = task.assignees;
-    return (
-      users.includes(actor.user) ||
-      roles.some((r) => actor.roles?.includes(r) === true) ||
-      groups.some((g) => actor.groups?.includes(g) === true)
-    );
   }
 }
 

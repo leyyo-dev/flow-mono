@@ -80,6 +80,7 @@ class FlowCodeImpl implements FlowCode {
       version: 1,
       kind: 'transform',
       sideEffects: false,
+      literalInputs: ['code'],
       check: (inputs) => {
         const { code } = inputs;
         if (typeof code !== 'string' || code.trim() === '') {

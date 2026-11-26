@@ -21,9 +21,7 @@ export class SagaWaits {
     private readonly _fqns: () => readonly string[],
   ) {}
 
-  /**
-   *
-   */
+  /** Goes on with the runs waiting for the event with the key; answers how many; see `Sagas`. */
   async signal(event: string, key: string, data: unknown): Promise<number> {
     let count = 0;
     const runs = await this._list([
@@ -50,9 +48,7 @@ export class SagaWaits {
     return count;
   }
 
-  /**
-   *
-   */
+  /** Ends a run's wait and deadline when due at `at`; what the delayer calls; see `Sagas`. */
   async wake(runId: string, at: string): Promise<SagaRunRecord<object> | undefined> {
     const run = (await runStore.repo().find(runId)) as SagaRunRecord<object> | undefined;
     const plan = run === undefined ? undefined : this._planOf(run.saga);

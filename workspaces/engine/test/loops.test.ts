@@ -113,7 +113,7 @@ describe('loops', () => {
     assert.deepEqual(visited, ['start', 'ask 1', 'ask 2', 'ask 3', 'order']);
     visited.length = 0;
     tries = 0;
-    await flowEngine.start(blueprint(2));
+    await flowEngine.start({ ...blueprint(2), version: 2 });
     assert.deepEqual(visited, ['start', 'ask 1', 'ask 2', 'give-up']);
   });
 

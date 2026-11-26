@@ -146,7 +146,10 @@ describe('flows that call flows', () => {
       [handled.status, (await calleeOf(handled))?.status, visited.at(-1)],
       ['completed', 'failed', `failed with ${name}`],
     );
-    const unhandled = await flowEngine.start(order({ isRefused: true }, false), { input: {} });
+    const unhandled = await flowEngine.start(
+      { ...order({ isRefused: true }, false), version: 2 },
+      { input: {} },
+    );
     assert.deepEqual(
       [unhandled.status, unhandled.error?.name, unhandled.error?.node],
       ['failed', name, 'pay'],

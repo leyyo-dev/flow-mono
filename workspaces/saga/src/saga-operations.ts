@@ -16,9 +16,7 @@ const log = logger.named('leyyo.flow.saga.SagaOperations');
 export class SagaOperations {
   constructor(private readonly _planOf: (fqn: string) => SagaPlan<object> | undefined) {}
 
-  /**
-   *
-   */
+  /** Tries the compensation of a failed run again from where it stopped; see `Sagas`. */
   async retryCompensation(id: string): Promise<SagaRunRecord<object>> {
     const run = await this._failed(id);
     const plan = this._planOf(run.saga);
@@ -41,9 +39,7 @@ export class SagaOperations {
     return sagaDriver.drive(plan, claimed);
   }
 
-  /**
-   *
-   */
+  /** Closes a failed run as handled by a person, with an optional note; see `Sagas`. */
   async close(id: string, note: string | undefined): Promise<SagaRunRecord<object>> {
     const run = await this._failed(id);
     log.info('a failed saga run is closed as handled', { saga: run.saga, id });

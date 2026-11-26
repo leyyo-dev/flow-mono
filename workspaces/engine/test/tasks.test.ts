@@ -225,4 +225,25 @@ describe('human tasks', () => {
     assert.match(problemOf(approval({ assignees: {} })), /no assignees/);
     assert.match(problemOf(approval({ decisive: ['veto'] })), /button veto/);
   });
+
+  test('[flow-t182] the inbox shows only what the actor may answer; one who hands a task off no longer answers it', async () => {
+    const run = await flowEngine.start(approval(), { input: claim });
+    const id = taskOf(run);
+    const total = async (actor: { user: string; roles?: string[] }): Promise<number> =>
+      (await flowTasks.inbox(actor)).pagination.total;
+    assert.equal(await total({ user: 'eda', roles: ['finance'] }), 0);
+    await flowTasks.claim(id, { user: 'mert' });
+    assert.deepEqual(
+      [await total({ user: 'mert' }), await total({ user: 'filiz', roles: ['finance'] })],
+      [1, 0],
+    );
+    await flowTasks.release(id, { user: 'mert' });
+    const filiz = { user: 'filiz', roles: ['finance'] };
+    await flowTasks.delegate(id, filiz, 'selin');
+    assert.equal(await total(filiz), 0);
+    const refused = await testTool.rejectionOf(flowTasks.complete(id, filiz, 'approve'));
+    assert.ok(refused instanceof TaskNotAssignedError);
+    await flowTasks.complete(id, { user: 'selin' }, 'approve');
+    assert.equal(await statusOf(run), 'completed');
+  });
 });

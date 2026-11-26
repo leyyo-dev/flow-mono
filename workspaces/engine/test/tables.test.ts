@@ -39,13 +39,15 @@ const discounts = (hitPolicy: string): Record<string, unknown> => ({
   },
 });
 
+/** Each variant of the pricing flow is a version of its own: a version never changes. */
+let versions = 0;
 /** The tax rate by a lookup, then the discount by a decision table. */
 const pricing = (
   table: Record<string, unknown>,
   lookup: Record<string, unknown> = {},
 ): BlueprintJson => ({
   fqn: 'velo.shop.Price',
-  version: 1,
+  version: ++versions,
   nodes: [
     node('tax', 'leyyo.flow.engine.Lookup@1', {
       key: '{{$input.country}}',

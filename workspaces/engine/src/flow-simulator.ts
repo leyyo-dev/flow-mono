@@ -5,7 +5,6 @@ import { blueprintGraph } from './blueprint-graph.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { jsonSchemas } from './json-schemas.ts';
 import { memoryRunStore } from './memory-run-store.ts';
-import { references } from './references.ts';
 import type { FlowRun, RunError, RunStore } from './run-types.ts';
 import { runWrites } from './run-writes.ts';
 import type {
@@ -35,6 +34,7 @@ interface Sim {
 class FlowSimulator {
   async run(blueprint: BlueprintJson, options: SimulateOptions): Promise<Simulation> {
     const starts = blueprintCheck.check(blueprint);
+    this._checkScenario(options);
     const sim: Sim = { blueprint, options, store: memoryRunStore(), steps: [], problems: [] };
     let run = runWrites.create({
       blueprint,
@@ -181,24 +181,28 @@ class FlowSimulator {
     return { port, output: sample.output ?? null, isHeld: false };
   }
 
+  /** Every node of the scenario has the sample it names, reached or not. */
+  private _checkScenario(options: SimulateOptions): void {
+    for (const [nodeId, name] of Object.entries(options.scenario ?? {})) {
+      if (options.samples?.[nodeId]?.[name] === undefined) {
+        throw new DeveloperError(
+          'leyyo.flow.engine.unknown-sample',
+          `The node ${nodeId} has no sample ${name}`,
+          { node: nodeId, sample: name },
+        );
+      }
+    }
+  }
+
   /** The sample of a node for a visit: the scenario's, else its first; a list one per visit. */
   private _sampleOf(sim: Sim, nodeId: string, visit: number): NodeSample | undefined {
     const named = sim.options.samples?.[nodeId];
     if (named === undefined) {
       return undefined;
     }
+    // The scenario was checked first: a name it gives is a sample of the node.
     const name = sim.options.scenario?.[nodeId] ?? Object.keys(named)[0];
     const sample = name === undefined ? undefined : named[name];
-    if (sample === undefined && name !== undefined) {
-      throw new DeveloperError(
-        'leyyo.flow.engine.unknown-sample',
-        `The node ${nodeId} has no sample ${name}`,
-        {
-          node: nodeId,
-          sample: name,
-        },
-      );
-    }
     if (Array.isArray(sample)) {
       const list = sample as readonly NodeSample[];
       return list[Math.min(visit, list.length) - 1];
@@ -228,7 +232,9 @@ class FlowSimulator {
       ...(isSampled ? {} : this._inputOf(run, node)),
       ...('error' in outcome
         ? { error: outcome.error }
-        : { port: outcome.port, output: outcome.output }),
+        : outcome.wait === undefined
+          ? { port: outcome.port, output: outcome.output }
+          : { isWaiting: true }),
     };
   }
 
@@ -236,7 +242,7 @@ class FlowSimulator {
   private _inputOf(run: FlowRun, node: NodeJson): { input?: unknown } {
     const scope = { ...run.outputs, $input: run.input, $ctx: run.ctx, $settings: run.settings };
     try {
-      return { input: references.resolve(node.inputs, scope) };
+      return { input: stepRunner.inputOf(node, scope) };
     } catch {
       return {};
     }

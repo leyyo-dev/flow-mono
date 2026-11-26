@@ -9,17 +9,12 @@ export type LooseFn = (ctx: {
   payload: unknown;
 }) => unknown;
 
-/**
- *
- */
+/** The moves of a machine by source and target state, as the checks read them. */
 export type LooseRules = Record<string, Record<string, TransitionRule>>;
 
-/**
- *
- */
+/** The events of a machine: by event, the target state of each source state. */
 export type LooseEvents = Record<string, Record<string, string>>;
 
-/** The checked, frozen definition a machine runs on. */
 /** A timeout as the machine keeps it. */
 export interface LooseTimeout {
   readonly after: string | ((doc: unknown) => unknown);
@@ -28,9 +23,7 @@ export interface LooseTimeout {
   readonly trigger?: string;
 }
 
-/**
- *
- */
+/** The checked, frozen definition a machine runs on. */
 export interface Definition {
   readonly name: string;
   readonly states: readonly [string, ...string[]];

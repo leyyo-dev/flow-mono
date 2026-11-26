@@ -58,6 +58,8 @@ export interface FlowTask {
   readonly requester?: string;
   /** Who works on it now; the others wait. */
   readonly claimedBy?: string;
+  /** Who handed it to another one (`delegate`); they no longer answer it, by role or group either. */
+  readonly handedOff?: readonly string[];
   readonly answers: readonly TaskAnswer[];
   /** The port it ended by: a button, `timeout` or `cancelled`. */
   readonly result?: string;
@@ -86,7 +88,11 @@ export interface TaskStore {
    * @throws {TaskChangedError} when another write came first.
    */
   update(task: FlowTask): Promise<FlowTask>;
-  /** The open tasks of the actor (by user, role or group), oldest first. */
+  /**
+   * The open tasks the actor may answer, oldest first: an assignee by user, role or group, but
+   * not the requester, one who handed it off, or while another one holds it
+   * (`flowTasks.mayAnswer`).
+   */
   findOpen(
     actor: TaskActor,
     page: { readonly limit: number; readonly offset: number },
@@ -99,6 +105,11 @@ export interface FlowTasks {
   use(store: TaskStore): void;
   /** A task, or `undefined`. */
   find(id: string): Promise<FlowTask | undefined>;
+  /**
+   * Whether the actor may answer the task now: an assignee, not the requester, not one who
+   * handed it off, and nobody else holds it. What a task store's inbox filters by.
+   */
+  mayAnswer(task: FlowTask, actor: TaskActor): boolean;
   /** The open tasks the actor may answer, oldest first; `limit` 1–100 (20), `offset` from 0. */
   inbox(
     actor: TaskActor,

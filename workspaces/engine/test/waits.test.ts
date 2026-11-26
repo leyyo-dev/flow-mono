@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { ConflictError, defineNamespace, ServiceUnavailableError } from '@leyyo/core';
+import {
+  ConflictError,
+  defineNamespace,
+  ServiceUnavailableError,
+  type DeveloperError,
+} from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
 import {
   flowConnectors,
   flowEngine,
@@ -191,9 +197,10 @@ describe('recovery and retries', () => {
     failuresLeft = 2;
     const run = await flowEngine.start(flow([node('pay', 'velo.shop.Charge@1')], []));
     assert.deepEqual([run.status, visited], ['completed', ['charged']]);
-    const refused = await flowEngine.start(
-      flow([node('pay', 'velo.shop.Charge@1', { refuse: true })], []),
-    );
+    const refused = await flowEngine.start({
+      ...flow([node('pay', 'velo.shop.Charge@1', { refuse: true })], []),
+      version: 2,
+    });
     assert.deepEqual([refused.status, refused.error?.name], ['failed', 'leyyo.core.ConflictError']);
   });
 
@@ -235,5 +242,16 @@ describe('recovery and retries', () => {
       [run.status, run.error?.name],
       ['failed', 'leyyo.flow.engine.StepTimeoutError'],
     );
+  });
+
+  test('[flow-t183] a version is kept as it was first started; other contents under it are refused', async () => {
+    failuresLeft = 0;
+    await flowEngine.start(flow([node('pay', 'velo.shop.Charge@1')], []));
+    const changed = await testTool.rejectionOf(
+      flowEngine.start(flow([node('pay', 'velo.shop.Charge@1', { refuse: true })], [])),
+    );
+    assert.equal((changed as DeveloperError).code, 'leyyo.flow.engine.changed-version');
+    const again = await flowEngine.start(flow([node('pay', 'velo.shop.Charge@1')], []));
+    assert.equal(again.status, 'completed');
   });
 });

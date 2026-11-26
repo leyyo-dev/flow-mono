@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-fsm",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "State machines of the Leyyo platform: the states of a document, the moves between them with guards, actions and hooks, kept as JSON; stateless, the caller saves the result",
   "keywords": [
     "leyyo",
