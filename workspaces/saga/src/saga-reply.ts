@@ -1,5 +1,12 @@
 import { Field } from '@leyyo/core';
-import { Entity, Filterable, Repo, repositories, UniqueConflictError } from '@leyyo/entity';
+import {
+  Entity,
+  Filterable,
+  RecordNotFoundError,
+  Repo,
+  repositories,
+  UniqueConflictError,
+} from '@leyyo/entity';
 import { FQN } from './namespace.ts';
 import { runStore } from './run-store.ts';
 import type { SagaRunRecord } from './saga-run.ts';
@@ -85,8 +92,13 @@ class SagaReplies {
 
   /** Drops the kept reply of a job, once its run took it. */
   async drop(jobId: string): Promise<void> {
-    if ((await this._repo().find(jobId)) !== undefined) {
+    try {
       await this._repo().remove(jobId);
+    } catch (e) {
+      // Another pod dropped it first.
+      if (!(e instanceof RecordNotFoundError)) {
+        throw e;
+      }
     }
   }
 

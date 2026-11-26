@@ -230,9 +230,10 @@ class EntityMachineImpl<
     if (isolation === undefined) {
       return '';
     }
+    // Escaped, so a value holding `,`, `=` or `@` never makes two keys equal; sorted by code unit.
     const parts = Object.entries(isolation)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, value]) => `${name}=${value}`);
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`);
     return `@${parts.join(',')}`;
   }
 

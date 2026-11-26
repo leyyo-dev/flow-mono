@@ -295,12 +295,15 @@ class SagasImpl implements Sagas {
   }
 
   async recover(now = new Date()): Promise<number> {
+    const batchSize = Math.min(100, Math.max(1, settings.get(SagaSettings).batchSize));
+    // Kept replies expire also in a process that only hands replies on and defines no saga.
+    const keepMs = Math.max(1, settings.get(SagaSettings).replyKeepMs);
+    await sagaReplies.expire(new Date(now.getTime() - keepMs).toISOString(), batchSize);
     const fqns = this.fqns;
     if (fqns.length === 0) {
       return 0;
     }
     const repo = runStore.repo();
-    const batchSize = Math.min(100, Math.max(1, settings.get(SagaSettings).batchSize));
     const { items } = await repo.list(
       {
         where: [
@@ -349,8 +352,6 @@ class SagasImpl implements Sagas {
         });
       }
     }
-    const keepMs = Math.max(1, settings.get(SagaSettings).replyKeepMs);
-    await sagaReplies.expire(new Date(now.getTime() - keepMs).toISOString(), batchSize);
     return count + (await this._waits.recover(now));
   }
 
