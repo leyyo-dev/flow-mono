@@ -4,6 +4,7 @@ import { flowConnectors } from './flow-connectors.ts';
 import { TASK_SIGNAL } from './flow-tasks.ts';
 import { FQN } from './namespace.ts';
 import { taskBook } from './task-book.ts';
+import { taskLog } from './task-log.ts';
 import { taskTimers } from './task-timers.ts';
 import type { FlowTask, TaskAssignees, TaskEscalation } from './task-types.ts';
 import type { ConnectorContext, ConnectorResult } from './types.ts';
@@ -64,8 +65,9 @@ class TaskNode {
       );
     }
     const now = new Date();
+    const { calendar } = taskTimers;
     const dueAt =
-      input.dueMs === undefined ? undefined : new Date(now.getTime() + input.dueMs).toISOString();
+      input.dueMs === undefined ? undefined : calendar.add(now, input.dueMs).toISOString();
     const task: FlowTask = {
       id: ctx.stepKey,
       run: node.run.id,
@@ -85,13 +87,16 @@ class TaskNode {
       ...this._timersOf(input, now),
       revision: 1,
     };
-    if (await taskBook.open(task)) {
+    if (await taskBook.open(taskLog.add(task, 'opened'))) {
       await taskTimers.plan(task);
     }
     return {
       wait: {
         signal: { name: TASK_SIGNAL, key: ctx.stepKey },
-        ...(input.dueMs === undefined ? {} : { delayMs: input.dueMs, onTime: 'timeout' }),
+        // The deadline in working time, waited for in wall-clock time.
+        ...(dueAt === undefined
+          ? {}
+          : { delayMs: Math.max(0, Date.parse(dueAt) - now.getTime()), onTime: 'timeout' }),
       },
     };
   }
@@ -104,7 +109,7 @@ class TaskNode {
         ? {}
         : {
             remindMs,
-            nextRemindAt: new Date(now.getTime() + remindMs).toISOString(),
+            nextRemindAt: taskTimers.calendar.add(now, remindMs).toISOString(),
             reminded: 0,
           }),
       ...(escalations === undefined || escalations.length === 0

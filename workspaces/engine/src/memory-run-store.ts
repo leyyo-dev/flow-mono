@@ -66,6 +66,15 @@ class MemoryBlueprintStore implements BlueprintStore {
     const json = this._blueprints.get(ref);
     return Promise.resolve(json === undefined ? undefined : (JSON.parse(json) as BlueprintJson));
   }
+
+  /** In memory every kept version is published: the highest one. */
+  findLatest(fqn: string): Promise<BlueprintJson | undefined> {
+    const versions = [...this._blueprints.values()]
+      .map((json) => JSON.parse(json) as BlueprintJson)
+      .filter((b) => b.fqn === fqn)
+      .sort((a, b) => b.version - a.version);
+    return Promise.resolve(versions[0]);
+  }
 }
 
 /** A new store of runs in memory; its runs are lost on restart. */

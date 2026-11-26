@@ -40,3 +40,18 @@ export interface BlueprintJson {
    */
   readonly counters?: Readonly<Record<string, number>>;
 }
+
+/**
+ * Flows moved from one service or environment to another: the flows asked for and every flow they
+ * call, the connectors they need, and, when asked, the samples of their simulations.
+ */
+export interface FlowManifestJson {
+  readonly kind: 'leyyo.flow.manifest';
+  readonly version: 1;
+  /** The flows, the asked ones first, then the ones they call. */
+  readonly flows: readonly BlueprintJson[];
+  /** The connectors (`fqn@version`) the flows name; the importing side must have them attached. */
+  readonly connectors: readonly string[];
+  /** The samples of the flows' simulations, by `fqn@version`; only when the export asked for them. */
+  readonly samples?: Readonly<Record<string, unknown>>;
+}

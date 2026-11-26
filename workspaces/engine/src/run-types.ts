@@ -102,6 +102,11 @@ export interface BlueprintStore {
   save(blueprint: BlueprintJson): Promise<void>;
   /** The blueprint of a reference (`velo.shop.ConfirmOrder@3`), or `undefined`. */
   find(ref: string): Promise<BlueprintJson | undefined>;
+  /**
+   * The latest published version of a flow, for a `FlowCall` that names no version; a store
+   * without it lets a call name a version only.
+   */
+  findLatest?(fqn: string): Promise<BlueprintJson | undefined>;
 }
 
 /** What `flowEngine.start` takes besides the blueprint. */

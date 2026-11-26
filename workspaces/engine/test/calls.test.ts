@@ -6,6 +6,7 @@ import {
   FlowCallDepthError,
   flowConnectors,
   flowEngine,
+  flowExports,
   RunCancelledError,
   type FlowRun,
 } from '@leyyo/flow-engine';
@@ -211,7 +212,7 @@ describe('flows that call flows', () => {
       flow(fqn, [node('call', 'leyyo.flow.engine.FlowCall@1', { flow: callee })], []);
     assert.throws(
       () => {
-        flowEngine.check(caller('NoVersion', 'velo.shop.Payment'));
+        flowEngine.check(caller('BadName', 'not a flow'));
       },
       (e: unknown) => (e as DeveloperError).code === 'leyyo.flow.engine.invalid-blueprint',
     );
@@ -240,5 +241,65 @@ describe('flows that call flows', () => {
       [(await flowEngine.find(second.id))?.status, visited.at(-1)],
       ['completed', `failed with ${getFqn(RunCancelledError) ?? ''}`],
     );
+  });
+
+  test('[flow-t206] a call without a version runs the latest published version and keeps it for the run', async () => {
+    const newer: BlueprintJson = { ...payment, version: 2 };
+    await flowEngine.activate(newer);
+    const blueprint = order({});
+    const latest: BlueprintJson = {
+      ...blueprint,
+      fqn: 'velo.shop.Latest',
+      nodes: blueprint.nodes.map((n) =>
+        n.id === 'pay' ? { ...n, inputs: { ...n.inputs, flow: 'velo.shop.Payment' } } : n,
+      ),
+    };
+    await flowEngine.checkCalls(latest);
+    const run = await flowEngine.start(latest, { input: { amount: 3 } });
+    assert.deepEqual(
+      [run.status, (await calleeOf(run))?.flow],
+      ['completed', 'velo.shop.Payment@2'],
+    );
+  });
+
+  test('[flow-t207] a manifest carries the flows, the flows they call, their connectors and samples', async () => {
+    const manifest = await flowExports.manifest([order({})], {
+      samples: { 'velo.shop.Order@1': { pay: { ok: { output: {} } } } },
+    });
+    assert.deepEqual(
+      [manifest.flows.map((b) => `${b.fqn}@${String(b.version)}`), manifest.connectors],
+      [
+        ['velo.shop.Order@1', 'velo.shop.Payment@1'],
+        [
+          'leyyo.flow.engine.FlowCall@1',
+          'leyyo.flow.engine.If@1',
+          'leyyo.flow.engine.Wait@1',
+          'velo.shop.Note@1',
+          'velo.shop.Refuse@1',
+        ],
+      ],
+    );
+    assert.deepEqual(Object.keys(manifest.samples ?? {}), ['velo.shop.Order@1']);
+  });
+
+  test('[flow-t208] the preflight names what stops an import; an import keeps the flows', async () => {
+    const manifest = await flowExports.manifest([order({})]);
+    flowEngine.$testReset();
+    assert.deepEqual(await flowExports.preflight(manifest), []);
+    assert.deepEqual(await flowExports.import(manifest), [
+      'velo.shop.Order@1',
+      'velo.shop.Payment@1',
+    ]);
+    const changed = {
+      ...manifest,
+      flows: [{ ...payment, label: { en: 'Changed' } }],
+      connectors: ['velo.shop.Gone@1'],
+    };
+    const problems = await flowExports.preflight(changed);
+    assert.deepEqual(problems.length, 2);
+    assert.match(problems[0] ?? '', /Gone@1 is not attached/);
+    assert.match(problems[1] ?? '', /kept here with other contents/);
+    const refused = await testTool.rejectionOf(flowExports.import(changed));
+    assert.equal((refused as DeveloperError).code, 'leyyo.flow.engine.import-refused');
   });
 });

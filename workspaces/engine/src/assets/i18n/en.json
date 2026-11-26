@@ -25,6 +25,19 @@
     "expired": "Expired",
     "cancelled": "Cancelled"
   },
+  "leyyo.flow.engine.TaskLogKind": {
+    "opened": "Opened",
+    "claimed": "Claimed",
+    "released": "Released",
+    "delegated": "Delegated",
+    "answered": "Answered",
+    "snoozed": "Snoozed",
+    "reminded": "Reminded",
+    "escalated": "Escalated",
+    "done": "Done",
+    "expired": "Expired",
+    "cancelled": "Cancelled"
+  },
   "leyyo.flow.engine.error": {
     "FlowCallDepthError": "The run {{id}} calls flows deeper than {{maxCallDepth}}",
     "RunCancelledError": "The run {{id}} was cancelled",

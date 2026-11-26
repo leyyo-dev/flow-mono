@@ -67,6 +67,10 @@ changes. Otherwise it makes the timeout's move or runs its action, and sends its
 with the save. The application attaches a store of `@leyyo/delayed` (`delayedJobs.use(...)`); every
 process that runs delayed jobs binds the machines.
 
+The job of an isolated record carries the record's isolation values (in its data and its tie) and
+reads and writes the record in them (`entityContext.runIn` of `@leyyo/entity` 2.0.41), since no
+call of the tenant runs a job.
+
 ## Errors
 
 | Class                     | Status | When                                               |
@@ -144,6 +148,11 @@ const kept = await flowBlueprints.find('velo.shop.OnOrder@2'); // { status, blue
 - `BlueprintStatusItems` lists the statuses.
 - `flowBlueprints.saveSamples(ref, samples)` keeps the samples of a version's simulations with it,
   whatever its status; `find` answers them (`samples`).
+- `flowBlueprints.export(refs, { withSamples })` makes the manifest of versions with the flows they
+  call (`flowExports` of `@leyyo/flow-engine`); `flowBlueprints.import(manifest)` checks it first
+  and keeps its flows as drafts, with their samples, leaving a version kept here as it is.
+- The entity store finds the latest published version of a flow (`findLatest`) for a `FlowCall`
+  without a version; drafts and archived versions are skipped.
 - Archived means its triggers stop, so no run starts by itself; the engine knows no status, so
   `flowEngine.start` with an archived (or draft) version still runs it. Refuse that where the
   application starts runs by hand.

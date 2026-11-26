@@ -2,6 +2,8 @@ import { logger } from '@leyyo/core';
 import { timerDelayer, type FlowDelayer } from '@leyyo/flow';
 import { TaskChangedError } from './errors/task-changed.error.ts';
 import { taskBook } from './task-book.ts';
+import { clockCalendar, type TaskCalendar } from './task-calendar.ts';
+import { taskLog } from './task-log.ts';
 import type { FlowTask, TaskAssignees } from './task-types.ts';
 
 const log = logger.named('leyyo.flow.engine.TaskTimers');
@@ -18,6 +20,8 @@ type TaskCallback = (task: FlowTask) => void | Promise<void>;
  * @internal
  */
 class TaskTimers {
+  /** How working time passes for the tasks; wall-clock time by default. */
+  calendar: TaskCalendar = clockCalendar;
   private _delayer: FlowDelayer = timerDelayer((target, at) => this.wake(target, at));
   private readonly _remind: TaskCallback[] = [];
   private readonly _escalate: TaskCallback[] = [];
@@ -38,6 +42,7 @@ class TaskTimers {
     this._delayer = timerDelayer((target, at) => this.wake(target, at));
     this._remind.length = 0;
     this._escalate.length = 0;
+    this.calendar = clockCalendar;
   }
 
   /** Schedules the first reminder and every escalation of a task just opened. */
@@ -45,9 +50,9 @@ class TaskTimers {
     if (task.nextRemindAt !== undefined) {
       await this._delayer.schedule(`${PREFIX}${task.id}:remind`, task.nextRemindAt);
     }
-    const created = Date.parse(task.createdAt);
+    const created = new Date(task.createdAt);
     for (const [index, step] of (task.escalations ?? []).entries()) {
-      const at = new Date(created + step.afterMs).toISOString();
+      const at = this.calendar.add(created, step.afterMs).toISOString();
       await this._delayer.schedule(`${PREFIX}${task.id}:escalate:${String(index)}`, at);
     }
   }
@@ -81,11 +86,13 @@ class TaskTimers {
       }
       // A task without `remindMs` reminds once, when it was snoozed.
       const next =
-        t.remindMs === undefined ? undefined : new Date(Date.parse(at) + t.remindMs).toISOString();
+        t.remindMs === undefined
+          ? undefined
+          : this.calendar.add(new Date(at), t.remindMs).toISOString();
       const isLast = next === undefined || (t.dueAt !== undefined && next >= t.dueAt);
       const rest = this._without(t, 'nextRemindAt');
       return {
-        ...rest,
+        ...taskLog.add(rest, 'reminded'),
         reminded: (t.reminded ?? 0) + 1,
         ...(isLast ? {} : { nextRemindAt: next }),
       };
@@ -105,7 +112,12 @@ class TaskTimers {
       if (step === undefined || (t.escalated ?? 0) > index) {
         return undefined;
       }
-      return { ...t, assignees: this._merge(t.assignees, step.assignees), escalated: index + 1 };
+      return taskLog.add(
+        { ...t, assignees: this._merge(t.assignees, step.assignees), escalated: index + 1 },
+        'escalated',
+        undefined,
+        String(index),
+      );
     });
     if (task !== undefined) {
       await this._call(this._escalate, task);
@@ -124,7 +136,9 @@ class TaskTimers {
         return undefined;
       }
       try {
-        return await taskBook.store.update(changed);
+        const written = await taskBook.store.update(changed);
+        await taskLog.written(task, written);
+        return written;
       } catch (e) {
         if (!(e instanceof TaskChangedError)) {
           throw e;

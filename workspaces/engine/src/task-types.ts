@@ -1,5 +1,7 @@
 import type { FlowDelayer } from '@leyyo/flow';
 import type { JsonSchemaObject, LocalText } from '@leyyo/flow-types';
+import type { TaskCalendar } from './task-calendar.ts';
+import type { TaskLogKind } from './task-log-kind.ts';
 import type { TaskStatus } from './task-status.ts';
 
 /** A button of a task: a port of its node, and what pressing it asks for. */
@@ -77,6 +79,8 @@ export interface FlowTask {
   readonly escalations?: readonly TaskEscalation[];
   /** How many escalations happened. */
   readonly escalated?: number;
+  /** Who did what to it, oldest first. */
+  readonly log?: readonly TaskLogEntry[];
   /** Moves on with every write; a write of another revision fails. */
   readonly revision: number;
 }
@@ -85,6 +89,15 @@ export interface FlowTask {
 export interface TaskEscalation {
   readonly afterMs: number;
   readonly assignees: TaskAssignees;
+}
+
+/** An entry of a task's log: when, what, who, and what else it says (the user delegated to). */
+export interface TaskLogEntry {
+  /** When (ISO 8601, UTC). */
+  readonly at: string;
+  readonly kind: TaskLogKind;
+  readonly user?: string;
+  readonly detail?: string;
 }
 
 /** A page of tasks. */
@@ -177,6 +190,13 @@ export interface FlowTasks {
   wake(target: string, at: string): Promise<void>;
   /** Called with a task when its people are reminded (the application mails them). */
   onRemind(callback: (task: FlowTask) => void | Promise<void>): void;
+  /**
+   * Counts the deadlines, reminders, escalations and snoozes of the tasks opened from now on in
+   * working time (`workdayCalendar(...)`); wall-clock time by default.
+   */
+  useCalendar(calendar: TaskCalendar): void;
+  /** Called with a task and an entry of its log once the change is written: for a history. */
+  onLogged(callback: (task: FlowTask, entry: TaskLogEntry) => void | Promise<void>): void;
   /** Called with a task when an escalation added its assignees. */
   onEscalate(callback: (task: FlowTask) => void | Promise<void>): void;
   /**

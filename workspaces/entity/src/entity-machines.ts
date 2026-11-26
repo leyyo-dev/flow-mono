@@ -3,6 +3,7 @@ import { DeveloperError, Fqn, getFqn, logger, type AnyClass } from '@leyyo/core'
 import { DelayedJob, delayedJobs, type DelayedJobContext } from '@leyyo/delayed';
 import { EntityDelayedJob, recordTies, type TiedJobData } from '@leyyo/delayed-entity';
 import {
+  entityContext,
   repositories,
   type EntityDocument,
   type InsertOptions,
@@ -39,6 +40,8 @@ type TimeoutData = {
   readonly machine: string;
   readonly id: string;
   readonly state: string;
+  /** The isolation values of an isolated record, which the job reads and writes it in. */
+  readonly isolation?: Readonly<Record<string, string>>;
 } & TiedJobData;
 
 /** What a save writes besides the result of the machine. */
@@ -70,7 +73,7 @@ class EntityMachineImpl<
     const doc = await moving.run(true, () =>
       this._repo().insert({ ...input, [this.field]: state }, options),
     );
-    await this._schedule(doc as D, state);
+    await this._schedule(doc as D, state, this._repo().ref(doc).isolation);
     return doc as D;
   }
 
@@ -154,7 +157,7 @@ class EntityMachineImpl<
     const { from, to } = result;
     const isMove = from !== to;
     if (isMove) {
-      await this._schedule({ ...result.doc, id }, to);
+      await this._schedule({ ...result.doc, id }, to, this._repo().ref(current).isolation);
     }
     const { changes, unset } = this._diff(current, result.doc as EntityDocument);
     const events: RecordOutboxEvent[] = [];
@@ -189,7 +192,11 @@ class EntityMachineImpl<
    * Schedules the timeout of `state` for the record. The job of a state the record left is not
    * cancelled: it is skipped when due, as the record moved on; entering the state again replaces it.
    */
-  private async _schedule(doc: D, state: S): Promise<void> {
+  private async _schedule(
+    doc: D,
+    state: S,
+    isolation: Readonly<Record<string, string>> | undefined,
+  ): Promise<void> {
     const due = this.machine.findTimeout(state, doc);
     if (due === undefined) {
       return;
@@ -201,7 +208,14 @@ class EntityMachineImpl<
         machine: this.machine.name,
         id,
         state,
-        records: [recordTies.of(this.entity, id, { field: this.field, values: [state] })],
+        ...(isolation === undefined ? {} : { isolation }),
+        records: [
+          recordTies.of(this.entity, id, {
+            field: this.field,
+            values: [state],
+            ...(isolation === undefined ? {} : { isolation }),
+          }),
+        ],
       },
       // One job per record and state: a new state's job never replaces the current state's, so a
       // move whose write fails keeps the timeout it had (the new job is skipped as moved on).
@@ -300,7 +314,10 @@ class EntityMachinesImpl implements EntityMachines {
         },
       );
     }
-    await bound.fire(data.id, data.state);
+    // An isolated record is read and written in its own isolation: no call carries it to a job.
+    await (data.isolation === undefined
+      ? bound.fire(data.id, data.state)
+      : entityContext.runIn(data.isolation, () => bound.fire(data.id, data.state)));
   }
 
   /** `velo.rental.BikeState` gives `velo.rental.bike-state.moved`. */

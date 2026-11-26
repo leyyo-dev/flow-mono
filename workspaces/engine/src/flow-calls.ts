@@ -64,7 +64,7 @@ class FlowCalls {
       const error = new FlowCallDepthError({ id: run.id, maxCallDepth });
       return { name: this._nameOf(FlowCallDepthError), message: error.message, isDeveloper: false };
     }
-    if ((await host.blueprints().find(call.flow)) === undefined) {
+    if ((await this.resolve(call.flow)) === undefined) {
       return {
         name: this._nameOf(DeveloperError),
         message: `The flow ${call.flow} is not kept; publish it before a flow calls it`,
@@ -77,7 +77,8 @@ class FlowCalls {
   /** Starts the callee once; a step tried again finds the run it started. */
   async start(caller: FlowRun, node: string, call: StepCall): Promise<void> {
     const host = engineHost.get();
-    const blueprint = await host.blueprints().find(call.flow);
+    // The version is pinned here: "the latest published" is read once, when the callee starts.
+    const blueprint = await this.resolve(call.flow);
     if (blueprint === undefined || (await host.runs().find(call.id)) !== undefined) {
       return;
     }
@@ -157,6 +158,18 @@ class FlowCalls {
     return cancelled;
   }
 
+  /**
+   * The blueprint a call names: its version (`fqn@3`), or the latest published one of an FQN
+   * without a version (`BlueprintStore.findLatest`).
+   */
+  async resolve(flow: string): Promise<BlueprintJson | undefined> {
+    const store = engineHost.get().blueprints();
+    if (flow.includes('@')) {
+      return store.find(flow);
+    }
+    return store.findLatest === undefined ? undefined : store.findLatest(flow);
+  }
+
   /** Walks the chain of fixed callees: each kept, none coming back. */
   async check(blueprint: BlueprintJson): Promise<void> {
     await this._walk(blueprint, [`${blueprint.fqn}@${String(blueprint.version)}`]);
@@ -168,16 +181,18 @@ class FlowCalls {
       if (node.connector !== REF || typeof flow !== 'string' || flow.includes('{{')) {
         continue;
       }
-      if (chain.includes(flow)) {
+      // A flow called again in the chain, whatever its version, is a cycle.
+      const fqn = flow.split('@')[0];
+      if (chain.some((ref) => ref.split('@')[0] === fqn)) {
         const problem = `The flows call each other: ${[...chain, flow].join(' -> ')}`;
         throw new DeveloperError('leyyo.flow.engine.call-cycle', problem, { chain: [...chain] });
       }
-      const callee = await engineHost.get().blueprints().find(flow);
+      const callee = await this.resolve(flow);
       if (callee === undefined) {
         const problem = `The flow ${flow}, which ${chain.at(-1) ?? ''} calls, is not kept`;
         throw new DeveloperError('leyyo.flow.engine.unknown-flow', problem, { flow });
       }
-      await this._walk(callee, [...chain, flow]);
+      await this._walk(callee, [...chain, `${callee.fqn}@${String(callee.version)}`]);
     }
   }
 
@@ -200,8 +215,8 @@ class FlowCalls {
     if (typeof flow !== 'string') {
       return 'has no flow';
     }
-    if (!flow.includes('{{') && !/^[^@\s]+@[1-9]\d*$/.test(flow)) {
-      return `names the flow ${flow} without its version (fqn@version)`;
+    if (!flow.includes('{{') && !/^[^@\s]+(@[1-9]\d*)?$/.test(flow)) {
+      return `names the flow ${flow}, which is no fqn or fqn@version`;
     }
     if (mode !== undefined && mode !== 'wait' && mode !== 'start') {
       return 'has a mode other than wait and start';

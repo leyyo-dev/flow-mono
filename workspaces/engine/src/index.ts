@@ -18,9 +18,12 @@ export { RunStepLimitError } from './errors/run-step-limit.error.ts';
 export { StepTimeoutError } from './errors/step-timeout.error.ts';
 export { flowConnectors } from './flow-connectors.ts';
 export { flowEngine } from './flow-engine.ts';
+export { flowExports, type FlowExports } from './flow-exports.ts';
 export { flowTasks } from './flow-tasks.ts';
 export { memoryTaskStore } from './memory-task-store.ts';
 export { TaskStatusItems, type TaskStatus } from './task-status.ts';
+export { TaskLogKindItems, type TaskLogKind } from './task-log-kind.ts';
+export { workdayCalendar, type TaskCalendar, type WorkdayOptions } from './task-calendar.ts';
 export type {
   FlowTask,
   FlowTasks,
@@ -29,6 +32,7 @@ export type {
   TaskAssignees,
   TaskButton,
   TaskEscalation,
+  TaskLogEntry,
   TaskPage,
   TaskStore,
 } from './task-types.ts';

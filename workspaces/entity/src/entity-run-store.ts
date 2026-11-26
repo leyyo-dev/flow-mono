@@ -2,6 +2,7 @@ import { Field } from '@leyyo/core';
 import {
   Entity,
   Filterable,
+  Sortable,
   Repo,
   repositories,
   RevisionConflictError,
@@ -52,6 +53,9 @@ export class FlowBlueprintRecord {
    * a run started by hand still runs it).
    */
   @Field('leyyo.core.PlainText') @Filterable() status!: string;
+  /** The FQN and version of the flow, for "the latest published" of a `FlowCall`. */
+  @Field('leyyo.core.PlainText') @Filterable() fqn!: string;
+  @Field('leyyo.core.Integer') @Filterable() @Sortable() version!: number;
   @Field('unknown') blueprint!: unknown;
   /** The samples of the simulations of the version (`flowBlueprints.saveSamples`). */
   @Field('unknown') samples?: unknown;
@@ -181,13 +185,33 @@ class EntityBlueprintStore implements BlueprintStore {
       return;
     }
     try {
-      await this._repo().insert({ id, status: 'published', blueprint });
+      await this._repo().insert({
+        id,
+        status: 'published',
+        fqn: blueprint.fqn,
+        version: blueprint.version,
+        blueprint,
+      });
     } catch (e) {
       // Another pod saved the same version at the same moment: a published version is the same.
       if (!(e instanceof UniqueConflictError)) {
         throw e;
       }
     }
+  }
+
+  async findLatest(fqn: string): Promise<BlueprintJson | undefined> {
+    const page = await this._repo().list(
+      {
+        where: [
+          { name: 'fqn', op: 'eq', values: [fqn] },
+          { name: 'status', op: 'eq', values: ['published'] },
+        ],
+        orderBy: [{ name: 'version', direction: 'desc' }],
+      } as never,
+      { limit: 1, offset: 0, isConsistent: true },
+    );
+    return page.items[0]?.['blueprint'] as BlueprintJson | undefined;
   }
 
   async find(ref: string): Promise<BlueprintJson | undefined> {

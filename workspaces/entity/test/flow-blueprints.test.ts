@@ -121,4 +121,39 @@ describe('the life of a blueprint', () => {
     );
     assert.ok(missing instanceof RecordNotFoundError);
   });
+
+  test('[flow-t210] the entity store finds the latest published version, not a draft or an archived one', async () => {
+    const store = entityBlueprintStore();
+    const sheet = (version: number): BlueprintJson => ({
+      ...draft('sheet', version),
+      fqn: 'velo.shop.Sheet',
+    });
+    await flowBlueprints.saveDraft(sheet(1));
+    await flowBlueprints.publish('velo.shop.Sheet@1');
+    await flowBlueprints.saveDraft(sheet(2));
+    await flowBlueprints.publish('velo.shop.Sheet@2');
+    await flowBlueprints.saveDraft(sheet(3));
+    assert.equal((await store.findLatest?.('velo.shop.Sheet'))?.version, 2);
+    await flowBlueprints.archive('velo.shop.Sheet@2');
+    assert.equal((await store.findLatest?.('velo.shop.Sheet'))?.version, 1);
+  });
+
+  test('[flow-t211] versions are exported with their samples and imported as drafts', async () => {
+    const book = (version: number): BlueprintJson => ({
+      ...draft('book', version),
+      fqn: 'velo.shop.Book',
+    });
+    await flowBlueprints.saveDraft(book(1));
+    await flowBlueprints.saveSamples('velo.shop.Book@1', { note: { ok: { output: {} } } });
+    const manifest = await flowBlueprints.export(['velo.shop.Book@1'], { withSamples: true });
+    assert.deepEqual(Object.keys(manifest.samples ?? {}), ['velo.shop.Book@1']);
+    const moved: typeof manifest = {
+      ...manifest,
+      flows: [book(7)],
+      samples: { 'velo.shop.Book@7': { note: {} } },
+    };
+    assert.deepEqual(await flowBlueprints.import(moved), ['velo.shop.Book@7']);
+    const imported = await flowBlueprints.find('velo.shop.Book@7');
+    assert.deepEqual([imported?.status, imported?.samples], ['draft', { note: {} }]);
+  });
 });

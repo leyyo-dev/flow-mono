@@ -1,7 +1,8 @@
+import { DeveloperError } from '@leyyo/core';
 import { RecordNotFoundError } from '@leyyo/entity';
-import { flowEngine, type SimulateOptions } from '@leyyo/flow-engine';
+import { flowEngine, flowExports, type SimulateOptions } from '@leyyo/flow-engine';
 import { stateMachines } from '@leyyo/flow-fsm';
-import type { BlueprintJson } from '@leyyo/flow-types';
+import type { BlueprintJson, FlowManifestJson } from '@leyyo/flow-types';
 import { BlueprintStatusItems, type BlueprintStatus } from './blueprint-status.ts';
 import { blueprintRepo, type EntityFlowStorage } from './entity-run-store.ts';
 import { BlueprintPublishedError } from './errors/blueprint-published.error.ts';
@@ -44,6 +45,22 @@ export interface FlowBlueprints {
    * @throws {RecordNotFoundError} for a version that is not kept.
    */
   saveSamples(ref: string, samples: NonNullable<SimulateOptions['samples']>): Promise<void>;
+  /**
+   * The manifest of versions (`flowExports.manifest`): them, the flows they call, their
+   * connectors, and with `withSamples` the samples kept with each.
+   * @throws {RecordNotFoundError} for a version that is not kept.
+   */
+  export(
+    refs: readonly string[],
+    options?: { readonly withSamples?: boolean },
+  ): Promise<FlowManifestJson>;
+  /**
+   * Imports the flows of a manifest as drafts (a person publishes them) with their samples; a
+   * version kept here already is left as it is. Answers the refs.
+   * @throws {DeveloperError} `leyyo.flow.engine.import-refused` with the `problems` of the
+   * preflight; {BlueprintPublishedError} for a version published here with other contents.
+   */
+  import(manifest: FlowManifestJson): Promise<string[]>;
   /** A version and its status, or `undefined`. */
   find(ref: string): Promise<KeptBlueprint | undefined>;
 }
@@ -71,7 +88,13 @@ class FlowBlueprintsImpl implements FlowBlueprints {
     const id = `${blueprint.fqn}@${String(blueprint.version)}`;
     const found = await this._repo().find(id);
     if (found === undefined) {
-      await this._repo().insert({ id, status: 'draft', blueprint });
+      await this._repo().insert({
+        id,
+        status: 'draft',
+        fqn: blueprint.fqn,
+        version: blueprint.version,
+        blueprint,
+      });
       return;
     }
     if (found['status'] !== 'draft') {
@@ -100,6 +123,53 @@ class FlowBlueprintsImpl implements FlowBlueprints {
       { samples: JSON.parse(JSON.stringify(samples)) as unknown },
       { revision: found['_revision'] as number },
     );
+  }
+
+  async export(
+    refs: readonly string[],
+    options: { readonly withSamples?: boolean } = {},
+  ): Promise<FlowManifestJson> {
+    const blueprints: BlueprintJson[] = [];
+    for (const ref of refs) {
+      blueprints.push((await this._get(ref))['blueprint'] as BlueprintJson);
+    }
+    const manifest = await flowExports.manifest(blueprints);
+    if (options.withSamples !== true) {
+      return manifest;
+    }
+    const samples: Record<string, unknown> = {};
+    for (const blueprint of manifest.flows) {
+      const ref = `${blueprint.fqn}@${String(blueprint.version)}`;
+      const kept = await this.find(ref);
+      if (kept?.samples !== undefined) {
+        samples[ref] = kept.samples;
+      }
+    }
+    return { ...manifest, samples };
+  }
+
+  async import(manifest: FlowManifestJson): Promise<string[]> {
+    const problems = await flowExports.preflight(manifest);
+    if (problems.length > 0) {
+      throw new DeveloperError(
+        'leyyo.flow.engine.import-refused',
+        `The flows cannot be imported: ${problems.join('; ')}`,
+        { problems },
+      );
+    }
+    const refs: string[] = [];
+    for (const blueprint of manifest.flows) {
+      const ref = `${blueprint.fqn}@${String(blueprint.version)}`;
+      refs.push(ref);
+      if ((await this.find(ref)) === undefined) {
+        await this.saveDraft(blueprint);
+      }
+      const samples = manifest.samples?.[ref];
+      if (samples !== undefined) {
+        await this.saveSamples(ref, samples as NonNullable<SimulateOptions['samples']>);
+      }
+    }
+    return refs;
   }
 
   async find(ref: string): Promise<KeptBlueprint | undefined> {

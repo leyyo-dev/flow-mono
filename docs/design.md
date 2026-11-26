@@ -95,7 +95,10 @@ scheduling in `@leyyo/flow-entity` (section 3.1).
 - A timeout is one delayed job per record and state (`flow-timeout:{machine}:{id}:{state}`; entering the state again replaces it), tied to the record with `recordTies` on the state field. It is scheduled before the move is written; if the write fails, the record keeps its current state's job, and the new one is skipped as moved on (found by the site session, 2026-11-26: one shared key per record lost the current timeout on a failed move). A
   record created in a state with a timeout gets its job after the insert.
 - A timeout whose move's guard says no changes nothing and is logged.
-- Not yet: records of an isolated entity (the tie needs the isolation values).
+- Records of an isolated entity (flow-67, 2026-11-26): the timeout's job carries the record's
+  isolation values (from `repo.ref`), its tie names them, and the job moves the record inside
+  `entityContext.runIn` of `@leyyo/entity` 2.0.41 (entity-562), since a job has no call of the
+  tenant.
 
 ## 4. The flow engine (analysis of the draft, 2026-11-25)
 
@@ -327,8 +330,16 @@ on another pod through the queue) always finds it. The callee's outputs, by node
 output. `flowEngine.checkCalls` refuses cycles and missing callees (`flowBlueprints.publish` of
 `@leyyo/flow-entity` runs it); `maxCallDepth` (20) stops what a reference hides;
 `flowEngine.cancel` and a failure cancel the runs a run waits for (the status `cancelled`, new).
-Left: "the latest published" version resolved at the start, and the called flows in the manifest
-of an export and the preflight of an import.
+Grown the same day (flow-38): a `FlowCall` that names a flow without its version (`velo.shop.Payment`)
+runs the latest published version, read once when the callee starts and pinned for its run
+(`BlueprintStore.findLatest`; the entity store keeps the `fqn` and `version` of each record and
+skips drafts and archived versions). A cycle is found by FQN, whatever the versions.
+`flowExports.manifest(blueprints, { samples? })` carries the flows, every flow they call, their
+connectors and the samples; `flowExports.preflight(manifest)` names what stops an import (a
+connector not attached, a flow not valid, a callee neither carried nor kept, a version kept here
+with other contents); `flowExports.import` keeps the flows. `flowBlueprints.export(refs, {
+withSamples })` and `flowBlueprints.import(manifest)` of `@leyyo/flow-entity` do the same on
+entities, importing as drafts with their samples (flow-41).
 
 ### 4.3 Human tasks (the user, 2026-11-25)
 
@@ -381,7 +392,12 @@ way. Grown the same day (flow-39): `remindMs` reminds the people of a task until
 (`flowTasks.useDelayer`; timers by default, delayed jobs in production; the targets are
 `task:{id}:remind` and `task:{id}:escalate:{n}`), and `flowEngine.checkPublishing` refuses a
 button of a task that leads nowhere (`isEveryPortConnected` of a connector; `flowBlueprints.publish`
-runs it). Left: a business calendar for the deadlines and who did what in the history.
+runs it). The rest grown the same day: `flowTasks.useCalendar(workdayCalendar({ startHour,
+endHour, utcOffsetMinutes, holidays }))` counts deadlines, reminders, escalations and snoozes in
+working time (the wait of a deadline is the wall-clock time to it), and every change of a task
+adds an entry to its `log` (`opened`, `claimed`, `released`, `delegated`, `answered`, `snoozed`,
+`reminded`, `escalated`, `done`, `expired`, `cancelled`, with the user and a detail), handed to
+`flowTasks.onLogged` once written, for the application's history.
 
 **Port kinds.** Every port has a kind, a literal like a log level; a user interface colours it by
 its kind, so red means the same in every flow. leyyo carries the kind and draws nothing; a port may

@@ -153,7 +153,7 @@ change of the field with `StateChangeDeniedError` (409).
 - The other services hear every move (`velo.rental.bike-state.moved`) exactly when it is saved.
 - Two pods moving the same bike: the second write fails with `RevisionConflictError`.
 
-**flow-u66** flow-t60, flow-t61, flow-t62, flow-t63, flow-t64, flow-t65, flow-t82
+**flow-u66** flow-t60, flow-t61, flow-t62, flow-t63, flow-t64, flow-t65, flow-t82, flow-t205
 
 ## Connectors the application attaches (2026-11-26)
 
@@ -475,6 +475,35 @@ publishes the end.
 Temporal.
 
 **flow-u178** flow-t174, flow-t175, flow-t176, flow-t177, flow-t186, flow-t187, flow-t188, flow-t189, flow-t190, flow-t191, flow-t192
+
+## Flows that move between environments: export, preflight, import (2026-11-26)
+
+**Situation.** The order flow is built and tried on staging and must reach production with the
+payment flow it calls, without a connector missing there and without changing a version that
+production already runs; the payment flow is published again every month, and the order flow
+should always call its latest version.
+
+**What Leyyo offers.** A `FlowCall` without a version runs the latest published version, pinned
+for each run. `flowExports.manifest` (and `flowBlueprints.export(refs, { withSamples })`) carries
+the flows, the flows they call, their connectors and samples; `preflight` names what stops the
+import; `import` keeps them (as drafts on entities, for a person to publish).
+
+**What it brings.** Flows promoted like code, checked before they land.
+
+**flow-u209** flow-t206, flow-t207, flow-t208, flow-t210, flow-t211
+
+## Deadlines in working hours, and who did what (2026-11-26)
+
+**Situation.** An approval is due in two working days, not over the weekend, and the audit asks who
+claimed, delegated and approved each claim.
+
+**What Leyyo offers.** `flowTasks.useCalendar(workdayCalendar(...))` counts deadlines, reminders,
+escalations and snoozes in working hours with holidays; every change of a task is in its `log`
+and goes to `flowTasks.onLogged` for the history.
+
+**What it brings.** Fair deadlines and an audit trail of every task, written once.
+
+**flow-u214** flow-t212, flow-t213
 
 ## Names an editor makes, outcomes a dashboard counts (2026-11-26)
 

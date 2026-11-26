@@ -212,8 +212,9 @@ await flowEngine.checkCalls(blueprint); // before publishing: callees kept, no c
 await flowEngine.cancel(runId); // the run and the runs it waits for
 ```
 
-- The callee is named with its version (`fqn@version`, or a reference); a blueprint whose
-  `FlowCall` has no version is refused by `flowEngine.check`. The callee must be kept in the
+- The callee is named with its version (`fqn@version`), without one (`fqn`: the latest published
+  version, read when the callee starts and pinned for its run; the blueprint store needs
+  `findLatest`), or by a reference. The callee must be kept in the
   blueprint store (published) before a flow calls it.
 - `wait`: the caller's node waits; the callee's outputs (by node id) come through `default`, its
   failure or cancellation through `error` (`{ error }`), or the caller fails when the node has no
@@ -229,6 +230,22 @@ await flowEngine.cancel(runId); // the run and the runs it waits for
 - `flowEngine.cancel(runId)` ends a running or waiting run as `cancelled`, then the runs it waits
   for; a caller waiting for a cancelled run goes on by `error` with `RunCancelledError`. A failed
   run cancels the runs it waits for too.
+
+## Export and import
+
+```ts
+import { flowExports } from '@leyyo/flow-engine';
+
+const manifest = await flowExports.manifest([order], { samples }); // + the flows it calls
+const problems = await flowExports.preflight(manifest); // [] when it can be imported here
+await flowExports.import(manifest); // keeps the flows; `import-refused` with the problems
+```
+
+- A manifest (`FlowManifestJson` of `@leyyo/flow-types`) carries the flows, every flow they call
+  (fixed callees, the latest published version for a name without one), the connectors they all
+  name, and the samples when given.
+- The preflight names a connector that is not attached, a flow that is not valid, a callee neither
+  carried nor kept here, and a version kept here with other contents.
 
 ## Tables
 
@@ -302,6 +319,12 @@ await flowTasks.cancel(taskId); // the run goes on by `cancelled`
   this process by default), whose wake calls `flowTasks.wake(target, at)`.
 - `flowEngine.checkPublishing(blueprint)` (what `flowBlueprints.publish` runs) refuses a button of
   a task that leads nowhere: `leyyo.flow.engine.unconnected-port`.
+- `flowTasks.useCalendar(workdayCalendar({ startHour: 9, endHour: 18, utcOffsetMinutes: 180,
+holidays: ['2026-10-29'] }))` counts deadlines, reminders, escalations and snoozes in working
+  time; wall-clock time without it.
+- Every change of a task adds an entry to its `log` (`{ at, kind, user?, detail? }`;
+  `TaskLogKindItems`), handed to `flowTasks.onLogged((task, entry) => history.write(...))` once
+  written.
 - Who may answer (`flowTasks.mayAnswer`): an assignee by user, role or group, but never the
   requester, nobody while another one holds the claim, and not one who handed the task off with
   `delegate` (`handedOff`), by role or group either. The inbox lists only those tasks.

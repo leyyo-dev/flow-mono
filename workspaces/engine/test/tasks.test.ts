@@ -6,11 +6,13 @@ import {
   flowConnectors,
   flowEngine,
   flowTasks,
+  workdayCalendar,
   TaskAnsweredError,
   TaskClosedError,
   TaskNotAssignedError,
   TaskRequesterError,
   type FlowRun,
+  type TaskLogEntry,
 } from '@leyyo/flow-engine';
 import type { BlueprintJson, EdgeJson, NodeJson } from '@leyyo/flow-types';
 
@@ -331,5 +333,55 @@ describe('human tasks', () => {
     await flowTasks.wake(`task:${id}:remind`, snoozed.nextRemindAt ?? '');
     const after = await flowTasks.find(id);
     assert.deepEqual([reminded, after?.reminded, after?.nextRemindAt], [[id], 1, undefined]);
+  });
+
+  test('[flow-t212] a workday calendar counts working hours, skipping nights, weekends and holidays', () => {
+    const calendar = workdayCalendar({
+      startHour: 9,
+      endHour: 18,
+      utcOffsetMinutes: 180,
+      holidays: ['2026-10-29'],
+    });
+    const at = (iso: string, hours: number): string =>
+      calendar.add(new Date(iso), hours * 3_600_000).toISOString();
+    // Friday 2026-10-23, 17:00 in Istanbul (14:00 UTC): 1 hour today, 1 hour on Monday.
+    assert.equal(at('2026-10-23T14:00:00.000Z', 2), '2026-10-26T07:00:00.000Z');
+    // Wednesday 2026-10-28, 08:00 local: the day starts at 09:00; 9 hours fill it.
+    assert.equal(at('2026-10-28T05:00:00.000Z', 9), '2026-10-28T15:00:00.000Z');
+    // One more hour skips the holiday on Thursday: Friday 10:00 local.
+    assert.equal(at('2026-10-28T05:00:00.000Z', 10), '2026-10-30T07:00:00.000Z');
+  });
+
+  test('[flow-t213] a task logs who did what and hands each entry to the application', async () => {
+    flowTasks.useDelayer({ schedule: () => Promise.resolve() });
+    const entries: TaskLogEntry[] = [];
+    flowTasks.onLogged((_task, entry) => {
+      entries.push(entry);
+    });
+    const run = await flowEngine.start(approval(), { input: claim });
+    const id = taskOf(run);
+    await flowTasks.claim(id, { user: 'mert' });
+    await flowTasks.release(id, { user: 'mert' });
+    await flowTasks.delegate(id, { user: 'mert' }, 'selin');
+    await flowTasks.snooze(id, { user: 'selin' }, DAY);
+    await flowTasks.complete(id, { user: 'selin' }, 'approve');
+    const kinds = (await flowTasks.find(id))?.log?.map((e) => [
+      e.kind,
+      e.user ?? '',
+      e.detail ?? '',
+    ]);
+    assert.deepEqual(kinds, [
+      ['opened', '', ''],
+      ['claimed', 'mert', ''],
+      ['released', 'mert', ''],
+      ['delegated', 'mert', 'selin'],
+      ['snoozed', 'selin', ''],
+      ['answered', 'selin', 'approve'],
+      ['done', '', 'approve'],
+    ]);
+    assert.deepEqual(
+      entries.map((e) => e.kind),
+      ['claimed', 'released', 'delegated', 'snoozed', 'answered', 'done'],
+    );
   });
 });

@@ -12,12 +12,14 @@ import { memoryTaskStore } from './memory-task-store.ts';
 import { taskBook } from './task-book.ts';
 import { taskRights } from './task-rights.ts';
 import { taskTimers } from './task-timers.ts';
-import type { TaskStatus } from './task-status.ts';
+import { taskLog } from './task-log.ts';
+import type { TaskCalendar } from './task-calendar.ts';
 import type {
   FlowTask,
   FlowTasks,
   TaskActor,
   TaskAnswer,
+  TaskLogEntry,
   TaskPage,
   TaskStore,
 } from './task-types.ts';
@@ -81,9 +83,15 @@ class FlowTasksImpl implements FlowTasks {
       answer = { user: actor.user, button, data, at: new Date().toISOString() };
       const answers = [...task.answers, answer];
       port = this._decide(task, answer, answers);
+      const answered = taskLog.add({ ...task, answers }, 'answered', actor.user, button);
       return port === undefined
-        ? { ...task, answers }
-        : { ...task, answers, status: 'done', result: port, closedAt: answer.at };
+        ? answered
+        : taskLog.add(
+            { ...answered, status: 'done', result: port, closedAt: answer.at },
+            'done',
+            undefined,
+            port,
+          );
     });
     if (port !== undefined && answer !== undefined) {
       await engineHost.answer(
@@ -99,14 +107,16 @@ class FlowTasksImpl implements FlowTasks {
   claim(id: string, actor: TaskActor): Promise<FlowTask> {
     return this._change(id, (task) => {
       this._mayAct(task, actor);
-      return Promise.resolve({ ...task, claimedBy: actor.user });
+      return Promise.resolve(
+        taskLog.add({ ...task, claimedBy: actor.user }, 'claimed', actor.user),
+      );
     });
   }
 
   release(id: string, actor: TaskActor): Promise<FlowTask> {
     return this._change(id, (task) => {
       this._mayAct(task, actor);
-      return Promise.resolve(this._unclaimed(task));
+      return Promise.resolve(taskLog.add(this._unclaimed(task), 'released', actor.user));
     });
   }
 
@@ -114,11 +124,12 @@ class FlowTasksImpl implements FlowTasks {
     return this._change(id, (task) => {
       this._mayAct(task, actor);
       const users = (task.assignees.users ?? []).filter((u) => u !== actor.user);
-      return Promise.resolve({
+      const handed: FlowTask = {
         ...this._unclaimed(task),
         assignees: { ...task.assignees, users: [...users, to] },
         handedOff: [...(task.handedOff ?? []).filter((u) => u !== to), actor.user],
-      });
+      };
+      return Promise.resolve(taskLog.add(handed, 'delegated', actor.user, to));
     });
   }
 
@@ -137,6 +148,14 @@ class FlowTasksImpl implements FlowTasks {
 
   useDelayer(delayer: FlowDelayer): void {
     taskTimers.use(delayer);
+  }
+
+  useCalendar(calendar: TaskCalendar): void {
+    taskTimers.calendar = calendar;
+  }
+
+  onLogged(callback: (task: FlowTask, entry: TaskLogEntry) => void | Promise<void>): void {
+    taskLog.on(callback);
   }
 
   wake(target: string, at: string): Promise<void> {
@@ -168,12 +187,18 @@ class FlowTasksImpl implements FlowTasks {
       throw new TaskClosedError({ id, status: task.status });
     }
     this._mayAct(task, actor);
-    return taskTimers.snooze(task, new Date(Date.now() + delayMs).toISOString());
+    const snoozed = await taskTimers.snooze(
+      taskLog.add(task, 'snoozed', actor.user),
+      taskTimers.calendar.add(new Date(), delayMs).toISOString(),
+    );
+    await taskLog.written(task, snoozed);
+    return snoozed;
   }
 
   $testReset(): void {
     taskBook.store = memoryTaskStore();
     taskTimers.$testReset();
+    taskLog.$testReset();
   }
 
   /** The task without its claim. */
@@ -191,9 +216,9 @@ class FlowTasksImpl implements FlowTasks {
     }
   }
 
-  private _closed(task: FlowTask, status: TaskStatus): FlowTask {
+  private _closed(task: FlowTask, status: 'expired' | 'cancelled'): FlowTask {
     const result = status === 'expired' ? 'timeout' : 'cancelled';
-    return { ...task, status, result, closedAt: new Date().toISOString() };
+    return taskLog.add({ ...task, status, result, closedAt: new Date().toISOString() }, status);
   }
 
   /** Reads the open task, changes it and writes it; another write first means another try. */
@@ -210,7 +235,9 @@ class FlowTasksImpl implements FlowTasks {
         throw new TaskClosedError({ id, status: task.status });
       }
       try {
-        return await taskBook.store.update(await next(task));
+        const written = await taskBook.store.update(await next(task));
+        await taskLog.written(task, written);
+        return written;
       } catch (e) {
         if (!(e instanceof TaskChangedError) || attempt >= TRIES) {
           throw e;
