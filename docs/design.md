@@ -217,13 +217,12 @@ The first runner, built on 2026-11-26 (`flowEngine.check`, `start`, `find`, `use
 
 Logic nodes and node ports, built on 2026-11-26 (the user chose ports per node): a connector with
 `dynamicPorts` lets each node give its own ports (`NodeJson.ports`: the branches of an `If`, the
-cases of a `Switch`, later the buttons of a task); the blueprint check refuses them elsewhere. A
+cases of a `Switch`, the buttons of a task); the blueprint check refuses them elsewhere. A
 step gets its node (`id`, its ports, its `state`, the node it came `from`, how many edges enter it)
 and may answer `state` (kept in the run's `states`) and `isHeld` (no edge this time). `If`,
 `Switch` and `Merge` are built-in connectors of the namespace `leyyo.flow.engine`, attached when the
-package loads; a test reset keeps them. Conditions use the operators of `pag`. Not yet: `Merge`
-`any` does not stop the late branches; foreach and while are next. `Delay` and `Wait` are built
-(2026-11-26).
+package loads; a test reset keeps them. Conditions use the operators of `pag`. `Merge` `any`
+stops the late branches, `Foreach`, `While`, `Delay` and `Wait` are built (2026-11-26).
 
 Shared code goes into `@leyyo/flow` (the user, 2026-11-26), not into one package that the others
 copy: the recovery host (`FlowHost`, one loop for every kind of run, `FlowSettings.intervalMs`),
@@ -453,7 +452,8 @@ port the node lacks, a side effect without a sample, an unanswered wait). Grown 
 a negative or error port, or fails; a `FlowCall` without a sample runs its callee's simulation
 with the callee's own samples (`callees`, kept in the trace as `callee`); a step that changes its
 node's state shows it (`state`); `flowBlueprints.saveSamples` of `@leyyo/flow-entity` keeps the
-samples with a version. Left: an export that takes the samples when asked.
+samples with a version, and `flowBlueprints.export(refs, { withSamples })` takes them into the
+manifest (flow-38).
 
 ### 4.5 Transforming values (the user, 2026-11-25)
 
@@ -699,6 +699,9 @@ nothing, so only the steps before are undone; a reply that never comes (`timeout
 step too, as its command may have run. A reply faster than the write of the wait is kept
 (`SagaEarlyReply` in `{collection}_replies`) and taken by the run right after it saves the wait;
 `sagas.reply` keeps it and signals again, so a run that saved its wait in between gets it at once.
+The kept reply is dropped only after the run's write (a write that fails loses nothing), the
+run's `waitKey` and `waitUntil` are cleared as on every end of a wait, and the recovery drops kept
+replies no run took within `SagaSettings.replyKeepMs` (7 days).
 On Temporal a reply no run waits for yet (the visibility lags) throws `ReplyNotTakenError` (503),
 so the reply queue tries it again (found by the site session, 2026-11-26).
 

@@ -109,11 +109,17 @@ class TaskTimers {
   private async _escalateAt(id: string, index: number): Promise<void> {
     const task = await this._change(id, (t) => {
       const step = t.escalations?.[index];
-      if (step === undefined || (t.escalated ?? 0) > index) {
+      const done = t.escalatedSteps ?? [];
+      if (step === undefined || done.includes(index)) {
         return undefined;
       }
       return taskLog.add(
-        { ...t, assignees: this._merge(t.assignees, step.assignees), escalated: index + 1 },
+        {
+          ...t,
+          assignees: this._merge(t.assignees, step.assignees),
+          escalated: done.length + 1,
+          escalatedSteps: [...done, index],
+        },
         'escalated',
         undefined,
         String(index),

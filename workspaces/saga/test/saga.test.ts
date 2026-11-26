@@ -968,9 +968,26 @@ describe('replies of queued commands', () => {
       assert.equal(await sagas.reply({ jobId: 'pay-q4', result: 'payment-early' }), 0);
       const run = await saga.start({ orderId: 'q4', amount: 10 }, { id: 'queued-4' });
       assert.deepEqual([run.status, run.results['charge']], ['completed', 'payment-early']);
+      assert.equal(run.waitKey, undefined);
       // The kept reply is taken once: a later run with the same job id waits again.
       const again = await saga.start({ orderId: 'q4', amount: 10 }, { id: 'queued-5' });
       assert.equal(again.status, 'waiting');
+    });
+  });
+
+  test('[saga-t54] a kept reply no run takes is dropped by the recovery after replyKeepMs', async () => {
+    const saga = definePayQueued();
+    await withHandlers(async () => {
+      assert.equal(await sagas.reply({ jobId: 'job-nobody', result: 1 }), 0);
+      const kept = async (): Promise<number> =>
+        (
+          await entityStores.get().collection('saga_runs_replies').find({ isConsistent: true })
+        ).filter((r) => r.key.includes('job-nobody')).length;
+      assert.equal(await kept(), 1);
+      await sagas.recover(new Date(Date.now() + 86_400_000));
+      assert.equal(await kept(), 1);
+      await sagas.recover(new Date(Date.now() + 8 * 86_400_000));
+      assert.deepEqual([await kept(), saga.fqn], [0, 'velo.sales.PayQueued']);
     });
   });
 

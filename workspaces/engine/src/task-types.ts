@@ -79,6 +79,8 @@ export interface FlowTask {
   readonly escalations?: readonly TaskEscalation[];
   /** How many escalations happened. */
   readonly escalated?: number;
+  /** Which escalations happened, by their index: one whose wake came late still comes. */
+  readonly escalatedSteps?: readonly number[];
   /** Who did what to it, oldest first. */
   readonly log?: readonly TaskLogEntry[];
   /** Moves on with every write; a write of another revision fails. */

@@ -177,6 +177,8 @@ class EntityRunStore implements RunStore {
 
 /** The blueprints of the engine on entities; a published version is kept as it was saved first. */
 class EntityBlueprintStore implements BlueprintStore {
+  private _isBackfilled = false;
+
   constructor(private readonly _storage: EntityFlowStorage) {}
 
   async save(blueprint: BlueprintJson): Promise<void> {
@@ -201,6 +203,7 @@ class EntityBlueprintStore implements BlueprintStore {
   }
 
   async findLatest(fqn: string): Promise<BlueprintJson | undefined> {
+    await this._backfill();
     const page = await this._repo().list(
       {
         where: [
@@ -217,6 +220,39 @@ class EntityBlueprintStore implements BlueprintStore {
   async find(ref: string): Promise<BlueprintJson | undefined> {
     const doc = await this._repo().find(ref);
     return doc === undefined ? undefined : (doc['blueprint'] as BlueprintJson);
+  }
+
+  /**
+   * Gives the records kept before 0.1.10 (no `fqn`, `version`, maybe no `status`) the fields
+   * `findLatest` reads, once per process: a version saved then was published.
+   */
+  private async _backfill(): Promise<void> {
+    if (this._isBackfilled) {
+      return;
+    }
+    for (;;) {
+      const page = await this._repo().list({ where: [{ name: 'fqn', op: 'undefined' }] } as never, {
+        limit: PAGE,
+        offset: 0,
+        isConsistent: true,
+      });
+      for (const doc of page.items) {
+        const blueprint = doc['blueprint'] as BlueprintJson;
+        await this._repo().update(
+          doc['id'] as string,
+          {
+            fqn: blueprint.fqn,
+            version: blueprint.version,
+            ...(doc['status'] === undefined ? { status: 'published' } : {}),
+          },
+          { revision: doc['_revision'] as number },
+        );
+      }
+      if (page.items.length < PAGE) {
+        break;
+      }
+    }
+    this._isBackfilled = true;
   }
 
   private _repo(): Repo {

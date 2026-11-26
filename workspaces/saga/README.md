@@ -178,7 +178,9 @@ cqrsQueueReplies('payments.replies', (reply) => sagas.reply(reply));
   command may have run.
 - A reply that comes before its run saved the wait (a worker faster than the write after the send)
   is kept in `{collection}_replies` (`SagaEarlyReply`, by job id) and taken by the run when it
-  waits; `sagas.reply` answers 0 then.
+  waits (dropped only once the run's write is done); `sagas.reply` answers 0 then. A kept reply no
+  run takes within `SagaSettings.replyKeepMs` (7 days) is dropped by the recovery. `SagaHost`
+  makes its repository at bootstrap with the runs'.
 
 ## Failed runs
 

@@ -161,9 +161,11 @@ class FlowBlueprintsImpl implements FlowBlueprints {
     for (const blueprint of manifest.flows) {
       const ref = `${blueprint.fqn}@${String(blueprint.version)}`;
       refs.push(ref);
-      if ((await this.find(ref)) === undefined) {
-        await this.saveDraft(blueprint);
+      // A version kept here is left as it is, its samples too.
+      if ((await this.find(ref)) !== undefined) {
+        continue;
       }
+      await this.saveDraft(blueprint);
       const samples = manifest.samples?.[ref];
       if (samples !== undefined) {
         await this.saveSamples(ref, samples as NonNullable<SimulateOptions['samples']>);

@@ -219,9 +219,21 @@ class EntityMachineImpl<
       },
       // One job per record and state: a new state's job never replaces the current state's, so a
       // move whose write fails keeps the timeout it had (the new job is skipped as moved on).
-      key: `flow-timeout:${this.machine.name}:${id}:${state}`,
+      // The isolation is part of the key: two tenants may hold a record with the same id.
+      key: `flow-timeout:${this.machine.name}:${id}:${state}${this._keyOf(isolation)}`,
       onExists: 'replace',
     });
+  }
+
+  /** The isolation values in a job key, `@tenant=velo,region=eu`; empty for a global entity. */
+  private _keyOf(isolation: Readonly<Record<string, string>> | undefined): string {
+    if (isolation === undefined) {
+      return '';
+    }
+    const parts = Object.entries(isolation)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, value]) => `${name}=${value}`);
+    return `@${parts.join(',')}`;
   }
 
   /** The top-level fields the machine changed or removed; `_` fields are the store's. */

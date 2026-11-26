@@ -1,5 +1,5 @@
 import { Field } from '@leyyo/core';
-import { Entity, Repo, repositories, UniqueConflictError } from '@leyyo/entity';
+import { Entity, Filterable, Repo, repositories, UniqueConflictError } from '@leyyo/entity';
 import { FQN } from './namespace.ts';
 import { runStore } from './run-store.ts';
 import type { SagaRunRecord } from './saga-run.ts';
@@ -16,6 +16,8 @@ export const REPLY_EVENT = 'leyyo.cqrs.reply';
 export class SagaEarlyReply {
   @Field('leyyo.core.PlainText') id!: string;
   @Field('unknown') reply!: unknown;
+  /** When it was kept (ISO 8601); a reply no run took within `SagaSettings.replyKeepMs` is dropped. */
+  @Field('leyyo.core.PlainText') @Filterable() keptAt!: string;
 }
 
 class EarlyReplyRepo extends Repo<SagaEarlyReply> {
@@ -62,7 +64,11 @@ class SagaReplies {
   /** Keeps a reply nobody waits for yet. */
   async keep(reply: SagaReply): Promise<void> {
     try {
-      await this._repo().insert({ id: reply.jobId, reply: JSON.parse(JSON.stringify(reply)) });
+      await this._repo().insert({
+        id: reply.jobId,
+        reply: JSON.parse(JSON.stringify(reply)),
+        keptAt: new Date().toISOString(),
+      });
     } catch (e) {
       // The same reply delivered twice: one is kept.
       if (!(e instanceof UniqueConflictError)) {
@@ -71,14 +77,37 @@ class SagaReplies {
     }
   }
 
-  /** Takes the kept reply of a job, removing it; `undefined` when none came early. */
-  async take(jobId: string): Promise<SagaReply | undefined> {
+  /** The kept reply of a job; `undefined` when none came early. */
+  async find(jobId: string): Promise<SagaReply | undefined> {
     const found = await this._repo().find(jobId);
-    if (found === undefined) {
-      return undefined;
+    return found === undefined ? undefined : (found['reply'] as SagaReply);
+  }
+
+  /** Drops the kept reply of a job, once its run took it. */
+  async drop(jobId: string): Promise<void> {
+    if ((await this._repo().find(jobId)) !== undefined) {
+      await this._repo().remove(jobId);
     }
-    await this._repo().remove(jobId);
-    return found['reply'] as SagaReply;
+  }
+
+  /**
+   * Drops the replies kept before `before` (ISO 8601) that no run took: replies of jobs no saga
+   * waits for. Answers how many; at most `limit` a round.
+   */
+  async expire(before: string, limit: number): Promise<number> {
+    const { items } = await this._repo().list(
+      { where: [{ name: 'keptAt', op: 'lt', values: [before] }] } as never,
+      { limit, offset: 0, isConsistent: true },
+    );
+    for (const item of items) {
+      await this._repo().remove(item['id'] as string);
+    }
+    return items.length;
+  }
+
+  /** Makes the repository at bootstrap, so the schema plans its collection. */
+  prepare(): void {
+    this._repo();
   }
 
   private _repo(): Repo {

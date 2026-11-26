@@ -323,9 +323,15 @@ describe('human tasks', () => {
       { input: claim },
     );
     const id = taskOf(run);
-    await flowTasks.wake(`task:${id}:escalate:0`, new Date(Date.now() + DAY).toISOString());
+    // A late delayer may wake the later escalation first: the earlier one still comes.
     await flowTasks.wake(`task:${id}:escalate:1`, new Date(Date.now() + 2 * DAY).toISOString());
-    assert.deepEqual((await flowTasks.find(id))?.assignees.users, ['mert', 'boss', 'ceo']);
+    await flowTasks.wake(`task:${id}:escalate:0`, new Date(Date.now() + DAY).toISOString());
+    await flowTasks.wake(`task:${id}:escalate:0`, new Date(Date.now() + DAY).toISOString());
+    const escalated = await flowTasks.find(id);
+    assert.deepEqual(
+      [escalated?.assignees.users, escalated?.escalated, escalated?.escalatedSteps],
+      [['mert', 'ceo', 'boss'], 2, [1, 0]],
+    );
     const wrong = await testTool.rejectionOf(flowTasks.snooze(id, { user: 'mert' }, Number.NaN));
     assert.ok(wrong instanceof ValidationError);
     const snoozed = await flowTasks.snooze(id, { user: 'mert' }, DAY);
@@ -381,7 +387,7 @@ describe('human tasks', () => {
     ]);
     assert.deepEqual(
       entries.map((e) => e.kind),
-      ['claimed', 'released', 'delegated', 'snoozed', 'answered', 'done'],
+      ['opened', 'claimed', 'released', 'delegated', 'snoozed', 'answered', 'done'],
     );
   });
 });

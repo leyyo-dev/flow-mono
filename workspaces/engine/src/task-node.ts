@@ -87,7 +87,9 @@ class TaskNode {
       ...this._timersOf(input, now),
       revision: 1,
     };
-    if (await taskBook.open(taskLog.add(task, 'opened'))) {
+    const opened = taskLog.add(task, 'opened');
+    if (await taskBook.open(opened)) {
+      await taskLog.written(undefined, opened);
       await taskTimers.plan(task);
     }
     return {

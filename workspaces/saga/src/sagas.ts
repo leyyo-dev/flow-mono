@@ -216,7 +216,7 @@ class SagasImpl implements Sagas {
     await sagaReplies.keep(reply);
     const late = await this._waits.signal(REPLY_EVENT, reply.jobId, reply);
     if (late > 0) {
-      await sagaReplies.take(reply.jobId);
+      await sagaReplies.drop(reply.jobId);
     }
     return late;
   }
@@ -349,6 +349,8 @@ class SagasImpl implements Sagas {
         });
       }
     }
+    const keepMs = Math.max(1, settings.get(SagaSettings).replyKeepMs);
+    await sagaReplies.expire(new Date(now.getTime() - keepMs).toISOString(), batchSize);
     return count + (await this._waits.recover(now));
   }
 

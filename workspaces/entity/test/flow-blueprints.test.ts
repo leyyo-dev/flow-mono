@@ -2,9 +2,14 @@ import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { defineNamespace } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
-import { entityContext, RecordNotFoundError } from '@leyyo/entity';
+import { entityContext, RecordNotFoundError, repositories } from '@leyyo/entity';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
-import { BlueprintPublishedError, entityBlueprintStore, flowBlueprints } from '@leyyo/flow-entity';
+import {
+  BlueprintPublishedError,
+  entityBlueprintStore,
+  FlowBlueprintRecord,
+  flowBlueprints,
+} from '@leyyo/flow-entity';
 import { flowConnectors, flowEngine, FlowTriggerHost } from '@leyyo/flow-engine';
 import { TransitionNotAllowedError } from '@leyyo/flow-fsm';
 import type { BlueprintJson } from '@leyyo/flow-types';
@@ -155,5 +160,22 @@ describe('the life of a blueprint', () => {
     assert.deepEqual(await flowBlueprints.import(moved), ['velo.shop.Book@7']);
     const imported = await flowBlueprints.find('velo.shop.Book@7');
     assert.deepEqual([imported?.status, imported?.samples], ['draft', { note: {} }]);
+    // A version kept here is left as it is: a second import does not replace its samples.
+    await flowBlueprints.import({
+      ...moved,
+      samples: { 'velo.shop.Book@7': { note: { other: {} } } },
+    });
+    assert.deepEqual((await flowBlueprints.find('velo.shop.Book@7'))?.samples, { note: {} });
+  });
+
+  test('[flow-t215] a version kept before 0.1.10 (no fqn, version or status) is found as the latest published', async () => {
+    const store = entityBlueprintStore();
+    // The record as 0.1.9 wrote it: only the id and the blueprint.
+    const old: BlueprintJson = { ...draft('old', 4), fqn: 'velo.shop.Legacy' };
+    const repo = repositories.find(FlowBlueprintRecord);
+    assert.ok(repo !== undefined);
+    await repo.insert({ id: 'velo.shop.Legacy@4', blueprint: old });
+    assert.equal((await store.findLatest?.('velo.shop.Legacy'))?.version, 4);
+    assert.equal((await flowBlueprints.find('velo.shop.Legacy@4'))?.status, 'published');
   });
 });

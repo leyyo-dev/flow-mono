@@ -21,4 +21,9 @@ export class SagaSettings {
   @Field('leyyo.core.Integer') retryDelayMs = 200;
   /** The longest wait before a step is tried again, in milliseconds. */
   @Field('leyyo.core.Integer') retryMaxDelayMs = 10_000;
+  /**
+   * How long a reply of a queued command that came before its run waited is kept for the run, in
+   * milliseconds; one no run took by then (a job no saga waits for) is dropped by the recovery.
+   */
+  @Field('leyyo.core.Integer') replyKeepMs = 7 * 86_400_000;
 }

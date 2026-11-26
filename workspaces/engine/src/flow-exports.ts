@@ -82,16 +82,19 @@ class FlowExportsImpl implements FlowExports {
     const store = engineHost.get().blueprints();
     for (const blueprint of manifest.flows) {
       const ref = this._refOf(blueprint);
+      // A flow that is not valid is named, and its callees are still looked for.
+      let isValid = true;
       try {
         blueprintCheck.check(blueprint);
       } catch (e) {
+        isValid = false;
         problems.push(
           `${ref}: ${e instanceof DeveloperError ? String(e.params['problem']) : 'not valid'}`,
         );
-        continue;
       }
       const kept = await store.find(ref);
       if (
+        isValid &&
         kept !== undefined &&
         JSON.stringify(this._sorted(kept)) !== JSON.stringify(this._sorted(blueprint))
       ) {

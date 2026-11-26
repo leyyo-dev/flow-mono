@@ -264,13 +264,17 @@ class SagaDriverImpl implements SagaDriver {
       },
       { unset: ['owner', 'leaseUntil'] },
     );
-    const early = await sagaReplies.take(key);
+    const early = await sagaReplies.find(key);
     if (early !== undefined) {
-      // The reply came before the wait was saved: the run takes it now.
-      return this._write(
+      // The reply came before the wait was saved: the run takes it now, and the kept reply goes
+      // only once that write is done, so a write that fails loses no reply.
+      const taken = await this._write(
         run,
         sagaReplies.changesOf(run as SagaRunRecord<object>, step as SagaStep<object>, early),
+        { unset: ['waitKey', 'waitUntil'] },
       );
+      await sagaReplies.drop(key);
+      return taken;
     }
     if (until !== undefined) {
       await sagaDelayer.schedule(run.id, until);

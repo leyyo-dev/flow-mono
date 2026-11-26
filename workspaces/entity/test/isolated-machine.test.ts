@@ -58,15 +58,20 @@ describe('timeouts of isolated records', () => {
     await holds.move('h-1', { to: 'held' });
     tenant = 'bike-co';
     await holds.create({ id: 'h-1' });
+    // The other company holds its own h-1 too: each hold has a job of its own.
+    await holds.move('h-1', { to: 'held' });
     // The job runs outside any call of a company.
     tenant = undefined;
     await delayedJobs.runDue(new Date(Date.now() + 3 * 3_600_000));
     for (let index = 0; index < 50 && finished.length === 0; index++) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
+    for (let index = 0; index < 50 && finished.length < 2; index++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
     assert.deepEqual(
       finished.map((e) => e.outcome),
-      ['ran'],
+      ['ran', 'ran'],
     );
     const stateIn = (value: string): Promise<unknown> =>
       entityContext.runIn({ tenant: value }, async () => (await repo.find('h-1'))?.state);

@@ -490,7 +490,7 @@ import; `import` keeps them (as drafts on entities, for a person to publish).
 
 **What it brings.** Flows promoted like code, checked before they land.
 
-**flow-u209** flow-t206, flow-t207, flow-t208, flow-t210, flow-t211
+**flow-u209** flow-t206, flow-t207, flow-t208, flow-t210, flow-t211, flow-t215
 
 ## Deadlines in working hours, and who did what (2026-11-26)
 
@@ -643,7 +643,7 @@ refusal, and undoes the step too when no reply comes in time; on Temporal the sa
 
 **What it brings.** Queued commands inside sagas, with their results, surviving restarts.
 
-**saga-u52** saga-t49, saga-t50, saga-t51, saga-t53, flow-t193
+**saga-u52** saga-t49, saga-t50, saga-t51, saga-t53, saga-t54, flow-t193
 
 ## A refusal undoes, a runtime failure is tried again
 
