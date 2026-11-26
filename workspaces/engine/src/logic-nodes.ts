@@ -39,6 +39,24 @@ interface WaitInput {
   readonly timeoutMs?: number;
 }
 
+/** The input of a Foreach: the list, read when a round starts. */
+interface ForeachInput {
+  readonly items?: unknown;
+}
+
+/** What a Foreach keeps between its visits: the list of the round and the next index. */
+interface ForeachState {
+  readonly items: readonly unknown[];
+  readonly next: number;
+}
+
+/** The input of a While: its conditions, read on every visit, and its limit. */
+interface WhileInput {
+  readonly all?: readonly Condition[];
+  readonly any?: readonly Condition[];
+  readonly maxIterations?: number;
+}
+
 /** What a merge keeps between its visits. */
 interface MergeState {
   readonly arrived: readonly string[];
@@ -49,11 +67,46 @@ const LOGIC = { kind: 'logic', version: 1, sideEffects: false } as const;
 
 /** The built-in logic nodes, attached to the pool when the package loads. */
 class LogicNodes {
-  /** Attaches If, Switch, Merge, Delay and Wait. */
+  /** Attaches If, Switch, Merge, Delay, Wait, Foreach and While. */
   attach(): void {
+    this._attachRepeating();
+    this._attachWaiting();
+    this._attachBranching();
+  }
+
+  private _attachRepeating(): void {
+    flowConnectors.attach({
+      ...LOGIC,
+      fqn: FQN.of('Foreach'),
+      check: (inputs) => (inputs['items'] === undefined ? 'has no items' : undefined),
+      ports: [
+        { name: 'each', kind: 'neutral' },
+        { name: 'done', kind: 'positive' },
+      ],
+      look: { icon: 'repeat', label: { en: 'For each' } },
+      input: { type: 'object', required: ['items'] },
+      execute: (ctx: ConnectorContext<ForeachInput>) => this._runForeach(ctx),
+    });
+    flowConnectors.attach({
+      ...LOGIC,
+      fqn: FQN.of('While'),
+      check: (inputs) => this._checkWhile(inputs),
+      ports: [
+        { name: 'loop', kind: 'neutral' },
+        { name: 'done', kind: 'positive' },
+        { name: 'limit', kind: 'warning' },
+      ],
+      look: { icon: 'loop', label: { en: 'While' } },
+      input: { type: 'object', required: ['all', 'maxIterations'] },
+      execute: (ctx: ConnectorContext<WhileInput>) => this._runWhile(ctx),
+    });
+  }
+
+  private _attachWaiting(): void {
     flowConnectors.attach({
       ...LOGIC,
       fqn: FQN.of('Delay'),
+      check: (inputs) => (inputs['delayMs'] === undefined ? 'has no delayMs' : undefined),
       look: { icon: 'clock', label: { en: 'Delay' } },
       input: { type: 'object', required: ['delayMs'] },
       execute: (ctx: ConnectorContext<DelayInput>) => this._runDelay(ctx),
@@ -61,14 +114,22 @@ class LogicNodes {
     flowConnectors.attach({
       ...LOGIC,
       fqn: FQN.of('Wait'),
+      check: (inputs) =>
+        inputs['signal'] === undefined || inputs['key'] === undefined
+          ? 'has no signal name and key'
+          : undefined,
       ports: [{ name: 'timeout', kind: 'warning' }],
       look: { icon: 'hourglass', label: { en: 'Wait for a signal' } },
       input: { type: 'object', required: ['signal', 'key'] },
       execute: (ctx: ConnectorContext<WaitInput>) => this._runWait(ctx),
     });
+  }
+
+  private _attachBranching(): void {
     flowConnectors.attach({
       ...LOGIC,
       fqn: FQN.of('If'),
+      check: (inputs) => this._checkIf(inputs),
       dynamicPorts: true,
       look: { icon: 'split', label: { en: 'If' } },
       input: { type: 'object', required: ['branches'] },
@@ -77,6 +138,7 @@ class LogicNodes {
     flowConnectors.attach({
       ...LOGIC,
       fqn: FQN.of('Switch'),
+      check: (inputs) => (Array.isArray(inputs['cases']) ? undefined : 'has no list of cases'),
       dynamicPorts: true,
       look: { icon: 'switch', label: { en: 'Switch' } },
       input: { type: 'object', required: ['value', 'cases'] },
@@ -85,6 +147,10 @@ class LogicNodes {
     flowConnectors.attach({
       ...LOGIC,
       fqn: FQN.of('Merge'),
+      check: (inputs) =>
+        inputs['mode'] === undefined || inputs['mode'] === 'all' || inputs['mode'] === 'any'
+          ? undefined
+          : 'has a mode other than all and any',
       look: { icon: 'merge', label: { en: 'Merge' } },
       input: { type: 'object', properties: { mode: { enum: ['all', 'any'] } } },
       execute: (ctx: ConnectorContext<MergeInput>) => this._runMerge(ctx),
@@ -120,6 +186,10 @@ class LogicNodes {
     const branches = ctx.input.branches;
     if (branches === undefined) {
       this._refuse(node, 'has no branches');
+    }
+    const problem = this._checkIf({ branches });
+    if (problem !== undefined) {
+      this._refuse(node, problem);
     }
     const found = branches.find((b) => this._holds(node, b));
     return { port: found?.port ?? 'default' };
@@ -157,7 +227,7 @@ class LogicNodes {
         : { arrived, isDone: true };
       return before.isDone
         ? { isHeld: true, state }
-        : { output: { from: node.from ?? null }, state };
+        : { output: { from: node.from ?? null }, state, cancelUpstream: true };
     }
     return isRoundOver
       ? { output: { arrived }, state: { arrived: [], isDone: false } }
@@ -195,6 +265,98 @@ class LogicNodes {
         onTime: 'timeout',
       },
     };
+  }
+
+  /**
+   * Foreach: leaves by `each` with `{ item, index }` for every item, one after the other (the last
+   * node of the body leads back here), then by `done` with `{ count }`. A visit while no round
+   * runs starts one with the list of its input.
+   */
+  private _runForeach(ctx: ConnectorContext<ForeachInput>): ConnectorResult<unknown> {
+    const node = ctx.node;
+    if (node === undefined) {
+      return this._refuse('(no node)', 'runs outside a run');
+    }
+    let round = node.state as ForeachState | null;
+    if (round === null) {
+      if (!Array.isArray(ctx.input.items)) {
+        this._refuse(node.id, 'has no list in items');
+      }
+      round = { items: ctx.input.items as readonly unknown[], next: 0 };
+    }
+    const index = round.next;
+    if (index >= round.items.length) {
+      return { port: 'done', output: { count: round.items.length }, state: null };
+    }
+    return {
+      port: 'each',
+      output: { item: round.items[index], index },
+      state: { items: round.items, next: index + 1 },
+    };
+  }
+
+  /**
+   * While: leaves by `loop` while its conditions hold (the last node of the body leads back here),
+   * then by `done`; by `limit` when they still hold after `maxIterations` loops.
+   */
+  private _runWhile(ctx: ConnectorContext<WhileInput>): ConnectorResult<unknown> {
+    const node = ctx.node;
+    if (node === undefined) {
+      return this._refuse('(no node)', 'runs outside a run');
+    }
+    const max = ctx.input.maxIterations;
+    if (typeof max !== 'number' || !Number.isInteger(max) || max < 1) {
+      this._refuse(node.id, 'has no whole maxIterations from 1');
+    }
+    const done = (node.state as { done: number } | null)?.done ?? 0;
+    const branch = {
+      port: 'loop',
+      ...(ctx.input.all === undefined ? {} : { all: ctx.input.all }),
+      ...(ctx.input.any === undefined ? {} : { any: ctx.input.any }),
+    };
+    if (!this._holds(node.id, branch)) {
+      return { port: 'done', output: { iterations: done }, state: null };
+    }
+    if (done >= max) {
+      return { port: 'limit', output: { iterations: done }, state: null };
+    }
+    return { port: 'loop', output: { iteration: done + 1 }, state: { done: done + 1 } };
+  }
+
+  /** The problem of an If's inputs: branches, each with a port and known operators. */
+  private _checkIf(inputs: Readonly<Record<string, unknown>>): string | undefined {
+    const branches = inputs['branches'];
+    if (!Array.isArray(branches)) {
+      return 'has no list of branches';
+    }
+    for (const branch of branches as readonly Partial<Branch>[]) {
+      if (typeof branch.port !== 'string') {
+        return 'has a branch without a port';
+      }
+      const problem = this._checkConditions([...(branch.all ?? []), ...(branch.any ?? [])]);
+      if (problem !== undefined) {
+        return problem;
+      }
+    }
+    return undefined;
+  }
+
+  /** The problem of a While's inputs: known operators and a whole `maxIterations` from 1. */
+  private _checkWhile(inputs: Readonly<Record<string, unknown>>): string | undefined {
+    const max = inputs['maxIterations'];
+    if (typeof max !== 'string' && (typeof max !== 'number' || !Number.isInteger(max) || max < 1)) {
+      return 'has no whole maxIterations from 1';
+    }
+    const all = (inputs['all'] ?? []) as readonly Condition[];
+    const any = (inputs['any'] ?? []) as readonly Condition[];
+    return this._checkConditions([...all, ...any]);
+  }
+
+  private _checkConditions(list: readonly Condition[]): string | undefined {
+    const unknown = list.find((c) => typeof c.op !== 'string' || !conditions.isKnown(c.op));
+    return unknown === undefined
+      ? undefined
+      : `has the unknown operator ${JSON.stringify(unknown.op)}`;
   }
 }
 

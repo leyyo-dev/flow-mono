@@ -196,4 +196,44 @@ describe('recovery and retries', () => {
     );
     assert.deepEqual([refused.status, refused.error?.name], ['failed', 'leyyo.core.ConflictError']);
   });
+
+  test('[flow-t118] a failed run keeps no waits: a later signal does not bring it back', async () => {
+    const run = await flowEngine.start(
+      flow(
+        [
+          note('start'),
+          node('paid', 'leyyo.flow.engine.Wait@1', { signal: 'order-paid', key: 'o-5' }),
+          node('pay', 'velo.shop.Charge@1', { refuse: true }),
+          note('ship'),
+        ],
+        [
+          edge('start', 'default', 'paid'),
+          edge('start', 'default', 'pay'),
+          edge('paid', 'default', 'ship'),
+        ],
+      ),
+    );
+    assert.deepEqual([run.status, run.waits], ['failed', []]);
+    assert.equal(await flowEngine.signal('order-paid', 'o-5'), 0);
+    assert.equal((await flowEngine.find(run.id))?.status, 'failed');
+  });
+
+  test('[flow-t120] a step slower than its connector timeoutMs fails with StepTimeoutError', async () => {
+    flowConnectors.attach({
+      fqn: FQN.of('Slow'),
+      version: 1,
+      kind: 'action',
+      sideEffects: false,
+      defaults: { timeoutMs: 20 },
+      execute: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return {};
+      },
+    });
+    const run = await flowEngine.start(flow([node('slow', 'velo.shop.Slow@1')], []));
+    assert.deepEqual(
+      [run.status, run.error?.name],
+      ['failed', 'leyyo.flow.engine.StepTimeoutError'],
+    );
+  });
 });

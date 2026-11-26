@@ -28,8 +28,10 @@ class MemoryRunStore implements RunStore {
 
   findWaiting(signal: { readonly name: string; readonly key: string }): Promise<FlowRun[]> {
     return Promise.resolve(
-      this._all().filter((r) =>
-        r.waits.some((w) => w.signal?.name === signal.name && w.signal.key === signal.key),
+      this._all().filter(
+        (r) =>
+          (r.status === 'waiting' || r.status === 'running') &&
+          r.waits.some((w) => w.signal?.name === signal.name && w.signal.key === signal.key),
       ),
     );
   }

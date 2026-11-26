@@ -7,14 +7,14 @@ document first, then the flow engine (a process of steps with branches, waits an
 of them. It started from a draft of a state machine (zero dependencies, `.fork()`, JSON
 import/export); what was kept and what changed is in section 2.
 
-| Workspace                   | Package              | What                                                                                                                                                                                        |
-| --------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `workspaces/fsm`            | `@leyyo/flow-fsm`    | the state machine; depends only on `@leyyo/core`                                                                                                                                            |
-| `workspaces/saga`           | `@leyyo/flow-saga`   | sagas: steps as commands with compensations (section 5); moved from leyyo/saga-mono on 2026-11-25, where it was `@leyyo/saga`                                                               |
-| `workspaces/entity`         | `@leyyo/flow-entity` | a machine tied to the status field of an entity of `@leyyo/entity`, timed moves (section 3); the run store and the blueprint store on the `@leyyo/entity` contract, which knows no database |
-| `workspaces/base` (planned) | `@leyyo/flow`        | the run of a process: its record, lease, recovery and deadlines, taken out of `@leyyo/flow-saga` and shared by the sagas and the engine                                                     |
-| `workspaces/types`          | `@leyyo/flow-types`  | the blueprint and the connector descriptor as plain JSON types, an `x-js-component` without dependencies that an editor reads too                                                           |
-| `workspaces/engine`         | `@leyyo/flow-engine` | the connector pool (built), the runner and the built-in logic nodes (section 4.1)                                                                                                           |
+| Workspace           | Package              | What                                                                                                                                                                                        |
+| ------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspaces/fsm`    | `@leyyo/flow-fsm`    | the state machine; depends only on `@leyyo/core`                                                                                                                                            |
+| `workspaces/saga`   | `@leyyo/flow-saga`   | sagas: steps as commands with compensations (section 5); moved from leyyo/saga-mono on 2026-11-25, where it was `@leyyo/saga`                                                               |
+| `workspaces/entity` | `@leyyo/flow-entity` | a machine tied to the status field of an entity of `@leyyo/entity`, timed moves (section 3); the run store and the blueprint store on the `@leyyo/entity` contract, which knows no database |
+| `workspaces/base`   | `@leyyo/flow`        | what the flows share: the recovery host of their runs (`FlowHost`, `flowRecoveries`) and the delayer contract (`FlowDelayer`, `timerDelayer`); the sagas move onto it next (flow-22)        |
+| `workspaces/types`  | `@leyyo/flow-types`  | the blueprint and the connector descriptor as plain JSON types, an `x-js-component` without dependencies that an editor reads too                                                           |
+| `workspaces/engine` | `@leyyo/flow-engine` | the connector pool (built), the runner and the built-in logic nodes (section 4.1)                                                                                                           |
 
 No `flow-contracts`, like the other area monorepos (cqrs, rule). There are no connector packages
 in flow-mono: the engine knows no channel (section 4.1).
@@ -190,7 +190,8 @@ The first runner, built on 2026-11-26 (`flowEngine.check`, `start`, `find`, `use
 
 - A run is one record (`FlowRun`) of an attached `RunStore` (`memoryRunStore()` by default), written
   after every step with its revision: the outputs by node id, the queue of nodes to run, the visits
-  per node and the step count. Secrets are given to `start` and never kept.
+  per node and the step count. Secrets come from the attached reader at every step and are never
+  kept.
 - It starts at the nodes no edge enters (a trigger there answers with the input) and follows the
   edges of the port each connector answers; two edges from one port run both, one after the other.
 - References are paths only (`{{node-1.email}}`, `{{$ctx.tenant}}`), no expressions (flow-43): a
@@ -221,8 +222,21 @@ package loads; a test reset keeps them. Conditions use the operators of `pag`. N
 `any` does not stop the late branches; foreach and while are next. `Delay` and `Wait` are built
 (2026-11-26).
 
-`@leyyo/flow` (the run of a process shared by the sagas and the engine, flow-22) is made with the
-runner, when its needs are known, not before.
+Shared code goes into `@leyyo/flow` (the user, 2026-11-26), not into one package that the others
+copy: the recovery host (`FlowHost`, one loop for every kind of run, `FlowSettings.intervalMs`),
+`flowRecoveries` (each kind registers how it takes over its runs: the engine as
+`leyyo.flow.engine`) and the delayer contract (`FlowDelayer.schedule(target, at)`, which wakes with
+the time it was scheduled for, so a late or early clock loses nothing; `timerDelayer` for one
+process). The sagas keep their own model and move their host and waits onto it next (flow-22);
+the engine has not taken over the sagas' compensation.
+
+Built on 2026-11-26 as well: the runs and the blueprints of the engine on entities
+(`entityRunStore`, `entityBlueprintStore` of `@leyyo/flow-entity`; a run is one record with the
+filterable `status`, `leaseUntil` and `signals`, written with the record's revision) and a delayer
+on delayed jobs (`delayedDelayer(name, wake)`). A connector may check a node's inputs when a
+blueprint is checked (`check`); the logic nodes do. A step slower than its connector's
+`defaults.timeoutMs` fails with `StepTimeoutError` and is tried again by its retry. A failed run
+drops its waits, so no signal or time brings it back (found by the site session).
 
 ### 4.2 Flows that call flows (the user, 2026-11-25)
 

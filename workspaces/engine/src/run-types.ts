@@ -1,3 +1,4 @@
+import type { FlowDelayer } from '@leyyo/flow';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import type { RunStatus } from './run-status.ts';
 
@@ -89,12 +90,6 @@ export interface BlueprintStore {
   find(ref: string): Promise<BlueprintJson | undefined>;
 }
 
-/** Wakes a waiting run at its time; the application attaches one that survives restarts. */
-export interface FlowDelayer {
-  /** Calls `flowEngine.wake(runId)` at `at` (ISO 8601) or a little after. */
-  schedule(runId: string, at: string): Promise<void>;
-}
-
 /** What `flowEngine.start` takes besides the blueprint. */
 export interface StartOptions {
   readonly input?: unknown;
@@ -114,6 +109,7 @@ export interface FlowEngineOptions {
 export interface FlowEngineParts {
   readonly runs?: RunStore;
   readonly blueprints?: BlueprintStore;
+  /** Wakes waiting runs at their time (`schedule(runId, at)`); timers of this process by default. */
   readonly delayer?: FlowDelayer;
   /** Reads a `$config` value; a connector gets only the keys it names. Never kept in a run. */
   readonly secrets?: (key: string) => string | undefined;

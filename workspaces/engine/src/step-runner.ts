@@ -1,6 +1,7 @@
 import { BaseError, DeveloperError, getFqn, logger } from '@leyyo/core';
 import type { NodeJson } from '@leyyo/flow-types';
 import { retryTool } from '@leyyo/util-retry';
+import { StepTimeoutError } from './errors/step-timeout.error.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { references } from './references.ts';
 import type { FlowRun, RunError } from './run-types.ts';
@@ -29,13 +30,7 @@ class StepRunner {
       return { port: 'default', output: run.input, isHeld: false };
     }
     const scope = { ...run.outputs, $input: run.input, $ctx: run.ctx, $settings: run.settings };
-    const secrets: Record<string, string> = {};
-    for (const key of spec?.secrets ?? []) {
-      const value = visit.secrets(key);
-      if (value !== undefined) {
-        secrets[key] = value;
-      }
-    }
+    const secrets = this._secretsOf(spec?.secrets ?? [], visit.secrets);
     const call = {
       input: references.resolve(node.inputs, scope),
       secrets,
@@ -49,13 +44,13 @@ class StepRunner {
       },
     };
     const retry = spec?.defaults?.retry;
+    const timeoutMs = spec?.defaults?.timeoutMs;
+    const once = (): Promise<StepResult> =>
+      this._within(flowConnectors.execute(node.connector, call), call.stepKey, timeoutMs);
     try {
       return await (retry === undefined
-        ? flowConnectors.execute(node.connector, call)
-        : retryTool.run(() => flowConnectors.execute(node.connector, call), {
-            ...retry,
-            isRetryable: (e) => this._isRetryable(e),
-          }));
+        ? once()
+        : retryTool.run(once, { ...retry, isRetryable: (e) => this._isRetryable(e) }));
     } catch (e) {
       const isDeveloper = e instanceof DeveloperError;
       log.warn('a step of a flow failed', { run: run.id, node: node.id, isDeveloper });
@@ -67,6 +62,43 @@ class StepRunner {
         },
         isDeveloper,
       };
+    }
+  }
+
+  /** The secrets a connector names, read now; one the reader lacks is left out. */
+  private _secretsOf(
+    keys: readonly string[],
+    read: (key: string) => string | undefined,
+  ): Record<string, string> {
+    const secrets: Record<string, string> = {};
+    for (const key of keys) {
+      const value = read(key);
+      if (value !== undefined) {
+        secrets[key] = value;
+      }
+    }
+    return secrets;
+  }
+
+  /** The work, or `StepTimeoutError` when it does not answer within `timeoutMs`. */
+  private async _within<T>(
+    work: Promise<T>,
+    step: string,
+    timeoutMs: number | undefined,
+  ): Promise<T> {
+    if (timeoutMs === undefined) {
+      return work;
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new StepTimeoutError({ step, timeoutMs }));
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

@@ -1,0 +1,64 @@
+import { afterEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { packageGuard, type DeveloperError } from '@leyyo/core';
+import { testTool } from '@leyyo/core/testing';
+import { FlowHost, flowRecoveries, timerDelayer } from '@leyyo/flow';
+
+afterEach(() => {
+  flowRecoveries.$testReset();
+});
+
+describe('recoveries', () => {
+  test('[flow-t110] the package is registered once, and a recovery name once', () => {
+    assert.equal(packageGuard.has('@leyyo/flow'), true);
+    flowRecoveries.register('velo.test.runs', () => Promise.resolve(0));
+    assert.throws(
+      () => {
+        flowRecoveries.register('velo.test.runs', () => Promise.resolve(0));
+      },
+      (e: unknown) => (e as DeveloperError).code === 'leyyo.flow.duplicate-recovery',
+    );
+  });
+
+  test('[flow-t111] runAll asks every recovery and sums them; one that fails does not stop the others', async () => {
+    const seen: string[] = [];
+    flowRecoveries.register('velo.test.a', () => {
+      seen.push('a');
+      return Promise.resolve(2);
+    });
+    flowRecoveries.register('velo.test.broken', () => Promise.reject(new TypeError('store down')));
+    flowRecoveries.register('velo.test.b', () => {
+      seen.push('b');
+      return Promise.resolve(1);
+    });
+    assert.equal(await flowRecoveries.runAll(), 3);
+    assert.deepEqual(seen, ['a', 'b']);
+  });
+
+  test('[flow-t112] FlowHost runs a round when the application is ready and stops at the drain', async () => {
+    let rounds = 0;
+    flowRecoveries.register('velo.test.count', () => {
+      rounds++;
+      return Promise.resolve(0);
+    });
+    const lifecycle = testTool.lifecycle([FlowHost] as never[]);
+    await lifecycle.start();
+    for (let index = 0; index < 50 && rounds === 0; index++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await lifecycle.stop();
+    assert.equal(rounds, 1);
+  });
+
+  test('[flow-t113] timerDelayer wakes the target at its time', async () => {
+    const woken: string[] = [];
+    const delayer = timerDelayer((target, at) => {
+      woken.push(target);
+      assert.ok(at.endsWith('Z'));
+      return Promise.resolve();
+    });
+    await delayer.schedule('run-1', new Date(Date.now() + 10).toISOString());
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.deepEqual(woken, ['run-1']);
+  });
+});

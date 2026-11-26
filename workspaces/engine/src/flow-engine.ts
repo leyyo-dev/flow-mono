@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { logger } from '@leyyo/core';
+import { DeveloperError, getFqn, logger } from '@leyyo/core';
+import { flowRecoveries, timerDelayer, type FlowDelayer } from '@leyyo/flow';
 import type { BlueprintJson, NodeJson } from '@leyyo/flow-types';
 import { blueprintCheck } from './blueprint-check.ts';
 import { RunChangedError } from './errors/run-changed.error.ts';
@@ -7,7 +8,6 @@ import { RunStepLimitError } from './errors/run-step-limit.error.ts';
 import { memoryBlueprintStore, memoryRunStore } from './memory-run-store.ts';
 import type {
   BlueprintStore,
-  FlowDelayer,
   FlowEngine,
   FlowEngineOptions,
   FlowEngineParts,
@@ -24,30 +24,12 @@ const log = logger.named('leyyo.flow.engine.FlowEngine');
 const MAX_STEPS = 1000;
 const LEASE_MS = 60_000;
 
-/** Wakes waiting runs with timers of this process; their waits are lost on restart. */
-class TimerDelayer implements FlowDelayer {
-  constructor(private readonly _wake: (runId: string) => Promise<unknown>) {}
-
-  schedule(runId: string, at: string): Promise<void> {
-    const timer = setTimeout(
-      () => {
-        this._wake(runId).catch((e: unknown) => {
-          log.error('a waiting run could not be woken', e, { run: runId });
-        });
-      },
-      Math.max(0, Date.parse(at) - Date.now()),
-    );
-    timer.unref();
-    return Promise.resolve();
-  }
-}
-
 class FlowEngineImpl implements FlowEngine {
   /** The name of this process among the drivers of runs. */
   private readonly _owner = randomUUID();
   private _runs: RunStore = memoryRunStore();
   private _blueprints: BlueprintStore = memoryBlueprintStore();
-  private _delayer: FlowDelayer = new TimerDelayer((id) => this.wake(id));
+  private _delayer: FlowDelayer = timerDelayer((id, at) => this.wake(id, new Date(at)));
   private _secrets: (key: string) => string | undefined = () => undefined;
   private _maxSteps = MAX_STEPS;
   private _leaseMs = LEASE_MS;
@@ -154,7 +136,7 @@ class FlowEngineImpl implements FlowEngine {
   $testReset(): void {
     this._runs = memoryRunStore();
     this._blueprints = memoryBlueprintStore();
-    this._delayer = new TimerDelayer((id) => this.wake(id));
+    this._delayer = timerDelayer((id, at) => this.wake(id, new Date(at)));
     this._secrets = () => undefined;
     this._maxSteps = MAX_STEPS;
     this._leaseMs = LEASE_MS;
@@ -168,7 +150,8 @@ class FlowEngineImpl implements FlowEngine {
     portOf: (wait: WaitEntry) => string,
   ): Promise<FlowRun> {
     const blueprint = await this._blueprints.find(run.flow);
-    if (blueprint === undefined || matched.length === 0) {
+    const isOver = run.status === 'failed' || run.status === 'completed';
+    if (blueprint === undefined || matched.length === 0 || isOver) {
       return run;
     }
     let outputs = run.outputs;
@@ -226,7 +209,7 @@ class FlowEngineImpl implements FlowEngine {
     if (run.steps >= this._maxSteps) {
       const limit = new RunStepLimitError({ id: run.id, maxSteps: this._maxSteps });
       return this._fail(run, {
-        name: 'leyyo.flow.engine.RunStepLimitError',
+        name: getFqn(RunStepLimitError) ?? RunStepLimitError.name,
         message: limit.message,
         node: entry.node,
       });
@@ -234,8 +217,8 @@ class FlowEngineImpl implements FlowEngine {
     const node = nodes.get(entry.node);
     if (node === undefined) {
       return this._fail(run, {
-        name: 'unknown-node',
-        message: `No node ${entry.node}`,
+        name: getFqn(DeveloperError) ?? DeveloperError.name,
+        message: `The queue names the node ${entry.node}, which the blueprint does not have`,
         node: entry.node,
       });
     }
@@ -301,12 +284,45 @@ class FlowEngineImpl implements FlowEngine {
     if (outcome.isHeld) {
       return this._runs.update({ ...run, states });
     }
+    const kept =
+      outcome.cancelUpstream === true ? this._withoutUpstream(run, blueprint, nodeId) : run;
     return this._runs.update({
-      ...run,
+      ...kept,
       states,
       outputs: { ...run.outputs, [nodeId]: this._json(outcome.output) },
-      queue: [...run.queue, ...this._targets(blueprint, nodeId, outcome.port)],
+      queue: [...kept.queue, ...this._targets(blueprint, nodeId, outcome.port)],
     });
+  }
+
+  /**
+   * The run without the queued and waiting nodes that lead to `nodeId` and that it does not lead
+   * back to: the late branches of a round, stopped.
+   */
+  private _withoutUpstream(run: FlowRun, blueprint: BlueprintJson, nodeId: string): FlowRun {
+    const downstream = this._reach(blueprint, nodeId, 'down');
+    const upstream = this._reach(blueprint, nodeId, 'up');
+    const isLate = (node: string): boolean => upstream.has(node) && !downstream.has(node);
+    return {
+      ...run,
+      queue: run.queue.filter((e) => !isLate(e.node)),
+      waits: run.waits.filter((w) => !isLate(w.node)),
+    };
+  }
+
+  /** The nodes reachable from `start` along the edges (`down`) or against them (`up`). */
+  private _reach(blueprint: BlueprintJson, start: string, way: 'up' | 'down'): Set<string> {
+    const found = new Set<string>();
+    const next = [start];
+    for (let node = next.pop(); node !== undefined; node = next.pop()) {
+      for (const e of blueprint.edges) {
+        const [from, to] = way === 'down' ? [e.source, e.target] : [e.target, e.source];
+        if (from === node && !found.has(to)) {
+          found.add(to);
+          next.push(to);
+        }
+      }
+    }
+    return found;
   }
 
   /** No step left: `waiting` while a node waits, else `completed`; the lease is let go. */
@@ -329,6 +345,9 @@ class FlowEngineImpl implements FlowEngine {
     const rest = this._unleased(run);
     return this._runs.update({
       ...rest,
+      // A failed run is over: its waits end with it, so no signal or time brings it back.
+      waits: [],
+      queue: [],
       status: 'failed',
       error,
       finishedAt: new Date().toISOString(),
@@ -361,3 +380,6 @@ class FlowEngineImpl implements FlowEngine {
 
 /** Runs flows: `flowEngine.start(blueprint, { input })`. */
 export const flowEngine: FlowEngine = new FlowEngineImpl();
+
+// The recovery host of @leyyo/flow takes over the engine's runs whose process died.
+flowRecoveries.register('leyyo.flow.engine', (now) => flowEngine.recover(now));

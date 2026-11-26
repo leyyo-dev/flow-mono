@@ -20,6 +20,7 @@
   },
   "leyyo.flow.engine.error": {
     "RunChangedError": "The run {{id}} changed since revision {{revision}}",
-    "RunStepLimitError": "The run {{id}} took more than {{maxSteps}} steps"
+    "RunStepLimitError": "The run {{id}} took more than {{maxSteps}} steps",
+    "StepTimeoutError": "The step {{step}} took longer than {{timeoutMs}} ms"
   }
 }

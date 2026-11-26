@@ -1,7 +1,7 @@
 {
   "name": "@leyyo/flow-engine",
-  "version": "0.1.1",
-  "description": "The flow engine of the Leyyo platform: the pool of connectors the application attaches, described for editors with schemas from DTOs; the runner comes later",
+  "version": "0.1.2",
+  "description": "The flow engine of the Leyyo platform: blueprints of nodes and ports run by a runner with waits, signals, leases and retries, the logic nodes, and the pool of connectors the application attaches, described for editors with schemas from DTOs",
   "keywords": [
     "leyyo",
     "typescript",
@@ -57,13 +57,15 @@
   "peerDependencies": {
     "@leyyo/core": "^2.0.92",
     "@leyyo/doc": "^2.0.9",
-    "@leyyo/flow-types": "^0.1.0",
+    "@leyyo/flow": "^0.1.0",
+    "@leyyo/flow-types": "^0.1.1",
     "@leyyo/util-retry": "^2.0.3"
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.92",
     "@leyyo/doc": "^2.0.9",
-    "@leyyo/flow-types": "^0.1.0",
+    "@leyyo/flow": "^0.1.0",
+    "@leyyo/flow-types": "^0.1.1",
     "@leyyo/util-retry": "^2.0.3"
   }
 }

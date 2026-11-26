@@ -22,6 +22,10 @@ class BlueprintCheck {
       if (connector === undefined) {
         this._fail(flow, `the node ${node.id} names ${node.connector}, which is not attached`);
       }
+      const inputProblem = connector.check?.(node.inputs);
+      if (inputProblem !== undefined) {
+        this._fail(flow, `the node ${node.id} ${inputProblem}`);
+      }
       const described = flowConnectors
         .describe()
         .find((d) => `${d.fqn}@${String(d.version)}` === node.connector);

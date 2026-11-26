@@ -90,6 +90,7 @@ class FlowConnectorsImpl implements FlowConnectors {
       ...(result.state === undefined ? {} : { state: result.state }),
       isHeld: result.isHeld === true,
       ...(result.wait === undefined ? {} : { wait: result.wait }),
+      ...(result.cancelUpstream === true ? { cancelUpstream: true } : {}),
     };
   }
 
@@ -165,10 +166,10 @@ class FlowConnectorsImpl implements FlowConnectors {
       if (!(e instanceof ValidationError)) {
         throw e;
       }
-      const problem = `${ref} answered an output that breaks its output DTO`;
+      const problem = `${ref} answered an output that breaks its output DTO (${String(e.items.length)} issues)`;
       throw new DeveloperError('leyyo.flow.engine.invalid-output', problem, {
         ...this._params(ref, problem),
-        issues: e.message,
+        issues: e.items.map((i) => ({ message: i.message, path: i.params['path'] ?? null })),
       });
     }
   }

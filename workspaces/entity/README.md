@@ -76,3 +76,24 @@ process that runs delayed jobs binds the machines.
 Developer errors: `leyyo.flow.entity.duplicate` (a machine name bound twice),
 `invalid-topic` (no topic from the machine's name), `unknown-machine` (a timeout job of a machine
 this process did not bind).
+
+## The runs of the engine on entities
+
+```ts
+import { delayedDelayer, entityBlueprintStore, entityRunStore } from '@leyyo/flow-entity';
+import { flowEngine } from '@leyyo/flow-engine';
+
+flowEngine.use({
+  runs: entityRunStore(), // collection flow_runs; { store, runs, blueprints } to change
+  blueprints: entityBlueprintStore(), // collection flow_blueprints
+  delayer: delayedDelayer('leyyo.flow.engine', (id, at) => flowEngine.wake(id, new Date(at))),
+});
+```
+
+- A run is one record (`FlowRunRecord`), written with the record's revision; a write of another
+  revision is `RunChangedError`. Its `status`, `leaseUntil` and `signals` are filterable, so a
+  signal finds the waiting runs and the recovery the stale ones by a query.
+- A blueprint is kept by its reference (`fqn@version`) as it was saved first.
+- `delayedDelayer` wakes waiting runs with delayed jobs of `@leyyo/delayed`, which survive restarts
+  and run once across pods; every process that runs delayed jobs makes the delayer with the same
+  name (`leyyo.flow.entity.unknown-delayer` otherwise).

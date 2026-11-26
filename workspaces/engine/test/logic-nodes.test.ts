@@ -166,6 +166,8 @@ describe('logic nodes', () => {
     assert.deepEqual(
       logic.map((d) => [d.fqn, d.dynamicPorts]),
       [
+        ['leyyo.flow.engine.Foreach', false],
+        ['leyyo.flow.engine.While', false],
         ['leyyo.flow.engine.Delay', false],
         ['leyyo.flow.engine.Wait', false],
         ['leyyo.flow.engine.If', true],
@@ -175,19 +177,27 @@ describe('logic nodes', () => {
     );
   });
 
-  test('[flow-t97] an unknown operator of an If is a developer error that fails the run', async () => {
-    const result = await run(
-      [
+  test('[flow-t97] an unknown operator of an If, in any branch, is refused when the blueprint is checked', () => {
+    const blueprint = {
+      fqn: 'velo.shop.Route',
+      version: 1,
+      nodes: [
         node(
           'route',
           'leyyo.flow.engine.If@1',
-          { branches: [{ port: 'x', all: [{ value: 1, op: 'near' }] }] },
-          ['x'],
+          {
+            branches: [
+              { port: 'x', all: [{ value: 1, op: 'eq', values: [1] }] },
+              { port: 'y', all: [{ value: 1, op: 'near' }] },
+            ],
+          },
+          ['x', 'y'],
         ),
       ],
-      [],
-      {},
-    );
-    assert.deepEqual([result.status, result.error?.name], ['failed', 'leyyo.core.DeveloperError']);
+      edges: [],
+    } satisfies BlueprintJson;
+    assert.throws(() => {
+      flowEngine.check(blueprint);
+    }, /unknown operator "near"/);
   });
 });

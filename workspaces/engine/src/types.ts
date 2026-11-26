@@ -54,6 +54,11 @@ export interface ConnectorResult<O> {
   readonly isHeld?: boolean;
   /** The node waits for a time, a signal or both; the run goes on by `onTime` or `onSignal`. */
   readonly wait?: StepWait;
+  /**
+   * Stops the branches still on their way here: the queued and waiting nodes from which this
+   * node can be reached (a `Merge` `any` that went on with the first arrival).
+   */
+  readonly cancelUpstream?: boolean;
 }
 
 /** What a waiting node waits for, and the ports it leaves by. */
@@ -100,6 +105,11 @@ export interface ConnectorSpec<I = unknown, O = unknown> {
   readonly sideEffects: boolean;
   readonly defaults?: ConnectorDefaultsJson;
   readonly look?: ConnectorLookJson;
+  /**
+   * Checks the inputs of a node as the blueprint gives them (references not filled yet), for
+   * `flowEngine.check`; answers the problem, or `undefined` when there is none.
+   */
+  readonly check?: (inputs: Readonly<Record<string, unknown>>) => string | undefined;
   /** The work of a step; every kind but a trigger has it. */
   readonly execute?: (ctx: ConnectorContext<I>) => Promise<ConnectorResult<O>> | ConnectorResult<O>;
   /** A trigger's listening; it answers how to stop. */
@@ -122,6 +132,7 @@ export interface StepResult {
   readonly state?: unknown;
   readonly isHeld: boolean;
   readonly wait?: StepWait;
+  readonly cancelUpstream?: boolean;
 }
 
 /** The pool of the connectors the application attached. */

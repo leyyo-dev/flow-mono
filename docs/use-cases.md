@@ -254,6 +254,32 @@ again by its connector's `defaults.retry`.
 
 **flow-u105** flow-t99, flow-t100, flow-t101, flow-t102, flow-t103, flow-t104
 
+## One recovery for every kind of run (2026-11-26)
+
+**Situation.** The engine's runs and, next, the sagas' runs must be taken over when their pod dies;
+two loops that each poll their store would double the work and the settings.
+
+**What Leyyo offers.** `@leyyo/flow`: each kind registers its recovery with `flowRecoveries`, and
+`FlowHost` runs them all from the ready stage to the drain, every `FlowSettings.intervalMs`. A
+failing recovery is logged and the others still run.
+
+**What it brings.** One loop, one setting, one place to look when runs are stuck.
+
+**flow-u114** flow-t110, flow-t111, flow-t112, flow-t113
+
+## Flow runs that survive restarts: entity stores and delayed jobs (2026-11-26)
+
+**Situation.** A run that waits three days for a bank transfer must survive deploys, be woken
+once across pods, and be found by the webhook's signal.
+
+**What Leyyo offers.** `entityRunStore()`, `entityBlueprintStore()` and `delayedDelayer(...)` of
+`@leyyo/flow-entity`: runs and blueprints are entity records in the service's own database, a
+signal and the recovery find runs by queries, and waits are delayed jobs.
+
+**What it brings.** The engine runs on the database the service has; no workflow cluster.
+
+**flow-u119** flow-t115, flow-t116, flow-t117
+
 ## Placing an order over stock, payment and shipping: a saga (2026-11-18)
 
 **Situation.** Placing an order touches three services: the stock service reserves the items, the

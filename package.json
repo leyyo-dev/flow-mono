@@ -23,6 +23,7 @@
   "type": "module",
   "workspaces": [
     "workspaces/types",
+    "workspaces/base",
     "workspaces/fsm",
     "workspaces/saga",
     "workspaces/entity",

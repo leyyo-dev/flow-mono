@@ -25,8 +25,9 @@
 # @leyyo/flow-engine
 
 The flow engine. It knows no channel: email, SMS or HTTP are connectors that the application
-attaches, each describing itself for an editor. The runner takes a blueprint and runs it in this process; delays, signals, the
-logic nodes and runs spread over pods come next (`docs/design.md` section 4 of the repository).
+attaches, each describing itself for an editor. The runner takes a blueprint and runs it, with waits, signals, leases and
+retries; running the steps of one run on several pods through a queue comes next
+(`docs/design.md` section 4 of the repository).
 
 ## Connectors
 
@@ -78,7 +79,7 @@ import { flowEngine } from '@leyyo/flow-engine';
 flowEngine.use({
   runs, // a RunStore; runs in memory when left out
   blueprints, // a BlueprintStore; in memory when left out
-  delayer, // wakes waiting runs at their time; timers of this process when left out
+  delayer, // a FlowDelayer of @leyyo/flow; timers of this process when left out
   secrets: (key) => config.secret(key), // `$config` values, never kept in a run
 });
 const run = await flowEngine.start(blueprint, {
@@ -101,13 +102,16 @@ await flowEngine.recover(); // takes over running runs whose process died
 - Inputs hold references: `'{{node-1.email}}'` is the value itself, `'Order {{$input.orderId}}'` a
   text. The scope is the outputs by node id, `$input`, `$ctx` and `$settings`; secrets are never in
   it.
-- A step is tried again by its connector's `defaults.retry` when it fails at run time (not for a
+- A step slower than its connector's `defaults.timeoutMs` fails with `StepTimeoutError`. A step is
+  tried again by its connector's `defaults.retry` when it fails at run time (not for a
   developer error or a 4xx other than 408 and 429). A step that still fails leaves by the node's
   `error` edge with `{ error: { name, message, node } }`; without one, or for a developer error,
   the run fails.
 - A run is one record of the run store, written after every step with its revision
   (`RunChangedError` when another write came first), held by its process with a lease (`leaseMs`,
   60000). `recover` takes over a running run whose lease ended and goes on from its queue.
+- `FlowHost` of `@leyyo/flow` calls `recover()` every `FlowSettings.intervalMs`; the engine
+  registers itself when it loads. A failed run drops its waits, so nothing brings it back.
 - A run whose steps all wait is `waiting`; other branches go on meanwhile. A run stops at
   `maxSteps` (1000) with `RunStepLimitError`. `flowEngine.configure({ maxSteps, leaseMs })`.
 - The step key is `{run}:{node}:{visit}`: the same on a repeated try, new on every visit of a loop.
@@ -146,5 +150,5 @@ Built in, described like any connector (`leyyo.flow.engine.If@1`, `Switch@1`, `M
   and leaves by `default` with its data, or by `timeout` after `timeoutMs`.
 - A node gives its own ports (`ports` of the node) only when its connector has `dynamicPorts`; a
   connector's step may keep a `state` between its visits and answer `isHeld` to go on by no edge.
-- A wrong input of a logic node (no branches, an unknown operator or mode) is
-  `leyyo.flow.engine.invalid-logic`, a developer error that fails the run.
+- A wrong input of a logic node (no branches, an unknown operator or mode) is refused by
+  `flowEngine.check`; a connector may check its inputs the same way (`check` of its spec).
