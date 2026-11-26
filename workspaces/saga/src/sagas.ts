@@ -439,16 +439,16 @@ class SagasImpl implements Sagas {
    * Checks one step of a saga.
    * @throws {DeveloperError} `leyyo.flow.saga.invalid-step`, `leyyo.util.retry.invalid-options`.
    */
-  private _checkStep<D>(fqn: string, step: SagaStep<D>, names: Set<string>): void {
+  private _checkStep<D>(saga: string, step: SagaStep<D>, names: Set<string>): void {
     const fail = (
       field: 'name' | 'run' | 'waitFor' | 'awaitReply' | 'compensate' | 'timeoutMs' | 'isRetryable',
     ): never => {
       // The fix of each field is written here as it is, so leyyo/site's catalog reads every choice.
       throw new DeveloperError(
         'leyyo.flow.saga.invalid-step',
-        `Invalid ${field} in a step of the saga ${fqn}`,
+        `Invalid ${field} in a step of the saga ${saga}`,
         {
-          saga: fqn,
+          saga,
           step: typeof step.name === 'string' ? step.name : undefined,
           field,
           hint: 'A run keeps the results of its steps by name and runs each step through its command.',
