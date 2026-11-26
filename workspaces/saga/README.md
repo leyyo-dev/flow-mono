@@ -43,7 +43,7 @@ state.
 ## Install
 
 ```sh
-npm i @leyyo/flow-saga @leyyo/cqrs @leyyo/entity @leyyo/util-retry @leyyo/core
+npm i @leyyo/flow-saga @leyyo/flow @leyyo/cqrs @leyyo/entity @leyyo/util-retry @leyyo/core
 ```
 
 The entity store of the runs needs transactions (the end event is written with the run), like the
@@ -129,15 +129,15 @@ data, results, error?, compensationError? }`; keep the saga's data small and fre
 ## Recovery
 
 A driver holds its run with a lease (`owner`, `leaseUntil`, renewed before every try). `SagaHost`
-joins the lifecycle when the package is imported: it makes the repository of the runs at
-bootstrap and, from the ready stage to the drain, takes over every `running` or `compensating`
-run of the sagas defined in the process whose lease ran out (`sagas.recover()`, a round at start
-and one every `SagaSettings.intervalMs`). Every write of a run checks its revision: a driver whose
+joins the lifecycle when the package is imported and makes the repository of the runs at
+bootstrap. The recovery is `FlowHost` of `@leyyo/flow`, shared with the other kinds of flow runs:
+from the ready stage to the drain it takes over every `running` or `compensating` run of the sagas
+defined in the process whose lease ran out (`sagas.recover()`, a round at start and one every
+`FlowSettings.intervalMs` of `@leyyo/flow`). Every write of a run checks its revision: a driver whose
 run was taken over stops at its next write and `start` answers the run as it is stored.
 
 | Setting (`leyyo.flow.saga.SagaSettings`) | Default | What it is                                                        |
 | ---------------------------------------- | ------- | ----------------------------------------------------------------- |
-| `intervalMs`                             | 10 000  | the wait between two recovery rounds                              |
 | `leaseMs`                                | 60 000  | how long a driver holds a run; longer than any step's `timeoutMs` |
 | `batchSize`                              | 50      | the runs a round takes at most (1 to 100)                         |
 | `retryTimes`                             | 3       | the tries after the first one, for steps without `retry`          |

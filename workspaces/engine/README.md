@@ -92,6 +92,7 @@ run.status; // 'running' | 'waiting' | 'completed' | 'failed'
 await flowEngine.signal('order-paid', 'o-7', { amount: 950 }); // ends the waits for it
 await flowEngine.wake(run.id); // what the delayer calls at a wait's time
 await flowEngine.recover(); // takes over running runs whose process died
+await flowEngine.drive(runId); // what a queue's worker calls
 ```
 
 - `flowEngine.check(blueprint)` refuses a blueprint with a node id given twice, an unknown connector,
@@ -110,6 +111,23 @@ await flowEngine.recover(); // takes over running runs whose process died
 - A run is one record of the run store, written after every step with its revision
   (`RunChangedError` when another write came first), held by its process with a lease (`leaseMs`,
   60000). `recover` takes over a running run whose lease ended and goes on from its queue.
+- With a queue attached (`use({ queue })`), a run is handed to it instead of driven here; the
+  application's worker drives it on any pod:
+
+  ```ts
+  flowEngine.use({
+    queue: { push: (id) => queues.get().add('flows.drive-run', { data: { id } }) },
+  });
+
+  @Worker()
+  export class FlowRunWorker {
+    @OnJob('flows.drive-run')
+    async drive(data: { id: string }): Promise<void> {
+      await flowEngine.drive(data.id); // takes the lease; a run held by a live pod is left to it
+    }
+  }
+  ```
+
 - `FlowHost` of `@leyyo/flow` calls `recover()` every `FlowSettings.intervalMs`; the engine
   registers itself when it loads. A failed run drops its waits, so nothing brings it back.
 - A run whose steps all wait is `waiting`; other branches go on meanwhile. A run stops at

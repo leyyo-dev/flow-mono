@@ -25,3 +25,12 @@ export interface FlowDelayer {
    */
   schedule(target: string, at: string): Promise<void>;
 }
+
+/**
+ * Hands work to the pods of the service through a queue: a worker of the application takes a
+ * target and drives it (`flowEngine.drive(runId)`). Without one, the process that asks drives.
+ */
+export interface FlowQueue {
+  /** Adds the target to the queue; a target added twice may run twice, so driving is idempotent. */
+  push(target: string): Promise<void>;
+}

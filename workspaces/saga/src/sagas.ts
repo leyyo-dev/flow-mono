@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BaseError, DeveloperError, logger, settings, testResets } from '@leyyo/core';
+import { flowRecoveries } from '@leyyo/flow';
 import {
   entityNames,
   RecordNotFoundError,
@@ -43,10 +44,10 @@ export interface Sagas {
    * One round of the recovery: takes over the runs of the sagas defined here that are `running`
    * or `compensating` and whose lease ran out (their driver died or stopped), at most
    * `SagaSettings.batchSize`, and drives each to its end; answers how many it took over. A run
-   * another pod took first is left to it. `SagaHost` runs it at start and every
-   * `SagaSettings.intervalMs`.
+   * another pod took first is left to it. `FlowHost` of `@leyyo/flow` runs it at start and every
+   * `FlowSettings.intervalMs`, with the recoveries of the other kinds of flow runs.
    */
-  recover(): Promise<number>;
+  recover(now?: Date): Promise<number>;
   /**
    * Whether an error of a step is a runtime failure, worth another try: not a `DeveloperError`, and
    * no 4xx status but 408 and 429 (a timeout, a 5xx error such as `ServiceUnavailableError`, an
@@ -185,7 +186,7 @@ class SagasImpl implements Sagas {
     runStore.configure(storage);
   }
 
-  async recover(): Promise<number> {
+  async recover(now = new Date()): Promise<number> {
     const fqns = this.fqns;
     if (fqns.length === 0) {
       return 0;
@@ -197,7 +198,7 @@ class SagasImpl implements Sagas {
         where: [
           { name: 'saga', op: 'in', values: [...fqns] },
           { name: 'status', op: 'in', values: ['running', 'compensating'] },
-          { name: 'leaseUntil', op: 'lt', values: [new Date().toISOString()] },
+          { name: 'leaseUntil', op: 'lt', values: [now.toISOString()] },
         ],
         orderBy: [{ name: 'leaseUntil', direction: 'asc' }],
       },
@@ -340,3 +341,6 @@ export const sagas: Sagas = new SagasImpl();
 testResets.register('leyyo.flow.saga.definitions', () => {
   sagas.$testReset();
 });
+
+// FlowHost of @leyyo/flow takes over the runs of the sagas whose driver died.
+flowRecoveries.register('leyyo.flow.saga', (now) => sagas.recover(now));

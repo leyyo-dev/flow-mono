@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { DeveloperError, getFqn, logger } from '@leyyo/core';
-import { flowRecoveries, timerDelayer, type FlowDelayer } from '@leyyo/flow';
+import { flowRecoveries, timerDelayer, type FlowDelayer, type FlowQueue } from '@leyyo/flow';
 import type { BlueprintJson, NodeJson } from '@leyyo/flow-types';
 import { blueprintCheck } from './blueprint-check.ts';
 import { RunChangedError } from './errors/run-changed.error.ts';
@@ -31,6 +31,7 @@ class FlowEngineImpl implements FlowEngine {
   private _blueprints: BlueprintStore = memoryBlueprintStore();
   private _delayer: FlowDelayer = timerDelayer((id, at) => this.wake(id, new Date(at)));
   private _secrets: (key: string) => string | undefined = () => undefined;
+  private _queue: FlowQueue | undefined;
   private _maxSteps = MAX_STEPS;
   private _leaseMs = LEASE_MS;
 
@@ -39,6 +40,7 @@ class FlowEngineImpl implements FlowEngine {
     this._blueprints = parts.blueprints ?? this._blueprints;
     this._delayer = parts.delayer ?? this._delayer;
     this._secrets = parts.secrets ?? this._secrets;
+    this._queue = parts.queue ?? this._queue;
   }
 
   configure(options: FlowEngineOptions): void {
@@ -66,12 +68,12 @@ class FlowEngineImpl implements FlowEngine {
       states: {},
       visits: {},
       steps: 0,
-      ...this._lease(),
+      ...this._handOff(),
       startedAt: new Date().toISOString(),
       revision: 1,
     };
     await this._runs.insert(run);
-    return this._drive(run, blueprint);
+    return this._continue(run, blueprint);
   }
 
   async wake(runId: string, now = new Date()): Promise<FlowRun | undefined> {
@@ -116,9 +118,9 @@ class FlowEngineImpl implements FlowEngine {
         continue;
       }
       try {
-        const taken = await this._runs.update({ ...stale, ...this._lease() });
+        const taken = await this._runs.update({ ...this._unleased(stale), ...this._handOff() });
         log.info('a run is taken over from a process that stopped', { run: taken.id });
-        await this._drive(taken, blueprint);
+        await this._continue(taken, blueprint);
         count++;
       } catch (e) {
         if (!(e instanceof RunChangedError)) {
@@ -127,6 +129,29 @@ class FlowEngineImpl implements FlowEngine {
       }
     }
     return count;
+  }
+
+  async drive(runId: string): Promise<FlowRun | undefined> {
+    const run = await this._runs.find(runId);
+    if (run?.status !== 'running') {
+      return run;
+    }
+    const isHeld =
+      run.owner !== undefined &&
+      run.owner !== this._owner &&
+      (run.leaseUntil ?? '') > new Date().toISOString();
+    const blueprint = await this._blueprints.find(run.flow);
+    if (isHeld || blueprint === undefined) {
+      return run;
+    }
+    try {
+      return await this._drive(await this._runs.update({ ...run, ...this._lease() }), blueprint);
+    } catch (e) {
+      if (e instanceof RunChangedError) {
+        return this._runs.find(runId);
+      }
+      throw e;
+    }
   }
 
   find(id: string): Promise<FlowRun | undefined> {
@@ -138,6 +163,7 @@ class FlowEngineImpl implements FlowEngine {
     this._blueprints = memoryBlueprintStore();
     this._delayer = timerDelayer((id, at) => this.wake(id, new Date(at)));
     this._secrets = () => undefined;
+    this._queue = undefined;
     this._maxSteps = MAX_STEPS;
     this._leaseMs = LEASE_MS;
   }
@@ -167,9 +193,9 @@ class FlowEngineImpl implements FlowEngine {
         outputs,
         queue,
         waits: run.waits.filter((w) => !matched.includes(w)),
-        ...this._lease(),
+        ...this._handOff(),
       });
-      return await this._drive(resumed, blueprint);
+      return await this._continue(resumed, blueprint);
     } catch (e) {
       if (e instanceof RunChangedError) {
         return (await this._runs.find(run.id)) ?? run;
@@ -359,6 +385,25 @@ class FlowEngineImpl implements FlowEngine {
     return Object.fromEntries(
       Object.entries(run).filter(([key]) => key !== 'owner' && key !== 'leaseUntil'),
     ) as unknown as FlowRun;
+  }
+
+  /** Drives the run here, or hands it to the queue, whose worker drives it on any pod. */
+  private async _continue(run: FlowRun, blueprint: BlueprintJson): Promise<FlowRun> {
+    if (this._queue === undefined) {
+      return this._drive(run, blueprint);
+    }
+    await this._queue.push(run.id);
+    return run;
+  }
+
+  /**
+   * The lease of a run about to be driven: this process's, or, with a queue, no owner and a time
+   * after which the recovery hands it to the queue again (a job that was lost).
+   */
+  private _handOff(): { owner?: string; leaseUntil: string } {
+    return this._queue === undefined
+      ? this._lease()
+      : { leaseUntil: new Date(Date.now() + this._leaseMs).toISOString() };
   }
 
   /** This process holds the run for `leaseMs` more. */

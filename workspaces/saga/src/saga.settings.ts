@@ -8,11 +8,6 @@ import { FQN } from './namespace.ts';
 @Settings(FQN)
 export class SagaSettings {
   /**
-   * The wait between two rounds of the recovery (`SagaHost`), in milliseconds: a round finds the
-   * runs whose lease ran out and drives them on.
-   */
-  @Field('leyyo.core.Integer') intervalMs = 10_000;
-  /**
    * How long a driver holds a run, in milliseconds; renewed before every try of a step. Longer than
    * any step takes (its `timeoutMs`): a run whose lease ran out is taken over by another pod, which
    * runs the step again.

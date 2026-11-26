@@ -230,6 +230,18 @@ the time it was scheduled for, so a late or early clock loses nothing; `timerDel
 process). The sagas keep their own model and move their host and waits onto it next (flow-22);
 the engine has not taken over the sagas' compensation.
 
+Moved on 2026-11-26 (flow-22): the recovery of the sagas runs in `FlowHost` (`flowRecoveries`
+registers `leyyo.flow.saga`; `SagaSettings.intervalMs` is gone, `FlowSettings.intervalMs` serves
+both), and `SagaHost` only makes the repository of the runs at bootstrap. The sagas keep their own
+model and tests; their waits and deadlines (flow-28, flow-29) will use the base's delayer.
+
+A queue of runs, built on 2026-11-26 (flow-35): `FlowQueue` of `@leyyo/flow` (`push(target)`); with
+one attached (`flowEngine.use({ queue })`), starting, signalling, waking and recovering a run hand
+it to the queue instead of driving it, with a lease without an owner, so a lost job is handed out
+again by the recovery. The worker of the application calls `flowEngine.drive(runId)` on any pod,
+which takes the lease and drives the run; a run another live process holds is left to it. A run is
+driven by one pod at a time; its parallel branches run one after the other there.
+
 Built on 2026-11-26 as well: the runs and the blueprints of the engine on entities
 (`entityRunStore`, `entityBlueprintStore` of `@leyyo/flow-entity`; a run is one record with the
 filterable `status`, `leaseUntil` and `signals`, written with the record's revision) and a delayer
@@ -399,9 +411,9 @@ later step fails the completed ones are undone in reverse order. This is leyyo/c
 
 ### 5.2 Packages
 
-| Package            | Holds                                                                                             |
-| ------------------ | ------------------------------------------------------------------------------------------------- |
-| `@leyyo/flow-saga` | `sagas.define`, the driver, the run entity `SagaRun`, `SagaSettings`, `SagaHost` and its recovery |
+| Package            | Holds                                                                                                                                                               |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@leyyo/flow-saga` | `sagas.define`, the driver, the run entity `SagaRun`, `SagaSettings`, `SagaHost` (the repository at bootstrap) and its recovery, run by `FlowHost` of `@leyyo/flow` |
 
 ### 5.3 Decisions (the user, 2026-11-18)
 
@@ -479,8 +491,8 @@ SagaSettings.leaseMs`) and after every step (`step`, `results`), always with the
 - `start` drives the run in the caller's flow. A failure of the store of the runs is thrown; the
   run is left with its lease and taken over later.
 - `SagaHost` (on the lifecycle when the package is imported) makes the repository at bootstrap, so
-  `leyyo run entity.schema` plans its collection, and runs the recovery from the ready stage to the
-  drain: a round at start and one every `SagaSettings.intervalMs` (10 s) lists the `running` and
+  `leyyo run entity.schema` plans its collection. The recovery is `FlowHost` of `@leyyo/flow` since
+  2026-11-26: a round at start and one every `FlowSettings.intervalMs` (10 s) lists the `running` and
   `compensating` runs of the sagas defined in the process whose lease ran out (at most
   `batchSize`), claims each with a revision update, and drives it on. A round drives its runs one
   after the other.

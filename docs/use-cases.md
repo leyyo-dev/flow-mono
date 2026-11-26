@@ -280,6 +280,21 @@ signal and the recovery find runs by queries, and waits are delayed jobs.
 
 **flow-u119** flow-t115, flow-t116, flow-t117
 
+## Flow runs on every pod: a queue (2026-11-26)
+
+**Situation.** The shop runs thousands of flows a day; one pod must not drive them all, and a pod
+that takes a run must not lose it when it dies.
+
+**What Leyyo offers.** `flowEngine.use({ queue })` with a `FlowQueue` that adds a job of the
+application's queue (`@leyyo/queue`); its worker calls `flowEngine.drive(runId)` on whichever pod
+takes the job. The run's lease keeps two pods from driving it, and the recovery hands a run whose
+job was lost to the queue again.
+
+**What it brings.** Flows spread over the pods of a service with the queue it has; the engine knows
+no queue system.
+
+**flow-u124** flow-t121, flow-t122, flow-t123
+
 ## Placing an order over stock, payment and shipping: a saga (2026-11-18)
 
 **Situation.** Placing an order touches three services: the stock service reserves the items, the
@@ -338,7 +353,7 @@ const run = await placeOrder.start({ orderId, amount }, { id: `place-order-${ord
   (5xx, a timeout) is tried again with backoff first.
 - A compensation that keeps failing leaves the run `failed`, logged, with `{saga}.failed` in the
   outbox: a person knows, and nothing is undone twice.
-- A pod that dies leaves the run with a lease; `SagaHost` of another pod takes it over and goes on
+- A pod that dies leaves the run with a lease; the recovery (`FlowHost` of `@leyyo/flow`) of another pod takes it over and goes on
   from the step it reached. Every write checks the revision, so two drivers never drive one run.
 - `{saga}.completed`, `.compensated` and `.failed` reach the other services exactly when the run
   says so (the outbox in the run's transaction). The error of the run names its class by FQN
@@ -391,7 +406,7 @@ was only slow must not drive the order next to the one that took it over.
 table, a poller and a lock of its own.
 
 **What Leyyo offers.** A running run holds a lease (`leaseMs` of `SagaSettings`, 60000 by
-default, longer than any step). `SagaHost` calls `sagas.recover()` when the application is ready:
+default, longer than any step). `FlowHost` of `@leyyo/flow` calls `sagas.recover()` when the application is ready:
 a run whose lease ran out is taken over and goes on from the step it reached; the steps before it
 are not run again. Every write checks the run's revision, so a driver whose run was taken over
 stops at its next write.

@@ -1,4 +1,4 @@
-import type { FlowDelayer } from '@leyyo/flow';
+import type { FlowDelayer, FlowQueue } from '@leyyo/flow';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import type { RunStatus } from './run-status.ts';
 
@@ -111,6 +111,11 @@ export interface FlowEngineParts {
   readonly blueprints?: BlueprintStore;
   /** Wakes waiting runs at their time (`schedule(runId, at)`); timers of this process by default. */
   readonly delayer?: FlowDelayer;
+  /**
+   * Hands runs to a queue, so any pod of the service drives them (`drive(runId)` in its worker);
+   * without one, the process that starts, signals, wakes or recovers a run drives it.
+   */
+  readonly queue?: FlowQueue;
   /** Reads a `$config` value; a connector gets only the keys it names. Never kept in a run. */
   readonly secrets?: (key: string) => string | undefined;
 }
@@ -128,7 +133,8 @@ export interface FlowEngine {
   check(blueprint: BlueprintJson): void;
   /**
    * Keeps the blueprint and runs it from its start nodes until no step is left, every step left
-   * waits, or a step fails; the run is written after every step.
+   * waits, or a step fails; the run is written after every step. With a queue attached the run is
+   * handed to it and answered `running`.
    * @throws {DeveloperError} `leyyo.flow.engine.invalid-blueprint`.
    */
   start(blueprint: BlueprintJson, options?: StartOptions): Promise<FlowRun>;
@@ -138,6 +144,11 @@ export interface FlowEngine {
   signal(name: string, key: string, data?: unknown): Promise<number>;
   /** Takes over and drives the `running` runs whose owner died; answers how many. */
   recover(now?: Date): Promise<number>;
+  /**
+   * Drives a `running` run that no live process holds: what a queue's worker calls. A run held
+   * by another process, or not running, is answered as it is.
+   */
+  drive(runId: string): Promise<FlowRun | undefined>;
   /** A run by its id, or `undefined`. */
   find(id: string): Promise<FlowRun | undefined>;
   /** Forgets the parts and the settings; only for tests. */

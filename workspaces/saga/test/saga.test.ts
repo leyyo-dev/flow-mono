@@ -13,6 +13,7 @@ import { testMatch, testTool } from '@leyyo/core/testing';
 import { Command, CommandDto, CommandHandler, commands, type CommandExecutor } from '@leyyo/cqrs';
 import { entityStores, repositories, type OutboxEvent } from '@leyyo/entity';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { FlowHost, FlowSettings } from '@leyyo/flow';
 import { SagaHost, SagaSettings, sagas, SagaStepTimeoutError, type Saga } from '@leyyo/flow-saga';
 
 // The commands of the services a placed order goes through.
@@ -485,9 +486,9 @@ describe('takeover and recovery', () => {
     });
   });
 
-  test('[saga-t24] SagaHost recovers the runs when the application is ready', async () => {
+  test('[saga-t24] FlowHost of @leyyo/flow recovers the runs when the application is ready', async () => {
     settings.load();
-    settings.$testSet(SagaSettings, { intervalMs: 20 });
+    settings.$testSet(FlowSettings, { intervalMs: 20 });
     definePlaceOrder();
     await crashed('crash-2', 3);
     await withHandlers(async () => {
@@ -495,7 +496,7 @@ describe('takeover and recovery', () => {
         assert.equal((await sagas.runs.get('crash-2')).status, 'completed');
       });
       testMatch.same(script.calls, ['ship o9']);
-    }, [SagaHost]);
+    }, [SagaHost, FlowHost]);
   });
 
   test('[saga-t25] a run with a lease still running is left to its driver', async () => {
