@@ -357,11 +357,12 @@ must reach the flow that waited for it.
 `error` with its failure, `start` goes on at once; the callee is a run of its own that names its
 caller and gets its `$ctx`. `flowEngine.checkCalls` refuses flows that call each other and
 callees that are not published; `maxCallDepth` stops what only shows at run time;
-`flowEngine.cancel` cancels a run with the runs it waits for.
+`flowEngine.cancel` cancels a run with the runs it waits for, which close their open human
+tasks as `cancelled`, so nobody answers a task of a stopped flow.
 
 **What it brings.** Shared sub-flows without copies, with records small enough to keep for years.
 
-**flow-u147** flow-t140, flow-t141, flow-t142, flow-t143, flow-t144, flow-t145, flow-t146
+**flow-u147** flow-t140, flow-t141, flow-t142, flow-t143, flow-t144, flow-t145, flow-t146, flow-t222
 
 ## An expense claim a manager approves: human tasks (2026-11-26)
 

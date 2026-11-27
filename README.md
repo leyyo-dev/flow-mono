@@ -42,6 +42,19 @@ Workspaces (each versions on its own):
 
 - `workspaces/code`: `@leyyo/flow-code`, the `Code` node in QuickJS on WebAssembly, off by default (`x-be-component`).
 
+## Which one
+
+- **A state machine** (`@leyyo/flow-fsm`, `@leyyo/flow-entity`) when a document has a status and
+  rules on how it may change: it checks one move at a time and keeps no state of its own; the
+  record keeps the status, and nothing runs between moves but the timeouts of a state.
+- **A saga** (`@leyyo/flow-saga`) when one business step spans several services and has no
+  transaction across them: its steps are commands written in code, run in order, and the completed
+  ones are undone by their compensations when a later one fails.
+- **The flow engine** (`@leyyo/flow-engine`) when the process has branches, loops, waits, signals,
+  human tasks or flows that call flows, or when it is drawn and changed as data: a blueprint is
+  kept with its versions and published without a deploy, and a run keeps the version it started
+  with.
+
 ## Commands
 
 - `npm run check`: types, lint, format, unused code (knip) and tests; it must pass before a commit.

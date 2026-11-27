@@ -42,7 +42,11 @@ Decided 2026-11-25:
 - **Extension** (`fork` of the draft) is `extend<Doc>()(spec)`: two calls, because a given type
   argument stops TypeScript from inferring the others; `false` removes a move.
 - **JSON** is `toJSON()` / `stateMachines.fromJson(json, functions)`; the JSON from a database is
-  checked as strictly as a spec.
+  checked as strictly as a spec. The JSON holds the states, the moves and the names of the guards,
+  actions and hooks; the functions stay in code and are joined by name. JSON cannot carry code, and
+  a stored machine can then only name functions the application ships: nothing read from a
+  database is run as code, and a name without its function fails when the machine is made, not
+  on the first move.
 - **Errors:** `TransitionNotAllowedError` (no such move, also an unknown state read from a store)
   and `TransitionRefusedError` (the guard said no), both `ConflictError`s.
 - No hooks of `@leyyo/core` yet (`prd.2.1` asks them of pooled packages); the machine's own hooks
@@ -559,9 +563,15 @@ later step fails the completed ones are undone in reverse order. This is leyyo/c
 - **Orchestration, not choreography.** A saga definition lists its steps in order; the driver
   runs them. Each step sends a command through `commands.send` of `@leyyo/cqrs`, so a step is
   handled in the process or routed to the service that owns it, with the validation, the log line,
-  the metrics and the span of the bus. A step may have a compensating command.
+  the metrics and the span of the bus. A step may have a compensating command. The order of the
+  steps and how far a run got are kept in one place, its run record, so a failure knows exactly
+  which steps to undo and a run left by a pod that died is taken over from that record. With
+  choreography (each service reacting to the events of the others) that state is spread over the
+  services, and no one place can tell what to undo.
 - **Compensation in reverse order.** On a failure the completed steps are undone from the last one
-  back, each with its compensating command; a step without one is skipped.
+  back, each with its compensating command; a step without one is skipped. A later step may build on
+  the earlier ones (its command and its compensation read their `results`), so what depends on a
+  step is undone before that step, as in the saga pattern.
 - **The state is an entity record.** Every run is a record of `leyyo.flow.saga.SagaRun` in the
   application's entity store, written after every step (and before every try) with its revision.
   Its end events go to the entity outbox in the same transaction as its last state.
