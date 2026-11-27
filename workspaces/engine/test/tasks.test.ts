@@ -390,4 +390,54 @@ describe('human tasks', () => {
       ['opened', 'claimed', 'released', 'delegated', 'snoozed', 'answered', 'done'],
     );
   });
+
+  test("[flow-t222] cancelling a run cancels the callee it waits on and closes the callee's open task", async () => {
+    const entries: string[] = [];
+    flowTasks.onLogged((task, entry) => {
+      entries.push(`${task.id} ${entry.kind}`);
+    });
+    await flowEngine.activate(approval());
+    const parent = await flowEngine.start(
+      {
+        fqn: 'velo.office.Trip',
+        version: 1,
+        nodes: [
+          {
+            id: 'expense',
+            connector: 'leyyo.flow.engine.FlowCall@1',
+            inputs: { flow: 'velo.office.Expense@1', input: claim },
+          },
+          note('booked'),
+        ],
+        edges: [edge('expense', 'default', 'booked')],
+      },
+      { input: {} },
+    );
+    const callee = `${parent.id}:expense:1`;
+    const task = `${callee}:approve:1`;
+    assert.deepEqual(
+      [
+        parent.status,
+        (await flowEngine.find(callee))?.status,
+        (await flowTasks.find(task))?.status,
+      ],
+      ['waiting', 'waiting', 'open'],
+    );
+    const cancelled = await flowEngine.cancel(parent.id);
+    const closed = await flowTasks.find(task);
+    assert.deepEqual(
+      [
+        cancelled?.status,
+        (await flowEngine.find(callee))?.status,
+        closed?.status,
+        closed?.result,
+        closed?.log?.at(-1)?.kind,
+      ],
+      ['cancelled', 'cancelled', 'cancelled', 'cancelled', 'cancelled'],
+    );
+    assert.deepEqual(entries, [`${task} opened`, `${task} cancelled`]);
+    // Neither run goes on: the task's `cancelled` port and the caller's next node stay unvisited.
+    assert.deepEqual(visited, ['asked']);
+    assert.equal((await flowTasks.inbox({ user: 'mert' })).pagination.total, 0);
+  });
 });
