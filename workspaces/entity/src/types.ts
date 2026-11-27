@@ -92,7 +92,8 @@ export interface EntityMachines {
    * Binds a machine to the state field of an entity; its timeouts run as delayed jobs of
    * `@leyyo/delayed-entity`.
    * @throws {DeveloperError} `leyyo.flow.entity.duplicate` for a second machine of the same name,
-   * `leyyo.flow.entity.invalid-topic` when no topic comes from the machine's name.
+   * `leyyo.flow.entity.invalid-topic` when no topic comes from the machine's name,
+   * `leyyo.flow.entity.other-machine` when the field's `@IsState` names another machine.
    */
   bind<
     S extends string,

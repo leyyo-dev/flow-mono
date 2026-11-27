@@ -1,6 +1,7 @@
 {
   "leyyo.flow.fsm.error": {
     "EventNotAllowedError": "The machine {{machine}} has no move for {{event}} from {{from}}",
+    "IsState": "Must be a state of {{machine}}",
     "TransitionNotAllowedError": "The machine {{machine}} cannot go from {{from}} to {{to}}",
     "TransitionRefusedError": "The guard {{guard}} of the machine {{machine}} refused the move from {{from}} to {{to}}"
   }

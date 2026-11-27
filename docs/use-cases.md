@@ -155,6 +155,28 @@ change of the field with `StateChangeDeniedError` (409).
 
 **flow-u66** flow-t60, flow-t61, flow-t62, flow-t63, flow-t64, flow-t65, flow-t82, flow-t205
 
+## The machine of a field in the API documents (2026-11-27)
+
+**Situation.** A client, a code generator or an AI agent reads a bike's API document and sees
+`state: string`. It cannot tell which states exist, which moves lead from `reserved`, or which
+event picks a bike up, so the "where can this go next" buttons are typed by hand and drift from
+the machine.
+
+**What Leyyo offers.** `@IsState(() => bikeMachine)` on the field checks that a value is one of the
+machine's states and tells the API documents of `@leyyo/doc` the machine: the field keeps its
+`enum` of states and names the machine (`x-leyyo-state-machine: 'velo.fleet.BikeState'`), and
+the machine is written once per document (`x-leyyo-state-machines`), guards and actions by name.
+`entityMachines.bind` refuses a field whose `@IsState` names another machine.
+
+**What it brings.**
+
+- The document shows the possible moves of the field, never a copy typed by hand.
+- Ten fields on one machine carry one copy of it.
+- The flow packages and the documents never import each other: the rule's named properties are
+  the meeting point.
+
+**flow-u221** flow-t217, flow-t218, flow-t219, flow-t220
+
 ## Connectors the application attaches (2026-11-26)
 
 **Situation.** Velo's flows send mail, SMS and calls to its own services. The flow engine should

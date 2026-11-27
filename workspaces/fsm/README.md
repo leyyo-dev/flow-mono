@@ -61,6 +61,11 @@ const { to, doc } = await bikeMachine.transition({ from: bike.state, to: 'rented
 
 - `machine.extend<Doc>()({ ... })` adds states and functions and changes moves (`false` removes one).
 - `machine.toJSON()` and `stateMachines.fromJson(json, functions)` keep a machine in a database.
+- `@IsState(() => bikeMachine)` on a DTO field: the value must be one of the machine's states, and
+  the API documents of `@leyyo/doc` show the field's states, the machine's name
+  (`x-leyyo-state-machine`) and the machine once (`x-leyyo-state-machines`), guards and actions by
+  name. A function gives a machine defined after the class. `stateMachines.findByField(cls, field)`
+  gives the machine a field names.
 
 Developer errors: `leyyo.flow.fsm.invalid-machine` (a spec or JSON that breaks the rules),
 `no-timeout` (`fireTimeout` of a state without one), `not-serializable` (`toJSON` of a machine whose

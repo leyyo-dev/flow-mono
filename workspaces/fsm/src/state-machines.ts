@@ -1,15 +1,20 @@
-import { DeveloperError } from '@leyyo/core';
+import { DeveloperError, fieldsOf, type AnyClass } from '@leyyo/core';
 import { definitionCheck } from './definition-check.ts';
 import { EventNotAllowedError } from './errors/event-not-allowed.error.ts';
 import { TransitionNotAllowedError } from './errors/transition-not-allowed.error.ts';
 import { TransitionRefusedError } from './errors/transition-refused.error.ts';
 import { isoDuration } from './iso-duration.ts';
+import { FQN } from './namespace.ts';
 import type { Definition, LooseEvents, LooseFn, LooseTimeout } from './internal.types.ts';
+import { machineDocs } from './machine-docs.ts';
+import { machineJson } from './machine-json.ts';
 import type {
   DueTimeout,
   EventInput,
+  IsStateOptions,
   MachineExtension,
   MachineJsonFunctions,
+  MachineOfField,
   MachineSpec,
   StateMachine,
   StateMachineJson,
@@ -206,49 +211,17 @@ class StateMachineImpl<
   }
 
   toJSON(): StateMachineJson {
-    const { name, states, initial, defaults, transitions, events, timeouts } = this._def;
-    const rules: Record<string, Record<string, true | TransitionRule>> = {};
-    for (const [from, targets] of Object.entries(transitions)) {
-      rules[from] = {};
-      for (const [to, rule] of Object.entries(targets)) {
-        rules[from][to] = Object.keys(rule).length === 0 ? true : { ...rule };
-      }
-    }
-    return {
-      name,
-      states: [...states],
-      initial,
-      ...(defaults.before === undefined && defaults.after === undefined
-        ? {}
-        : { defaults: { ...defaults } }),
-      transitions: rules,
-      ...(Object.keys(events).length === 0 ? {} : { events: structuredClone(events) }),
-      ...(Object.keys(timeouts).length === 0 ? {} : { timeouts: this._timeoutsJson(timeouts) }),
-    };
+    return machineJson.write(this._def, true) as unknown as StateMachineJson;
   }
 
-  /** The timeouts as JSON; a function in `after` has no JSON form. */
-  private _timeoutsJson(
-    timeouts: Readonly<Record<string, LooseTimeout>>,
-  ): Record<string, { after: string; to?: string; action?: string; trigger?: string }> {
-    const json: Record<string, { after: string; to?: string; action?: string; trigger?: string }> =
-      {};
-    for (const [state, timeout] of Object.entries(timeouts)) {
-      const { after } = timeout;
-      if (typeof after !== 'string') {
-        throw new DeveloperError(
-          'leyyo.flow.fsm.not-serializable',
-          `The timeout of ${state} in the machine ${this._def.name} has a function in after`,
-          {
-            machine: this._def.name,
-            state,
-            hint: 'A function has no JSON form, so the machine cannot be kept as JSON.',
-            fix: 'Give after as an ISO 8601 duration, or keep this machine in code.',
-          },
-        );
-      }
-      json[state] = { ...timeout, after };
-    }
+  /**
+   * The machine for a document (`IsState`, the API documents): `toJSON()` without the name, which
+   * the document keys it by; a timeout whose `after` is a function is written without `after` (its
+   * delay depends on the record), so it never throws.
+   */
+  toDocJson(): Record<string, unknown> {
+    const json = machineJson.write(this._def, false);
+    delete json['name'];
     return json;
   }
 
@@ -336,6 +309,9 @@ class StateMachineImpl<
   }
 }
 
+/** The FQN of the rule `IsState`, which names the machine of a field. */
+const IS_STATE = FQN.of('IsState');
+
 class StateMachinesImpl implements StateMachines {
   define<S extends string, D>(): <
     G extends string = never,
@@ -383,6 +359,13 @@ class StateMachinesImpl implements StateMachines {
         clone: functions?.clone,
       }),
     );
+  }
+
+  findByField(cls: AnyClass, field: string): MachineOfField | undefined {
+    const rule = fieldsOf(cls)
+      .find((f) => f.name === field)
+      ?.validators.find((v) => v.spec.fqn === IS_STATE);
+    return rule === undefined ? undefined : machineDocs.resolve(rule.options as IsStateOptions);
   }
 }
 

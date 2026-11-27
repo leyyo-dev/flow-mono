@@ -1,4 +1,4 @@
-import type { MachineDefaults, TransitionRule } from './types.ts';
+import type { IsStateOptions, MachineDefaults, MachineOfField, TransitionRule } from './types.ts';
 
 /** A guard, an action or a hook as the machine keeps it: names only, no generics. */
 export type LooseFn = (ctx: {
@@ -51,4 +51,24 @@ export interface RawDefinition {
   readonly actions?: unknown;
   readonly hooks?: unknown;
   readonly clone?: unknown;
+}
+
+/** The JSON of machines for the API documents (`IsState`). */
+export interface MachineDocs {
+  /**
+   * The machine as a document writes it: `toJSON()` without the name, a timeout whose `after` is a
+   * function without `after`; never throws for a machine of this package.
+   */
+  of(machine: MachineOfField): Record<string, unknown>;
+  /** The machine the options of `IsState` give. */
+  resolve(options: IsStateOptions): MachineOfField;
+}
+
+/** Writes the definition of a machine as JSON. */
+export interface MachineJson {
+  /**
+   * The machine as JSON (`toJSON()`); `strict` refuses a function in a timeout's `after`
+   * (`leyyo.flow.fsm.not-serializable`), otherwise that timeout is written without `after`.
+   */
+  write(def: Definition, strict: boolean): Record<string, unknown>;
 }

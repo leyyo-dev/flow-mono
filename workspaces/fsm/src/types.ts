@@ -1,3 +1,5 @@
+import type { AnyClass } from '@leyyo/core';
+
 /** Every field of `T`, nested ones too, as read-only; functions stay as they are. */
 export type DeepReadonly<T> = T extends (...args: never[]) => unknown
   ? T
@@ -348,6 +350,15 @@ export interface StateMachine<
   toJSON(): StateMachineJson;
 }
 
+/** What a field's rule `IsState` needs of a machine: its name, its states and its JSON. */
+export type MachineOfField = Pick<StateMachine<string, never>, 'name' | 'states' | 'toJSON'>;
+
+/**
+ * The machine of `IsState`: the machine, or a function that gives it, for a machine defined after
+ * the class it is used on (a machine typed with the class itself).
+ */
+export type IsStateOptions = MachineOfField | (() => MachineOfField);
+
 /** Makes state machines. */
 export interface StateMachines {
   /**
@@ -375,6 +386,11 @@ export interface StateMachines {
     json: StateMachineJson,
     functions?: MachineJsonFunctions<S, D>,
   ): StateMachine<S, D>;
+  /**
+   * The machine whose state a field of a DTO holds, named by its rule `@IsState(...)`; `undefined`
+   * when the field has none (or the class has no such field).
+   */
+  findByField(cls: AnyClass, field: string): MachineOfField | undefined;
 }
 
 /** The functions that `stateMachines.fromJson` joins with the JSON of a machine. */

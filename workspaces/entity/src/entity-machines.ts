@@ -11,6 +11,7 @@ import {
   type Repo,
 } from '@leyyo/entity';
 import {
+  stateMachines,
   TransitionNotAllowedError,
   TransitionRefusedError,
   type StateMachine,
@@ -288,6 +289,20 @@ class EntityMachinesImpl implements EntityMachines {
           machine: machine.name,
           hint: 'A timeout job finds its machine by name, so a name is bound once per process.',
           fix: 'Bind each machine once, where the application sets up its entities.',
+        },
+      );
+    }
+    const declared = stateMachines.findByField(options.entity, options.field);
+    if (declared !== undefined && declared.name !== machine.name) {
+      throw new DeveloperError(
+        'leyyo.flow.entity.other-machine',
+        `The field ${options.field} holds the states of ${declared.name}, not of ${machine.name}`,
+        {
+          machine: machine.name,
+          declared: declared.name,
+          field: options.field,
+          hint: 'The rule @IsState of the field names the machine the API documents show for it.',
+          fix: `Bind ${declared.name} to the field, or name ${machine.name} in its @IsState.`,
         },
       );
     }

@@ -14,7 +14,7 @@ import {
 } from '@leyyo/entity';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
 import { entityMachines, StateChangeDeniedError, type EntityMachine } from '@leyyo/flow-entity';
-import { stateMachines, TransitionRefusedError } from '@leyyo/flow-fsm';
+import { IsState, stateMachines, TransitionRefusedError } from '@leyyo/flow-fsm';
 
 // The rental e-bike fleet of Velo: a bike reserved for a customer waits two hours for its pick-up.
 type BikeState = 'available' | 'reserved' | 'rented' | 'in-repair';
@@ -213,5 +213,37 @@ describe('timeouts', () => {
     assert.ok(stale instanceof RevisionConflictError);
     await threeHoursLater();
     assert.equal((await repo.get(created.id)).state, 'available');
+  });
+});
+
+describe('the field of the machine', () => {
+  test('[flow-t220] bind takes the machine its field names with @IsState and refuses another', () => {
+    @Entity(FQN)
+    class DockedBike {
+      @Field('leyyo.core.PlainText') id!: string;
+      @IsState(() => dockMachine) @Field('leyyo.core.PlainText') state!: 'docked' | 'out';
+    }
+    const dockMachine = stateMachines.define<'docked' | 'out', DockedBike>()({
+      name: FQN.of('DockState'),
+      states: ['docked', 'out'],
+      initial: 'docked',
+      transitions: { docked: { out: true }, out: { docked: true } },
+    });
+    assert.equal(
+      entityMachines.bind(dockMachine, { entity: DockedBike, field: 'state' }).machine,
+      dockMachine,
+    );
+    entityMachines.$testReset();
+    const error = testTool.errorOf(() =>
+      entityMachines.bind(bikeMachine, {
+        entity: DockedBike,
+        field: 'state',
+      }),
+    );
+    assert.equal((error as { code?: unknown }).code, 'leyyo.flow.entity.other-machine');
+    assert.deepEqual(
+      (error as { params?: Record<string, unknown> }).params?.['declared'],
+      'velo.rental.DockState',
+    );
   });
 });

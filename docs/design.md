@@ -100,6 +100,20 @@ scheduling in `@leyyo/flow-entity` (section 3.1).
   `entityContext.runIn` of `@leyyo/entity` 2.0.41 (entity-562), since a job has no call of the
   tenant.
 
+### 3.2 The machine of a field in the API documents (doc-137, 2026-11-27)
+
+- `@IsState(machine | () => machine)` of `@leyyo/flow-fsm` is a validator of the field: the value
+  must be one of the machine's states (the move is the machine's). A function gives a machine
+  defined after the class, as a machine typed with its class is.
+- Its named properties are read by `@leyyo/doc`: `json-schema` (`{ enum, 'x-leyyo-state-machine' }`)
+  and `state-machine` (`{ name, definition }`, the machine's `toJSON()` without the name; a
+  timeout whose `after` is a function is written without `after`, so a document never fails on it).
+  Neither repository imports the other; `@leyyo/core`'s rule properties are the meeting point.
+- A rule on the field, not `entityMachines.bind`: a binding is a runtime registry the documents
+  would have to import, and it knows the entity class only, not the DTOs made from it.
+  `stateMachines.findByField(cls, field)` reads the rule; `bind` refuses a field whose `@IsState`
+  names another machine (`leyyo.flow.entity.other-machine`) and binds a field without it as before.
+
 ## 4. The flow engine (analysis of the draft, 2026-11-25)
 
 A second draft describes a visual flow platform (Node-RED canvas, Camunda-like gates, BullMQ,
