@@ -694,7 +694,7 @@ data)`); the saga's `timeoutMs` is a cancellation scope around each step. The qu
 application's `onEnd` with the topic of the end (no outbox on Temporal). Unlike the entity store,
 a signal names its run and `retryCompensation`, `close` and the saga metrics are not there yet.
 `Saga.spec` (new in `@leyyo/flow-saga`) gives the driver the definition. The local server is the
-container `my-temporal` (`FLOW_TEMPORAL_ADDRESS`).
+container `ly-temporal` (`FLOW_TEMPORAL_ADDRESS`).
 
 Fixed the same day after the site session's review: ids are never reused (a start with the id of
 an ended run answers it; another saga's id is `leyyo.flow.temporal.id-taken`), signals carry the

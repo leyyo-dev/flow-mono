@@ -110,5 +110,5 @@ await worker.run(); // worker.shutdown() at the drain
   started before 0.1.2 has no saga in its memo, so a start with its id answers it whatever saga
   asks.
 
-Local server: the container `my-temporal` (`FLOW_TEMPORAL_ADDRESS=127.0.0.1:17233`,
+Local server: the container `ly-temporal` (`FLOW_TEMPORAL_ADDRESS=127.0.0.1:47233`,
 `FLOW_TEMPORAL_NAMESPACE=default`); the tests are skipped without the address.
