@@ -1,11 +1,12 @@
 import { afterEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { packageGuard, type DeveloperError } from '@leyyo/core';
+import { backgroundWork, packageGuard, type DeveloperError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { FlowHost, flowRecoveries, timerDelayer } from '@leyyo/flow';
 
 afterEach(() => {
   flowRecoveries.$testReset();
+  backgroundWork.$testReset();
 });
 
 describe('recoveries', () => {
@@ -60,5 +61,23 @@ describe('recoveries', () => {
     await delayer.schedule('run-1', new Date(Date.now() + 10).toISOString());
     await new Promise((resolve) => setTimeout(resolve, 40));
     assert.deepEqual(woken, ['run-1']);
+  });
+
+  test('[flow-t223] a wake of timerDelayer is pending work of backgroundWork until it ends', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let isWoken = false;
+    const delayer = timerDelayer(() => {
+      isWoken = true;
+      return gate;
+    });
+    await delayer.schedule('run-2', new Date().toISOString());
+    await testTool.until(() => isWoken);
+    assert.equal(backgroundWork.pending, 1);
+    release();
+    await backgroundWork.settle();
+    assert.equal(backgroundWork.pending, 0);
   });
 });
