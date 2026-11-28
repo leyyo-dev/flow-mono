@@ -30,6 +30,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+Stability: experimental — 0.x, no stability promise yet.
+
 # @leyyo/flow-saga-temporal
 
 The sagas of `@leyyo/flow-saga` on [Temporal](https://temporal.io): the same definitions

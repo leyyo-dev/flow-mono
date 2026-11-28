@@ -22,6 +22,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+Stability: experimental — 0.x, no stability promise yet.
+
 # @leyyo/flow-expression
 
 Expressions for the flows of `@leyyo/flow-engine`, on [JSONata](https://jsonata.org): a safe

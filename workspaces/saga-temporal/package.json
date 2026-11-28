@@ -1,9 +1,10 @@
 {
   "name": "@leyyo/flow-saga-temporal",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Sagas of @leyyo/flow-saga on Temporal: the same step definitions, with the state, the retries, the waits and the deadlines kept by a Temporal cluster instead of the entity store",
   "keywords": [
     "leyyo",
+    "experimental",
     "typescript",
     "flow",
     "saga",

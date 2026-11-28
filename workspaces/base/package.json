@@ -1,9 +1,10 @@
 {
   "name": "@leyyo/flow",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "The base of the flows of the Leyyo platform: what state machines, sagas and the flow engine share, the recovery host of their runs and the delayer that wakes them",
   "keywords": [
     "leyyo",
+    "stable",
     "typescript",
     "flow",
     "x-be-component",

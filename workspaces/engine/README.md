@@ -22,6 +22,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+Stability: stable — follows semantic versioning from 1.0.
+
 # @leyyo/flow-engine
 
 The flow engine. It knows no channel: email, SMS or HTTP are connectors that the application

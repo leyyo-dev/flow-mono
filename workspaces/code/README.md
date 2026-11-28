@@ -20,6 +20,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+Stability: experimental — 0.x, no stability promise yet.
+
 # @leyyo/flow-code
 
 Code typed into the blueprints of `@leyyo/flow-engine`, **off by default**: JavaScript run in

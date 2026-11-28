@@ -12,6 +12,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+Stability: stable — follows semantic versioning from 1.0.
+
 # @leyyo/flow-fsm
 
 State machines: the states of a document and the moves between them, with named guards, actions and

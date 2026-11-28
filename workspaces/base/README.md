@@ -12,6 +12,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+Stability: stable — follows semantic versioning from 1.0.
+
 # @leyyo/flow
 
 What the flows of Leyyo share: the state machines, the sagas and the flow engine keep their own

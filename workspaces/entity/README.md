@@ -22,6 +22,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+Stability: stable — follows semantic versioning from 1.0.
+
 # @leyyo/flow-entity
 
 A state machine of `@leyyo/flow-fsm` on the state field of an entity of `@leyyo/entity`. A move reads

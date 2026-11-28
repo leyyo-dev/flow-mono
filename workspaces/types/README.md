@@ -22,6 +22,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+Stability: stable — follows semantic versioning from 1.0.
+
 # @leyyo/flow-types
 
 The JSON shapes of the flows, for Node.js and front ends alike; types only, no dependencies, no
