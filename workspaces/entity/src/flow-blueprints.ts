@@ -100,7 +100,11 @@ class FlowBlueprintsImpl implements FlowBlueprints {
     if (found['status'] !== 'draft') {
       throw new BlueprintPublishedError({ flow: id, status: found['status'] });
     }
-    await this._repo().update(id, { blueprint }, { revision: found['_revision'] as number });
+    await this._repo().update(
+      id,
+      { blueprint },
+      found._revision === undefined ? {} : { revision: found._revision },
+    );
   }
 
   async publish(ref: string): Promise<void> {

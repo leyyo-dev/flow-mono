@@ -245,7 +245,7 @@ class EntityBlueprintStore implements BlueprintStore {
             version: blueprint.version,
             ...(doc['status'] === undefined ? { status: 'published' } : {}),
           },
-          { revision: doc['_revision'] as number },
+          doc._revision === undefined ? {} : { revision: doc._revision },
         );
       }
       if (page.items.length < PAGE) {

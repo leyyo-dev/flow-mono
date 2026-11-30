@@ -629,7 +629,7 @@ store `main` unless `sagas.configure` says otherwise:
 Plus the system fields of the repository (`createdAt`, `updatedAt`, `_revision`, ...). The FQN
 starts with `leyyo.`, which `@leyyo/entity` refuses to applications (a broker refuses those
 topics); the package passes the repository option `leyyoOwned`, added to entity-mono for it. The
-entity writes no record events of its own (no trash, no pair fields, no relations to it).
+entity writes no record events of its own (no trash, no lookup fields, no relations to it).
 
 ### 5.5 Driving and recovery
 

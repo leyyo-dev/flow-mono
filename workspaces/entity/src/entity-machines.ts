@@ -74,7 +74,7 @@ class EntityMachineImpl<
     const doc = await moving.run(true, () =>
       this._repo().insert({ ...input, [this.field]: state }, options),
     );
-    await this._schedule(doc as D, state, this._repo().ref(doc).isolation);
+    await this._schedule(doc as D, state, this._repo().identity(doc).isolation);
     return doc as D;
   }
 
@@ -158,7 +158,7 @@ class EntityMachineImpl<
     const { from, to } = result;
     const isMove = from !== to;
     if (isMove) {
-      await this._schedule({ ...result.doc, id }, to, this._repo().ref(current).isolation);
+      await this._schedule({ ...result.doc, id }, to, this._repo().identity(current).isolation);
     }
     const { changes, unset } = this._diff(current, result.doc as EntityDocument);
     const events: RecordOutboxEvent[] = [];
