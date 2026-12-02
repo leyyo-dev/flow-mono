@@ -39,6 +39,7 @@ export type {
   TaskStore,
 } from './task-types.ts';
 export { flowMetrics, type FlowMetrics } from './flow-metrics.ts';
+export { FlowEngineHost } from './flow-engine-host.ts';
 export { FlowTriggerHost } from './flow-triggers.ts';
 export { memoryBlueprintStore, memoryRunStore } from './memory-run-store.ts';
 export { PortKindItems, type PortKind } from './port-kind.ts';

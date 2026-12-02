@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { ConflictError, defineNamespace, Dto, Field, type DeveloperError } from '@leyyo/core';
+import { ConflictError, defineNamespace, DeveloperError, Dto, Field } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import {
+  FlowEngineHost,
   flowConnectors,
   flowEngine,
   memoryRunStore,
@@ -222,5 +223,38 @@ describe('limits and the store', () => {
     const error = await testTool.rejectionOf(store.update({ ...run, revision: 1 }));
     assert.ok(error instanceof RunChangedError);
     assert.equal((await store.find(run.id))?.revision, run.revision);
+  });
+});
+
+describe('opening the run store', () => {
+  test('[flow-t255] the engine opens its run store once at the ready stage; a failed opening is tried again, another store is opened again', async () => {
+    let opened = 0;
+    let shouldFail = true;
+    const runs = {
+      ...memoryRunStore(),
+      open: (): Promise<void> => {
+        opened++;
+        return shouldFail
+          ? Promise.reject(new DeveloperError('leyyo.entity.records.missing-collection', 'missing'))
+          : Promise.resolve();
+      },
+    };
+    const start = (): Promise<void> => testTool.lifecycle([FlowEngineHost] as never[]).start();
+    flowEngine.use({ runs });
+    assert.equal(
+      await testTool.rejectionCodeOf(start()),
+      'leyyo.entity.records.missing-collection',
+    );
+    assert.equal(opened, 1);
+    shouldFail = false;
+    await start();
+    await start();
+    assert.equal(opened, 2);
+    flowEngine.use({ runs: { ...runs } });
+    await start();
+    assert.equal(opened, 3);
+    // A store without open needs nothing.
+    flowEngine.use({ runs: memoryRunStore() });
+    await start();
   });
 });

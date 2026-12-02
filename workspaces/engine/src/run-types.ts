@@ -125,6 +125,14 @@ export interface RunCaller {
  * step's outputs, its queue and its counters are written together or not at all.
  */
 export interface RunStore {
+  /**
+   * Resolves what the store is plugged into and checks it (a records store checks that its tables
+   * exist); a store without one needs nothing. `FlowEngineHost` calls it once, when the
+   * application gets ready (again for another store attached with `flowEngine.use`), so a store
+   * that cannot run stops the start instead of the first run; a failed opening is tried again at
+   * the next start.
+   */
+  open?(): Promise<void>;
   insert(run: FlowRun): Promise<void>;
   find(id: string): Promise<FlowRun | undefined>;
   /**

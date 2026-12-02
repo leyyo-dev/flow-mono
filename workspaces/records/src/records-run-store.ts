@@ -13,8 +13,10 @@ export interface RecordsRunStoreOptions {
   readonly store?: string;
   /**
    * Creates the collections and their indexes at `open` unless they exist (`applySchema`);
-   * `false` by default: a schema step of the application makes them once per deploy. Pods that
-   * open together may all create them; an object another pod made meanwhile counts as made.
+   * `false` by default: the schema step `records.flow.{store}` of `@leyyo/core` makes them
+   * (`leyyo run core.schema`), and in development and test the start does
+   * (`schemaSteps.isOnStart`). Pods that open together may all create them; an object another pod
+   * made meanwhile counts as made.
    */
   readonly shouldCreateCollections?: boolean;
 }
@@ -32,16 +34,22 @@ export interface RecordsRunStore extends RunStore {
   /** The collection of the signals the runs wait for (`findWaiting`), one record per pair. */
   readonly signals: RecordCollection;
   /**
-   * Finds the entity store; with `shouldCreateCollections`, creates the collections first. The
-   * first call of any other method finds the store too.
-   * @throws {DeveloperError} `leyyo.entity.store.not-found`.
+   * Finds the entity store; with `shouldCreateCollections`, creates the collections first. Then
+   * `start()` of each collection makes it where `schemaSteps.isOnStart()` of `@leyyo/core` says so
+   * (development and test) and checks that it and its indexes exist, so in staging and production
+   * the start stops until `leyyo run core.schema` made them. `FlowEngineHost` of
+   * `@leyyo/flow-engine` calls it at the start; the first call of any other method finds the store
+   * too, without the check.
+   * @throws {DeveloperError} `leyyo.entity.records.missing-collection`,
+   * `leyyo.entity.store.not-found`.
    */
   open(): Promise<void>;
   /** What the schema step makes: the two collections and their indexes. */
   planSchema(): Promise<readonly string[]>;
   /**
-   * Creates the collections and their indexes unless they exist (`ensure()` of the record layer):
-   * a schema step, never on every connect.
+   * Creates the collections and their indexes unless they exist (`ensure()` of the record layer),
+   * never on every connect; the step `records.flow.{store}` of `leyyo run core.schema` does the
+   * same.
    */
   applySchema(): Promise<void>;
 }

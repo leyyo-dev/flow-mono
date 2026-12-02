@@ -1,10 +1,16 @@
 import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, defineNamespace } from '@leyyo/core';
+import { config, defineNamespace, SchemaConfig } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { entityStores, type EntityStore } from '@leyyo/entity';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
-import { flowConnectors, flowEngine, memoryRunStore, RunChangedError } from '@leyyo/flow-engine';
+import {
+  FlowEngineHost,
+  flowConnectors,
+  flowEngine,
+  memoryRunStore,
+  RunChangedError,
+} from '@leyyo/flow-engine';
 import { recordsRunStore, type RecordsRunStore } from '@leyyo/flow-records';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { paidWait, runStoreSuite, shopRun } from './run-store-suite.ts';
@@ -142,5 +148,34 @@ describe('the records run store', () => {
     assert.equal(await flowEngine.recover(), 1);
     testMatch.like(await flowEngine.find(second.id), { status: 'completed' });
     assert.deepEqual(visited, ['placed', 'ship', 'placed', 'ship']);
+  });
+
+  test('[flow-t256] the start opens the run store: in production a missing collection stops it, in development and test it is made', async () => {
+    const entity = MemoryEntityStore.create('flow-strict').strictSchema(true).attach();
+    await entity.connect();
+    const store = recordsRunStore({ store: 'flow-strict' });
+    flowEngine.use({ runs: store });
+    try {
+      // Staging and production: the collections wait for leyyo run core.schema.
+      config.$testSet(SchemaConfig, { onStart: false });
+      const stopped = testTool.lifecycle([FlowEngineHost] as never[]);
+      assert.equal(
+        await testTool.rejectionCodeOf(stopped.start()),
+        'leyyo.entity.records.missing-collection',
+      );
+      assert.equal((await store.runs.collection.inspect())?.hasCollection, false);
+      // Development and test (the default of a test run): the start makes them, then checks them.
+      config.$testSet(SchemaConfig, {});
+      const started = testTool.lifecycle([FlowEngineHost] as never[]);
+      await started.start();
+      const runs = await store.runs.collection.inspect();
+      assert.equal(runs?.hasCollection, true);
+      assert.ok(runs.indexes.includes('ix_leyyo_flow_runs_stale'));
+      const signals = await store.signals.collection.inspect();
+      assert.ok(signals?.indexes.includes('ix_leyyo_flow_run_signals_signal'));
+      await started.stop();
+    } finally {
+      config.$testSet(SchemaConfig, {});
+    }
   });
 });
