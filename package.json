@@ -29,6 +29,7 @@
     "workspaces/saga-temporal",
     "workspaces/entity",
     "workspaces/engine",
+    "workspaces/records",
     "workspaces/expression",
     "workspaces/code"
   ],

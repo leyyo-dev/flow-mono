@@ -1,17 +1,18 @@
 import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { defineNamespace } from '@leyyo/core';
+import { config, defineNamespace } from '@leyyo/core';
 import { delayedJobs } from '@leyyo/delayed';
 import { memoryDelayedStore } from '@leyyo/delayed/testing';
 import { entityContext } from '@leyyo/entity';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
-import { delayedDelayer, entityBlueprintStore, entityRunStore } from '@leyyo/flow-entity';
-import { flowConnectors, flowEngine, RunChangedError, type FlowRun } from '@leyyo/flow-engine';
+import { delayedDelayer, entityBlueprintStore } from '@leyyo/flow-entity';
+import { flowConnectors, flowEngine } from '@leyyo/flow-engine';
+import { recordsRunStore } from '@leyyo/flow-records';
 import type { BlueprintJson, EdgeJson, NodeJson } from '@leyyo/flow-types';
 import { testTool } from '@leyyo/core/testing';
 
-// The web shop of Velo waits for a bank transfer, its runs kept as entity records and its waits
-// woken by delayed jobs.
+// The web shop of Velo waits for a bank transfer, its runs kept as system records, its blueprints
+// as entity records and its waits woken by delayed jobs.
 const FQN = defineNamespace('velo.shop');
 const DAY = 86_400_000;
 const visited: string[] = [];
@@ -47,9 +48,13 @@ const awaitPayment: BlueprintJson = {
     edge('paid', 'timeout', 'remind'),
   ],
 };
-const runs = entityRunStore();
+const runs = recordsRunStore();
 
 beforeAll(async () => {
+  // The table prefix of the run records is read from the config; outside a lifecycle the tests load it.
+  if (!config.isLoaded) {
+    config.load({ sources: [testTool.source({})] });
+  }
   await MemoryEntityStore.create().attach().connect();
   entityContext.use({ client: () => 'shop', user: () => 'mina' });
 });
@@ -80,15 +85,7 @@ afterEach(() => {
   visited.length = 0;
 });
 
-describe('runs on entities', () => {
-  test('[flow-t115] a run waits in an entity record and its signal finds it by a query', async () => {
-    const run = await flowEngine.start(awaitPayment, { input: { orderId: 'o-1' } });
-    assert.equal((await runs.find(run.id))?.status, 'waiting');
-    assert.equal(await flowEngine.signal('order-paid', 'o-1', { amount: 90 }), 1);
-    const done = await runs.find(run.id);
-    assert.deepEqual([done?.status, visited], ['completed', ['placed', 'ship']]);
-  });
-
+describe('runs woken by delayed jobs', () => {
   test('[flow-t116] a delayed job wakes a run at its time, past restarts', async () => {
     const run = await flowEngine.start(awaitPayment, { input: { orderId: 'o-2' } });
     await delayedJobs.runDue(new Date(Date.now() + 4 * DAY));
@@ -98,26 +95,6 @@ describe('runs on entities', () => {
     assert.deepEqual(
       [(await runs.find(run.id))?.status, visited],
       ['completed', ['placed', 'remind']],
-    );
-  });
-
-  test('[flow-t117] a write of an old revision is RunChangedError, and a stale run is found', async () => {
-    const run = await flowEngine.start(awaitPayment, { input: { orderId: 'o-3' } });
-    const error = await testTool.rejectionOf(runs.update({ ...run, revision: 1 }));
-    assert.ok(error instanceof RunChangedError);
-    const stale: FlowRun = {
-      ...run,
-      id: 'run-stale',
-      status: 'running',
-      owner: 'dead-pod',
-      leaseUntil: new Date(Date.now() - 1000).toISOString(),
-      revision: 1,
-    };
-    await runs.insert(stale);
-    const found = await runs.findStale(new Date().toISOString());
-    assert.deepEqual(
-      found.map((r) => r.id),
-      ['run-stale'],
     );
   });
 });

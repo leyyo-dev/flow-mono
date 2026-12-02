@@ -1,11 +1,12 @@
 import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { defineNamespace, Field } from '@leyyo/core';
+import { config, defineNamespace, Field } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { Entity, entityContext, Repo } from '@leyyo/entity';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
-import { entityRunIsolation, entityRunStore, entityTaskStore } from '@leyyo/flow-entity';
+import { entityRunIsolation, entityTaskStore } from '@leyyo/flow-entity';
 import { flowConnectors, flowEngine, flowTasks, TaskNotFoundError } from '@leyyo/flow-engine';
+import { recordsRunStore } from '@leyyo/flow-records';
 import type { BlueprintJson } from '@leyyo/flow-types';
 
 // Two rental companies share the platform; each asks its own mechanics to check a returned bike,
@@ -47,6 +48,10 @@ let tenant: string | undefined;
 let checks: CheckRepo;
 
 beforeAll(async () => {
+  // The table prefix of the run records is read from the config; outside a lifecycle the tests load it.
+  if (!config.isLoaded) {
+    config.load({ sources: [testTool.source({})] });
+  }
   await MemoryEntityStore.create().attach().connect();
   entityContext.use({
     client: () => 'rental',
@@ -57,7 +62,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  flowEngine.use({ runs: entityRunStore(), isolation: entityRunIsolation });
+  flowEngine.use({ runs: recordsRunStore(), isolation: entityRunIsolation });
   flowTasks.use(entityTaskStore());
   flowConnectors.attach({
     fqn: FQN.of('Write'),
@@ -77,7 +82,7 @@ afterEach(() => {
   tenant = undefined;
 });
 
-describe('the isolation of runs and tasks on entities', () => {
+describe('the isolation of runs on records and tasks on entities', () => {
   test('[flow-t236] a task of tenant A is never listed, found or answered by tenant B with the same role', async () => {
     tenant = 'velo';
     const run = await flowEngine.start(inspect, { input: { bike: 'b-1' } });
@@ -115,7 +120,7 @@ describe('the isolation of runs and tasks on entities', () => {
     assert.equal(await checks.find('b-2'), undefined);
   });
 
-  test('[flow-t239] a run kept on entities is found by id only in its tenant, or by a call without one', async () => {
+  test('[flow-t239] a run kept in system records is found by id only in its tenant, or by a call without one', async () => {
     tenant = 'velo';
     const run = await flowEngine.start(inspect, { input: { bike: 'b-3' } });
     assert.equal((await flowEngine.find(run.id))?.status, 'waiting');

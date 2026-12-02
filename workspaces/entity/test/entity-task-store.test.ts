@@ -1,10 +1,12 @@
 import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
+import { config } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { entityContext } from '@leyyo/entity';
 import { MemoryEntityStore } from '@leyyo/entity/testing';
-import { entityRunStore, entityTaskStore } from '@leyyo/flow-entity';
+import { entityTaskStore } from '@leyyo/flow-entity';
 import { flowEngine, flowTasks, TaskChangedError } from '@leyyo/flow-engine';
+import { recordsRunStore } from '@leyyo/flow-records';
 import type { BlueprintJson } from '@leyyo/flow-types';
 
 // The workshop of Velo asks a mechanic or the workshop group to check a returned bike.
@@ -27,12 +29,16 @@ const inspection: BlueprintJson = {
 const tasks = entityTaskStore();
 
 beforeAll(async () => {
+  // The table prefix of the run records is read from the config; outside a lifecycle the tests load it.
+  if (!config.isLoaded) {
+    config.load({ sources: [testTool.source({})] });
+  }
   await MemoryEntityStore.create().attach().connect();
   entityContext.use({ client: () => 'workshop', user: () => 'deniz' });
 });
 
 beforeEach(() => {
-  flowEngine.use({ runs: entityRunStore() });
+  flowEngine.use({ runs: recordsRunStore() });
   flowTasks.use(tasks);
 });
 

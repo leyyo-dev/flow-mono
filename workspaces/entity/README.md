@@ -104,28 +104,24 @@ Developer errors: `leyyo.flow.entity.duplicate` (a machine name bound twice),
 names another machine), `unknown-machine` (a timeout job of a machine
 this process did not bind), `unknown-delayer` (a wake job of a delayer this process did not make).
 
-## The runs of the engine on entities
+## The blueprints of the engine on entities, its runs on records
 
 ```ts
-import {
-  delayedDelayer,
-  entityBlueprintStore,
-  entityRunIsolation,
-  entityRunStore,
-} from '@leyyo/flow-entity';
+import { delayedDelayer, entityBlueprintStore, entityRunIsolation } from '@leyyo/flow-entity';
 import { flowEngine } from '@leyyo/flow-engine';
+import { recordsRunStore } from '@leyyo/flow-records';
 
 flowEngine.use({
-  runs: entityRunStore(), // collection flow_runs; { store, runs, blueprints } to change
-  blueprints: entityBlueprintStore(), // collection flow_blueprints
+  runs: recordsRunStore(), // system records: leyyo_flow_runs, leyyo_flow_run_signals
+  blueprints: entityBlueprintStore(), // collection flow_blueprints; { store, blueprints } to change
   delayer: delayedDelayer('leyyo.flow.engine', (id, at) => flowEngine.wake(id, new Date(at))),
   isolation: entityRunIsolation, // a run keeps the tenant of its start; its steps run in it
 });
 ```
 
-- A run is one record (`FlowRunRecord`), written with the record's revision; a write of another
-  revision is `RunChangedError`. Its `status`, `leaseUntil` and `signals` are filterable, so a
-  signal finds the waiting runs and the recovery the stale ones by a query.
+- The runs are system records of `@leyyo/flow-records` since 2026-12-02: `entityRunStore` and
+  `FlowRunRecord` are gone from this package, and the README of `@leyyo/flow-records` says how the
+  runs of `flow_runs` move (a one-time copy; the old collection is never dropped by a package).
 - A blueprint is kept by its reference (`fqn@version`) as it was saved first; one the engine
   saves itself is `published`.
 - `entityRunIsolation` keeps the isolation values of the call that starts a run (one per isolation

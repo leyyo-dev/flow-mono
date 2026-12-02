@@ -4,7 +4,7 @@ import { flowEngine, flowExports, type SimulateOptions } from '@leyyo/flow-engin
 import { stateMachines } from '@leyyo/flow-fsm';
 import type { BlueprintJson, FlowManifestJson } from '@leyyo/flow-types';
 import { BlueprintStatusItems, type BlueprintStatus } from './blueprint-status.ts';
-import { blueprintRepo, type EntityFlowStorage } from './entity-run-store.ts';
+import { blueprintRepo, type EntityFlowStorage } from './entity-blueprint-store.ts';
 import { BlueprintPublishedError } from './errors/blueprint-published.error.ts';
 import { FQN } from './namespace.ts';
 

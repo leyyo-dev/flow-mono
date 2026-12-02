@@ -5,11 +5,9 @@ export { BlueprintStatusItems, type BlueprintStatus } from './blueprint-status.t
 export { delayedDelayer } from './delayed-delayer.ts';
 export {
   entityBlueprintStore,
-  entityRunStore,
   FlowBlueprintRecord,
-  FlowRunRecord,
   type EntityFlowStorage,
-} from './entity-run-store.ts';
+} from './entity-blueprint-store.ts';
 export {
   entityTableStore,
   FlowTableRecord,

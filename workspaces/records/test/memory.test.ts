@@ -1,0 +1,146 @@
+import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { config, defineNamespace } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import { entityStores, type EntityStore } from '@leyyo/entity';
+import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { flowConnectors, flowEngine, memoryRunStore, RunChangedError } from '@leyyo/flow-engine';
+import { recordsRunStore, type RecordsRunStore } from '@leyyo/flow-records';
+import type { BlueprintJson } from '@leyyo/flow-types';
+import { paidWait, runStoreSuite, shopRun } from './run-store-suite.ts';
+import { schemaRaceTest } from './schema-race.ts';
+
+let count = 0;
+
+/** A connected memory entity store of its own. */
+async function memoryEntityStore(): Promise<EntityStore> {
+  count++;
+  const entity = MemoryEntityStore.create(`flow-${String(count)}`).attach();
+  await entity.connect();
+  return entity;
+}
+
+/** A records store, its schema made and opened, on a new memory entity store. */
+async function memoryStore(): Promise<{
+  readonly store: RecordsRunStore;
+  readonly entity: EntityStore;
+}> {
+  const entity = await memoryEntityStore();
+  const store = recordsRunStore({ store: entity.name });
+  await store.applySchema();
+  await store.open();
+  return { store, entity };
+}
+
+// The web shop of Velo waits for a bank transfer before it ships.
+const FQN = defineNamespace('velo.shop');
+const visited: string[] = [];
+const awaitPayment: BlueprintJson = {
+  fqn: 'velo.shop.AwaitPayment',
+  version: 1,
+  nodes: [
+    { id: 'placed', connector: 'velo.shop.Note@1', inputs: { text: 'placed' } },
+    {
+      id: 'paid',
+      connector: 'leyyo.flow.engine.Wait@1',
+      inputs: { signal: 'order-paid', key: '{{$input.orderId}}', timeoutMs: 86_400_000 },
+    },
+    { id: 'ship', connector: 'velo.shop.Note@1', inputs: { text: 'ship' } },
+  ],
+  edges: [
+    { id: 'e1', source: 'placed', sourcePort: 'default', target: 'paid' },
+    { id: 'e2', source: 'paid', sourcePort: 'default', target: 'ship' },
+  ],
+};
+
+beforeAll(() => {
+  // The table prefix is read from the config; outside a lifecycle the tests load it.
+  if (!config.isLoaded) {
+    config.load({ sources: [testTool.source({})] });
+  }
+});
+
+beforeEach(() => {
+  entityStores.$testReset();
+});
+
+afterEach(() => {
+  flowConnectors.$testReset();
+  flowEngine.$testReset();
+  visited.length = 0;
+});
+
+runStoreSuite('memory (the engine)', () => Promise.resolve(memoryRunStore()));
+runStoreSuite('records on memory', async () => (await memoryStore()).store);
+
+schemaRaceTest('memory', async () => {
+  const name = (await memoryEntityStore()).name;
+  return Promise.allSettled(
+    [1, 2].map((): Promise<void> =>
+      recordsRunStore({ store: name, shouldCreateCollections: true }).open(),
+    ),
+  );
+});
+
+describe('the records run store', () => {
+  test('[flow-t248] a second insert of a run id is RunChangedError and leaves the first run', async () => {
+    const { store } = await memoryStore();
+    const first = shopRun('r-20', { waits: [paidWait('o-20')] });
+    await store.insert(first);
+    const again = await testTool.rejectionOf(store.insert(shopRun('r-20', { steps: 9 })));
+    assert.ok(again instanceof RunChangedError);
+    testMatch.same(await store.find('r-20'), first);
+  });
+
+  test('[flow-t249] keeps two collections in the namespace flow and plans them with their indexes', async () => {
+    const { store, entity } = await memoryStore();
+    assert.equal(store.name, `records:${entity.name}`);
+    assert.equal(recordsRunStore().name, 'records:main');
+    testMatch.same(
+      [store.runs.table, store.signals.table],
+      ['leyyo_flow_runs', 'leyyo_flow_run_signals'],
+    );
+    testMatch.same(await store.planSchema(), [
+      'collection leyyo_flow_runs, index ix_leyyo_flow_runs_stale (status, leaseMs)',
+      'collection leyyo_flow_run_signals, index ix_leyyo_flow_run_signals_signal (signal, runId), ' +
+        'index ix_leyyo_flow_run_signals_run (runId)',
+    ]);
+  });
+
+  test('[flow-t251] the engine runs on records: a signal finds the waiting run, its signal goes when it ends, a dead driver is taken over', async () => {
+    const { store } = await memoryStore();
+    flowEngine.use({ runs: store });
+    flowConnectors.attach({
+      fqn: FQN.of('Note'),
+      version: 1,
+      kind: 'action',
+      sideEffects: false,
+      execute: ({ input }) => {
+        visited.push((input as { text: string }).text);
+        return {};
+      },
+    });
+    const run = await flowEngine.start(awaitPayment, { input: { orderId: 'o-30' } });
+    testMatch.like(await store.runs.get(run.id), { value: { status: 'waiting' } });
+    assert.equal((await store.signals.find({ limit: 10 })).length, 1);
+    assert.equal(await flowEngine.signal('order-paid', 'o-30', { amount: 90 }), 1);
+    testMatch.like(await flowEngine.find(run.id), { status: 'completed' });
+    assert.deepEqual(visited, ['placed', 'ship']);
+    assert.deepEqual(await store.signals.find({ limit: 10 }), []);
+    // A driver died in a step: its lease ran out, and recover takes the run over.
+    const second = await flowEngine.start(awaitPayment, { input: { orderId: 'o-31' } });
+    const waiting = await store.find(second.id);
+    assert.ok(waiting !== undefined);
+    await store.update({
+      ...waiting,
+      status: 'running',
+      waits: [],
+      queue: [{ node: 'ship', from: 'paid' }],
+      owner: 'dead-pod',
+      leaseUntil: new Date(Date.now() - 1000).toISOString(),
+    });
+    assert.equal(await flowEngine.recover(), 1);
+    testMatch.like(await flowEngine.find(second.id), { status: 'completed' });
+    assert.deepEqual(visited, ['placed', 'ship', 'placed', 'ship']);
+  });
+});

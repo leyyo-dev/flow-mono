@@ -14,6 +14,10 @@ a CI runs needs it.
   dev dependencies for its tests.
 - `@leyyo/delayed` and `@leyyo/delayed-entity` (leyyo/delayed-mono) come from the registry; they are
   peer dependencies of `@leyyo/flow-entity` and dev dependencies for its tests.
+- `@leyyo/entity-records` (leyyo/entity-mono) comes from the registry; it is a peer dependency of
+  `@leyyo/flow-records` and a dev dependency for its tests and those of `@leyyo/flow-entity`. The
+  records' server tests use the entity stores and drivers of entity-mono, sql-mono and
+  document-mono (dev dependencies) on the `ly-*` containers of leyyo/docker-compose.
 - Inside this repository packages resolve to their source through the `@leyyo/flow-mono`
   condition (tsconfig `customConditions`, Vitest `resolve.conditions`), in builds to `dist/`.
   Every Leyyo monorepo has its own condition, so packages of another one resolve to their `dist/`.

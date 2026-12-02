@@ -5,44 +5,24 @@ import {
   Sortable,
   Repo,
   repositories,
-  RevisionConflictError,
   UniqueConflictError,
-  type EntityDocument,
 } from '@leyyo/entity';
-import {
-  RunChangedError,
-  type BlueprintStore,
-  type FlowRun,
-  type RunStore,
-} from '@leyyo/flow-engine';
+import type { BlueprintStore } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { FQN } from './namespace.ts';
 
-/** Where the engine's runs and blueprints are kept on entities. */
+/**
+ * Where the engine's blueprints are kept on entities. The runs are system records of
+ * `@leyyo/flow-records` (`recordsRunStore`) since 2026-12-02.
+ */
 export interface EntityFlowStorage {
   /** The entity store, by name; `main` when missing. */
   readonly store?: string;
-  /** The collection of the runs; `flow_runs` when missing. */
-  readonly runs?: string;
   /** The collection of the blueprints; `flow_blueprints` when missing. */
   readonly blueprints?: string;
 }
 
 const PAGE = 100;
-
-/** A run of the engine as an entity record: the run itself, and the fields its queries read. */
-@Entity(FQN, { softDelete: false })
-export class FlowRunRecord {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') flow!: string;
-  @Field('leyyo.core.PlainText') @Filterable() status!: string;
-  /** Until when its owner holds it, for `findStale`. */
-  @Field('string | undefined') @Filterable() leaseUntil?: string;
-  /** The signals its waits wait for, `[name, key]` as JSON, for `findWaiting`. */
-  @Field('string[]') @Filterable() signals!: string[];
-  /** The run as the engine writes it. */
-  @Field('unknown') run!: unknown;
-}
 
 /** A blueprint as an entity record, by its reference (`fqn@version`). */
 @Entity(FQN, { softDelete: false })
@@ -61,17 +41,6 @@ export class FlowBlueprintRecord {
   @Field('unknown') samples?: unknown;
 }
 
-class RunRecordRepo extends Repo<FlowRunRecord> {
-  constructor(storage: EntityFlowStorage) {
-    super(FlowRunRecord, {
-      ...(storage.store === undefined ? {} : { store: storage.store }),
-      collection: storage.runs ?? 'flow_runs',
-      ids: 'given',
-      leyyoOwned: true,
-    });
-  }
-}
-
 class BlueprintRecordRepo extends Repo<FlowBlueprintRecord> {
   constructor(storage: EntityFlowStorage) {
     super(FlowBlueprintRecord, {
@@ -80,98 +49,6 @@ class BlueprintRecordRepo extends Repo<FlowBlueprintRecord> {
       ids: 'given',
       leyyoOwned: true,
     });
-  }
-}
-
-/**
- * The runs of the engine on entities. A run is one record, written with the record's revision,
- * so two processes never both write a step: the later one gets `RunChangedError`.
- */
-class EntityRunStore implements RunStore {
-  constructor(private readonly _storage: EntityFlowStorage) {}
-
-  async insert(run: FlowRun): Promise<void> {
-    await this._repo().insert(this._record(run));
-  }
-
-  async find(id: string): Promise<FlowRun | undefined> {
-    const doc = await this._repo().find(id);
-    return doc === undefined ? undefined : this._runOf(doc);
-  }
-
-  async update(run: FlowRun): Promise<FlowRun> {
-    const changes = this._without(this._record(run), 'id');
-    try {
-      const doc = await this._repo().update(run.id, changes, {
-        revision: run.revision,
-        ...(run.leaseUntil === undefined ? { unset: ['leaseUntil'] } : {}),
-      });
-      return this._runOf(doc);
-    } catch (e) {
-      if (e instanceof RevisionConflictError) {
-        throw new RunChangedError({ id: run.id, revision: run.revision });
-      }
-      throw e;
-    }
-  }
-
-  findWaiting(signal: { readonly name: string; readonly key: string }): Promise<FlowRun[]> {
-    return this._all([
-      { name: 'status', op: 'in', values: ['running', 'waiting'] },
-      { name: 'signals', op: 'includes', values: [JSON.stringify([signal.name, signal.key])] },
-    ]);
-  }
-
-  findStale(now: string): Promise<FlowRun[]> {
-    return this._all([
-      { name: 'status', op: 'eq', values: ['running'] },
-      { name: 'leaseUntil', op: 'lt', values: [now] },
-    ]);
-  }
-
-  /** Every record that matches, page by page. */
-  private async _all(
-    where: readonly { name: string; op: string; values: unknown[] }[],
-  ): Promise<FlowRun[]> {
-    const runs: FlowRun[] = [];
-    for (let offset = 0; ; offset += PAGE) {
-      const page = await this._repo().list({ where } as never, {
-        limit: PAGE,
-        offset,
-        isConsistent: true,
-      });
-      runs.push(...page.items.map((doc) => this._runOf(doc)));
-      if (page.items.length < PAGE) {
-        return runs;
-      }
-    }
-  }
-
-  private _record(run: FlowRun): EntityDocument {
-    const body = this._without(run as unknown as EntityDocument, 'revision');
-    return {
-      id: run.id,
-      flow: run.flow,
-      status: run.status,
-      ...(run.leaseUntil === undefined ? {} : { leaseUntil: run.leaseUntil }),
-      signals: run.waits.flatMap((w) =>
-        w.signal === undefined ? [] : [JSON.stringify([w.signal.name, w.signal.key])],
-      ),
-      run: body,
-    };
-  }
-
-  /** A copy of the object without one of its keys. */
-  private _without(value: EntityDocument, key: string): EntityDocument {
-    return Object.fromEntries(Object.entries(value).filter(([k]) => k !== key));
-  }
-
-  private _runOf(doc: EntityDocument): FlowRun {
-    return { ...(doc['run'] as Omit<FlowRun, 'revision'>), revision: doc['_revision'] as number };
-  }
-
-  private _repo(): Repo {
-    return repositories.find(FlowRunRecord) ?? new RunRecordRepo(this._storage);
   }
 }
 
@@ -266,11 +143,6 @@ class EntityBlueprintStore implements BlueprintStore {
  */
 export function blueprintRepo(storage: EntityFlowStorage): Repo {
   return repositories.find(FlowBlueprintRecord) ?? new BlueprintRecordRepo(storage);
-}
-
-/** The runs of the engine on entities: `flowEngine.use({ runs: entityRunStore() })`. */
-export function entityRunStore(storage: EntityFlowStorage = {}): RunStore {
-  return new EntityRunStore(storage);
 }
 
 /** The blueprints of the engine on entities: `flowEngine.use({ blueprints: entityBlueprintStore() })`. */

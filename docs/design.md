@@ -7,14 +7,15 @@ document first, then the flow engine (a process of steps with branches, waits an
 of them. It started from a draft of a state machine (zero dependencies, `.fork()`, JSON
 import/export); what was kept and what changed is in section 2.
 
-| Workspace           | Package              | What                                                                                                                                                                                        |
-| ------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `workspaces/fsm`    | `@leyyo/flow-fsm`    | the state machine; depends only on `@leyyo/core`                                                                                                                                            |
-| `workspaces/saga`   | `@leyyo/flow-saga`   | sagas: steps as commands with compensations (section 5); moved from leyyo/saga-mono on 2026-11-25, where it was `@leyyo/saga`                                                               |
-| `workspaces/entity` | `@leyyo/flow-entity` | a machine tied to the status field of an entity of `@leyyo/entity`, timed moves (section 3); the run store and the blueprint store on the `@leyyo/entity` contract, which knows no database |
-| `workspaces/base`   | `@leyyo/flow`        | what the flows share: the recovery host of their runs (`FlowHost`, `flowRecoveries`) and the delayer contract (`FlowDelayer`, `timerDelayer`); the sagas move onto it next (flow-22)        |
-| `workspaces/types`  | `@leyyo/flow-types`  | the blueprint and the connector descriptor as plain JSON types, an `x-js-component` without dependencies that an editor reads too                                                           |
-| `workspaces/engine` | `@leyyo/flow-engine` | the connector pool (built), the runner and the built-in logic nodes (section 4.1)                                                                                                           |
+| Workspace            | Package               | What                                                                                                                                                                                       |
+| -------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `workspaces/fsm`     | `@leyyo/flow-fsm`     | the state machine; depends only on `@leyyo/core`                                                                                                                                           |
+| `workspaces/saga`    | `@leyyo/flow-saga`    | sagas: steps as commands with compensations (section 5); moved from leyyo/saga-mono on 2026-11-25, where it was `@leyyo/saga`                                                              |
+| `workspaces/entity`  | `@leyyo/flow-entity`  | a machine tied to the status field of an entity of `@leyyo/entity`, timed moves (section 3); the blueprint, task and table stores on the `@leyyo/entity` contract, which knows no database |
+| `workspaces/base`    | `@leyyo/flow`         | what the flows share: the recovery host of their runs (`FlowHost`, `flowRecoveries`) and the delayer contract (`FlowDelayer`, `timerDelayer`); the sagas move onto it next (flow-22)       |
+| `workspaces/types`   | `@leyyo/flow-types`   | the blueprint and the connector descriptor as plain JSON types, an `x-js-component` without dependencies that an editor reads too                                                          |
+| `workspaces/engine`  | `@leyyo/flow-engine`  | the connector pool (built), the runner and the built-in logic nodes (section 4.1)                                                                                                          |
+| `workspaces/records` | `@leyyo/flow-records` | the run store of the engine on the system records of `@leyyo/entity-records` (section 4.10), since 2026-12-02                                                                              |
 
 No `flow-contracts`, like the other area monorepos (cqrs, rule). There are no connector packages
 in flow-mono: the engine knows no channel (section 4.1).
@@ -280,7 +281,8 @@ driven by one pod at a time; its parallel branches run one after the other there
 
 Built on 2026-11-26 as well: the runs and the blueprints of the engine on entities
 (`entityRunStore`, `entityBlueprintStore` of `@leyyo/flow-entity`; a run is one record with the
-filterable `status`, `leaseUntil` and `signals`, written with the record's revision) and a delayer
+filterable `status`, `leaseUntil` and `signals`, written with the record's revision; the runs moved
+onto the system record layer on 2026-12-02, section 4.10) and a delayer
 on delayed jobs (`delayedDelayer(name, wake)`). A connector may check a node's inputs when a
 blueprint is checked (`check`); the logic nodes do. A step slower than its connector's
 `defaults.timeoutMs` fails with `StepTimeoutError` and is tried again by its retry. A failed run
@@ -629,10 +631,79 @@ to a role was open to the same role of every tenant.
   and the engine's own reads (a signal's delivery, the recovery) are untouched. Scans stay across
   tenants: a signal reaches the waiting runs of every tenant (a webhook of a payment provider names
   no tenant) and runs each in its own.
-- The run records stay plain entities (not `isolation: [...]` of `@Entity`): the recovery and the
-  signal scan runs across tenants, and an isolated entity would need `across()` for every one of
-  them. Blueprints and named tables are definitions, shared by every tenant on purpose (a published
+- The run records are not isolated by the store (system records since 2026-12-02, section 4.10;
+  before, plain entities without `isolation: [...]` of `@Entity`): the recovery and the signal scan
+  run across tenants, and an isolated entity would need `across()` for every one of them. Blueprints and named tables are definitions, shared by every tenant on purpose (a published
   version never changes), so they are not isolated. Tests: flow-t234 to flow-t239.
+
+### 4.10 Runs on the system record layer (entity-681, 2026-12-02)
+
+`@leyyo/flow-records` (2.0.0, experimental) keeps the engine's runs on the system records of
+`@leyyo/entity-records`, as `@leyyo/scheduler-records`, `@leyyo/webhook-records` and
+`@leyyo/delayed-records` keep theirs: `recordsRunStore({ store })`, on every entity store, without
+the meanings of an entity (no cache, events, outbox, history, trash, isolation). It replaces
+`entityRunStore` and `FlowRunRecord` of `@leyyo/flow-entity`, removed the same day. Its README has
+the mapping of every `RunStore` method.
+
+- **What moved, what stayed.** flow-mono had no SQL or document store packages of its own: the
+  runs, blueprints, tasks and tables were entities of `@leyyo/flow-entity`, and the saga runs an
+  entity of `@leyyo/flow-saga`. Only the engine's runs moved. They are system records: written by
+  the engine alone, once per step, read by id, by a signal and by the recovery, never shown or
+  edited as records. The blueprints (drafted, published and archived by people, `flowBlueprints`),
+  the human tasks (an inbox per person with pages and rights, `entityTaskStore`) and the named
+  tables (edited by people) are data of the application and stay entities; their collections keep
+  their names (`flow_blueprints`, `flow_tasks`, `flow_tables`).
+- **The saga runs stay entities.** Their last write carries the end event to the outbox in the
+  same transaction (section 5.6), which the record layer has on purpose not; `sagas.runs` is a
+  repository the application lists and closes failed runs with (`closedAt`, `closeNote`); and
+  `leyyo run entity.schema` makes their collection. Moving them would part the end event from the
+  run (two writes that can split) or need the layer to write into the outbox. So `saga_runs` and
+  `saga_runs_replies` keep their names until the layer has a transactional outbox, or the user
+  decides otherwise (todo entity-681 of leyyo/common-mono).
+- **Names.** The namespace `flow`: `leyyo_flow_runs` and `leyyo_flow_run_signals` (the prefix
+  `LEYYO_TABLE_PREFIX`). The old collection was unprefixed (`flow_runs`).
+- **A run's record** is the `FlowRun` in JSON, with its own `revision` (the engine's counter) and
+  `leaseMs` (the end of its lease in milliseconds, for the index `stale` on `status, leaseMs`). A
+  write reads the record, checks that its `revision` is the run's and writes at the record's
+  revision (compare-and-set); a write that met another write of the database (not of the run) is
+  tried again while the counter stays. A second insert of an id is `RunChangedError`: another start
+  of it came first (a `FlowCall` tried again on two pods).
+- **Signals** are a collection of their own, as the references of delayed jobs are: the record
+  layer indexes no list field on every database (the entity store's `signals` was an `includes`
+  filter on a list). A signal is written before the run, so a signal never misses a run that waits
+  for it; one whose run moved on is skipped by `findWaiting` (the run is read and its waits
+  checked), and the signals of a run are removed when it ends (also by `findWaiting` when it finds
+  an ended run). A signal left by a run that moved on stays until the run ends: it costs a read, not
+  a wrong answer.
+- **Tenants.** The run's isolation values ride in the record as they are; the check of a read by id
+  is the engine's (section 4.9), so flow-t238 and flow-t239 hold on the records as they did on the
+  entities.
+- **Leases (lock-2).** The lease of a run (`owner`, `leaseUntil`) stays in the run's own record and
+  is not moved onto `@leyyo/lock`, as delayed decided for its claims: taking a run, the heartbeat
+  of its lease (section 4.8), the step's write, the take-over of `recover`, the hand-off to the
+  queue and the cancel are each one write of that record at the revision read, so the revision is
+  the fence. A lock of `@leyyo/lock` would be a second record per run: every step would need two
+  writes that can part (a lock without its run's step, a step written without the lock), and its
+  fence would guard nothing the revision does not already. The saga runs' lease (section 5.5) is the
+  same: in the run, fenced by `_revision`. What stays different from `@leyyo/lock` is the clock:
+  leases are written and judged by the pods' clocks (`Date.now()`), with `leaseMs` (60 s) as the
+  margin for skew; the store's clock (`now()` of the record layer) would need a `now?()` of
+  `RunStore` and the engine taking its lease times from it, as `DelayedStore.now?()` did, and is
+  left until a skew is seen.
+- **Races of the database,** as scheduler-records found them: two pods creating the schema at once
+  on PostgreSQL retry a failed `ensure` (flow-t250), and an insert that MySQL stops as a deadlock is
+  tried again. They belong to the layer (todo entity-711), as does `find` with an offset, for which
+  `findWaiting` and `findStale` read the entity store's collection itself.
+- **Moving from 0.x.** The runs of `flow_runs` are not carried over by themselves, and no table is
+  ever dropped by the package: a service with runs that have not ended copies them once (the run
+  is the field `run` of the old record, its revision `_revision`; `insert` keeps the id, so a
+  second run of the script adds nothing), then drops `flow_runs` by hand; the README of
+  `@leyyo/flow-records` has the steps and a script. Without the copy, the old runs never go on.
+
+Tests: the shared suite of a run store (flow-t243 to flow-t247) on the engine's memory store, and
+on the records on the memory entity store, PostgreSQL, MySQL, MongoDB and Couchbase, with the
+schema race (flow-t250); flow-t248, flow-t249 and the engine on the records (flow-t251) on memory;
+flow-t116, flow-t236, flow-t237 and flow-t239 of `@leyyo/flow-entity` run on the records store.
 
 ## 5. Sagas (`@leyyo/flow-saga`)
 
@@ -709,7 +780,8 @@ Decided while building (Claude, 2026-11-18; the user may change them):
 ### 5.4 The run record
 
 `leyyo.flow.saga.SagaRun` (`softDelete: false`, ids given by the driver), collection `saga_runs` of the
-store `main` unless `sagas.configure` says otherwise:
+store `main` unless `sagas.configure` says otherwise. It stays an entity, not a system record of
+`@leyyo/entity-records`, because of its end event in the outbox (section 4.10):
 
 | Field                 | What it is                                                                        |
 | --------------------- | --------------------------------------------------------------------------------- |

@@ -30,13 +30,17 @@ Workspaces (each versions on its own):
 
 - `workspaces/saga-temporal`: `@leyyo/flow-saga-temporal`, the same sagas on Temporal (`x-be-component`).
 
-- `workspaces/entity`: `@leyyo/flow-entity`, a machine on the state field of an entity, timed moves as delayed jobs (`x-be-component`).
+- `workspaces/entity`: `@leyyo/flow-entity`, a machine on the state field of an entity, timed moves as delayed jobs, and the blueprints, tasks and tables of the engine on entities (`x-be-component`).
 
 - `workspaces/types`: `@leyyo/flow-types`, the JSON shapes of blueprints and connector descriptors (`x-js-component`).
 
 - `workspaces/base`: `@leyyo/flow`, what the sagas and the engine share: the recovery host, the delayer, the queue (`x-be-component`).
 
 - `workspaces/engine`: `@leyyo/flow-engine`, the flow engine: connectors, runs, logic, calls, human tasks, tables, simulation (`x-be-component`).
+
+- `workspaces/records`: `@leyyo/flow-records`, the runs of the engine on the system records of
+  `@leyyo/entity-records`, on any entity store (`x-be-component`). It replaced `entityRunStore` of
+  `@leyyo/flow-entity` (2026-12-02); its README says how the runs of 0.x move.
 
 - `workspaces/expression`: `@leyyo/flow-expression`, the `Expression` node on JSONata (`x-be-component`).
 
