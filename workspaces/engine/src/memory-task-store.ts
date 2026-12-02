@@ -16,14 +16,16 @@ class MemoryTaskStore implements TaskStore {
     return Promise.resolve(json === undefined ? undefined : (JSON.parse(json) as FlowTask));
   }
 
-  async update(task: FlowTask): Promise<FlowTask> {
-    const stored = await this.find(task.id);
+  /** Reads and writes without a pause between, so two updates of one revision never both pass. */
+  update(task: FlowTask): Promise<FlowTask> {
+    const json = this._tasks.get(task.id);
+    const stored = json === undefined ? undefined : (JSON.parse(json) as FlowTask);
     if (stored?.revision !== task.revision) {
-      throw new TaskChangedError({ id: task.id, revision: task.revision });
+      return Promise.reject(new TaskChangedError({ id: task.id, revision: task.revision }));
     }
     const next: FlowTask = { ...task, revision: task.revision + 1 };
     this._tasks.set(task.id, JSON.stringify(next));
-    return next;
+    return Promise.resolve(next);
   }
 
   findOpen(

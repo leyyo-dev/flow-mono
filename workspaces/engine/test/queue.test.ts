@@ -77,8 +77,16 @@ describe('a queue of runs', () => {
   test('[flow-t123] a queued run whose job was lost is handed to the queue again by recover', async () => {
     const run = await flowEngine.start(blueprint);
     pushed.length = 0;
-    assert.equal(await flowEngine.recover(new Date(Date.now() + 120_000)), 1);
+    assert.equal(await flowEngine.recover(new Date(Date.now() + 1_000_000)), 1);
     assert.deepEqual([pushed, visited], [[run.id], []]);
+  });
+
+  test('[flow-t232] a job late in a backlog longer than leaseMs is not handed to the queue again', async () => {
+    const run = await flowEngine.start(blueprint);
+    assert.equal(await flowEngine.recover(new Date(Date.now() + 120_000)), 0);
+    assert.deepEqual([pushed, (await runs.find(run.id))?.takeOvers], [[run.id], undefined]);
+    const driven = await flowEngine.drive(run.id);
+    assert.deepEqual([driven?.status, visited], ['completed', ['a', 'b']]);
   });
 
   test('[flow-t125] a second job of a run that this pod drives now is left out', async () => {

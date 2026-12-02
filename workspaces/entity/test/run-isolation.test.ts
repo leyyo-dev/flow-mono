@@ -1,0 +1,117 @@
+import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
+import { strict as assert } from 'node:assert';
+import { defineNamespace, Field } from '@leyyo/core';
+import { testMatch, testTool } from '@leyyo/core/testing';
+import { Entity, entityContext, Repo } from '@leyyo/entity';
+import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { entityRunIsolation, entityRunStore, entityTaskStore } from '@leyyo/flow-entity';
+import { flowConnectors, flowEngine, flowTasks, TaskNotFoundError } from '@leyyo/flow-engine';
+import type { BlueprintJson } from '@leyyo/flow-types';
+
+// Two rental companies share the platform; each asks its own mechanics to check a returned bike,
+// and the check is written as a record of the company.
+const FQN = defineNamespace('velo.checks');
+
+@Entity(FQN, { isolation: ['tenant'] })
+class Check {
+  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText') verdict!: string;
+}
+
+class CheckRepo extends Repo<Check> {
+  constructor() {
+    super(Check, { collection: 'checks', ids: 'given' });
+  }
+}
+
+const inspect: BlueprintJson = {
+  fqn: 'velo.checks.Inspect',
+  version: 1,
+  nodes: [
+    {
+      id: 'check',
+      connector: 'leyyo.flow.engine.Task@1',
+      ports: [
+        { name: 'fit', kind: 'positive' },
+        { name: 'repair', kind: 'negative' },
+      ],
+      inputs: { assignees: { roles: ['mechanic'] } },
+    },
+    { id: 'write', connector: 'velo.checks.Write@1', inputs: { id: '{{$input.bike}}' } },
+  ],
+  edges: [{ id: 'e1', source: 'check', sourcePort: 'fit', target: 'write' }],
+};
+
+/** The tenant of the call: set in a call of a company, missing in a job or a system call. */
+let tenant: string | undefined;
+let checks: CheckRepo;
+
+beforeAll(async () => {
+  await MemoryEntityStore.create().attach().connect();
+  entityContext.use({
+    client: () => 'rental',
+    user: () => 'mina',
+    isolation: { tenant: () => tenant },
+  });
+  checks = new CheckRepo();
+});
+
+beforeEach(() => {
+  flowEngine.use({ runs: entityRunStore(), isolation: entityRunIsolation });
+  flowTasks.use(entityTaskStore());
+  flowConnectors.attach({
+    fqn: FQN.of('Write'),
+    version: 1,
+    kind: 'action',
+    sideEffects: true,
+    execute: async ({ input }) => {
+      await checks.insert({ id: (input as { id: string }).id, verdict: 'fit' });
+      return {};
+    },
+  });
+});
+
+afterEach(() => {
+  flowConnectors.$testReset();
+  flowEngine.$testReset();
+  tenant = undefined;
+});
+
+describe('the isolation of runs and tasks on entities', () => {
+  test('[flow-t236] a task of tenant A is never listed, found or answered by tenant B with the same role', async () => {
+    tenant = 'velo';
+    const run = await flowEngine.start(inspect, { input: { bike: 'b-1' } });
+    testMatch.same(run.isolation, { tenant: 'velo' });
+    const id = `${run.id}:check:1`;
+    assert.equal(
+      (await flowTasks.inbox({ user: 'mina', roles: ['mechanic'] })).pagination.total,
+      1,
+    );
+    // The abuse case: a mechanic of another company holds a role of the same name.
+    tenant = 'bike-co';
+    assert.equal((await flowTasks.inbox({ user: 'eda', roles: ['mechanic'] })).pagination.total, 0);
+    assert.equal(await entityTaskStore().find(id), undefined);
+    const refused = await testTool.rejectionOf(
+      flowTasks.complete(id, { user: 'eda', roles: ['mechanic'] }, 'fit'),
+    );
+    assert.ok(refused instanceof TaskNotFoundError);
+    tenant = 'velo';
+    assert.equal(
+      (await flowTasks.inbox({ user: 'mina', roles: ['mechanic'] })).pagination.total,
+      1,
+    );
+  });
+
+  test('[flow-t237] a run goes on in its tenant when a call without one (a job, the system) moves it', async () => {
+    tenant = 'velo';
+    const run = await flowEngine.start(inspect, { input: { bike: 'b-2' } });
+    tenant = undefined;
+    await flowTasks.complete(`${run.id}:check:1`, { user: 'mina', roles: ['mechanic'] }, 'fit');
+    assert.equal((await flowEngine.find(run.id))?.status, 'completed');
+    // The step wrote the record of its run's tenant, never a record of no tenant.
+    tenant = 'velo';
+    testMatch.like(await checks.find('b-2'), { id: 'b-2', verdict: 'fit' });
+    tenant = 'bike-co';
+    assert.equal(await checks.find('b-2'), undefined);
+  });
+});

@@ -103,7 +103,7 @@ class FlowSimulator {
     });
     return runWrites.write(
       {
-        runs: sim.store,
+        save: (written) => sim.store.update(written),
         delayer: { schedule: () => Promise.resolve() },
         fail: (failed, error) => this._fail(sim, failed, error),
       },

@@ -1,3 +1,4 @@
+import { runIsolation } from './run-isolation.ts';
 import type { FlowDelayer } from '@leyyo/flow';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { blueprintGraph } from './blueprint-graph.ts';
@@ -7,16 +8,19 @@ import type {
   QueueEntry,
   RunCaller,
   RunError,
-  RunStore,
   StartOptions,
   WaitEntry,
 } from './run-types.ts';
 import type { StepOutcome } from './step-runner.ts';
 import type { StepResult } from './types.ts';
 
+/** The fields of a run that only its driver holds. */
+const UNLEASED = new Set(['owner', 'leaseUntil', 'takeOvers']);
+
 /** What writing a step needs of the engine. */
 interface WriteParts {
-  readonly runs: RunStore;
+  /** Writes the run with its revision (`RunStore.update`). */
+  save(run: FlowRun): Promise<FlowRun>;
   readonly delayer: FlowDelayer;
   fail(run: FlowRun, error: RunError): Promise<FlowRun>;
 }
@@ -42,6 +46,7 @@ class RunWrites {
       status: 'running',
       input: options.input ?? null,
       ctx: options.ctx ?? {},
+      ...this._isolationOf(),
       settings: options.settings ?? {},
       outputs: {},
       queue: made.starts.map((node) => ({ node })),
@@ -54,6 +59,12 @@ class RunWrites {
       startedAt: new Date().toISOString(),
       revision: 1,
     };
+  }
+
+  /** The isolation a new run keeps: that of the call that starts it (`runIsolation`). */
+  private _isolationOf(): { isolation?: Readonly<Record<string, string>> } {
+    const isolation = runIsolation.capture();
+    return isolation === undefined ? {} : { isolation };
   }
 
   /** Writes what a step gave: its error edge, a hold, a wait, or its port's edges. */
@@ -80,7 +91,7 @@ class RunWrites {
       if (outcome.isDeveloper || !hasErrorEdge) {
         return parts.fail(run, outcome.error);
       }
-      return parts.runs.update({
+      return parts.save({
         ...run,
         outputs: { ...run.outputs, [nodeId]: { error: outcome.error } },
         queue: [...run.queue, ...blueprintGraph.targets(blueprint, nodeId, 'error')],
@@ -90,20 +101,20 @@ class RunWrites {
       outcome.state === undefined ? run.states : { ...run.states, [nodeId]: outcome.state };
     if (outcome.wait !== undefined) {
       const wait = this._waitOf(entry, outcome.wait);
-      const saved = await parts.runs.update({ ...run, states, waits: [...run.waits, wait] });
+      const saved = await parts.save({ ...run, states, waits: [...run.waits, wait] });
       if (wait.until !== undefined) {
         await parts.delayer.schedule(run.id, wait.until);
       }
       return saved;
     }
     if (outcome.isHeld) {
-      return parts.runs.update({ ...run, states });
+      return parts.save({ ...run, states });
     }
     const kept =
       outcome.cancelUpstream === true
         ? blueprintGraph.withoutUpstream(run, blueprint, nodeId)
         : run;
-    return parts.runs.update({
+    return parts.save({
       ...kept,
       states,
       outputs: { ...run.outputs, [nodeId]: this.json(outcome.output) },
@@ -111,10 +122,13 @@ class RunWrites {
     });
   }
 
-  /** The run without its owner and lease: nobody drives a run that waits or ended. */
+  /**
+   * The run without its owner, its lease and its count of take-overs: nobody drives a run that
+   * waits or ended, and a step written ends the count.
+   */
   unleased(run: FlowRun): FlowRun {
     return Object.fromEntries(
-      Object.entries(run).filter(([key]) => key !== 'owner' && key !== 'leaseUntil'),
+      Object.entries(run).filter(([key]) => !UNLEASED.has(key)),
     ) as unknown as FlowRun;
   }
 

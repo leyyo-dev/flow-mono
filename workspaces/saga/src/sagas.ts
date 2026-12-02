@@ -1,3 +1,4 @@
+import { sagaIsolation } from './saga-isolation.ts';
 import { randomUUID } from 'node:crypto';
 import { BaseError, DeveloperError, logger, settings, testResets } from '@leyyo/core';
 import { flowRecoveries, type FlowDelayer } from '@leyyo/flow';
@@ -132,6 +133,7 @@ class SagaImpl<D extends object> implements Saga<D> {
   async start(data: D, options: SagaStartOptions = {}): Promise<SagaRunRecord<D>> {
     const repo = runStore.repo();
     const id = options.id ?? randomUUID();
+    const isolation = sagaIsolation.capture();
     let run: SagaRunRecord<D>;
     try {
       run = (await repo.insert({
@@ -141,6 +143,7 @@ class SagaImpl<D extends object> implements Saga<D> {
         step: 0,
         steps: [...this.steps],
         data,
+        ...(isolation === undefined ? {} : { isolation }),
         results: {},
         attempts: 0,
         owner: runStore.owner,

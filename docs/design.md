@@ -226,7 +226,8 @@ The first runner, built on 2026-11-26 (`flowEngine.check`, `start`, `find`, `use
   with its other branches, and is `waiting` when only waits are left. `signal(name, key, data)`
   finds the runs by the run store's `findWaiting`; `wake(runId)` is what the attached delayer calls
   at the time (timers of this process by default). A run is held by its process with a lease
-  renewed on every step; `recover()` takes over the `running` runs whose lease ended (`findStale`).
+  renewed on every step and while a step runs (4.8); `recover()` takes over the `running` runs
+  whose lease ended (`findStale`).
   The blueprints are kept in an attached store, so a run woken or taken over finds its version.
   Secrets come from an attached reader at every step, never from the run. A step is tried again by
   its connector's `defaults.retry` through `@leyyo/util-retry`, in the process.
@@ -534,6 +535,97 @@ from, doc, payload })`, `listEvents(from)`, `EventNotAllowedError`; every event 
 matrix, so it keeps the move's guard and functions; extensions merge events and remove a move with
 `false`; the JSON carries them.
 
+### 4.7 The inbox of a run (review 11b-16, 2026-12-02)
+
+A run with more than one live branch is written by its driver after every step, while a signal, a
+wait's time, a task's answer or the end of a called run may come for another branch at the same
+moment. Before, such an arrival ended its waits with a write of the revision it had read; when the
+driver wrote first, the arrival got `RunChangedError` and dropped it: the run waited forever and
+the caller saw success (two parallel waits of the same duration were enough). Writing the arrival
+again on top of a run that is driven would run a step twice instead.
+
+So every arrival goes through the run's inbox (`FlowRun.inbox`, entries of `InboxEntry` with an id):
+
+- A **waiting** run takes the entry at once, in the one write that ends its waits and makes it
+  `running` again; another write first means reading the run again.
+- A **running** run (driven here, on another pod, handed to the queue, or held by a process that
+  died) gets the entry added to its inbox, a write of its revision; the arrival writes nothing
+  else. The driver takes the inbox before it lets the run go: when its queue is empty, it ends the
+  waits the entries match in one write, under the run's revision, and goes on with them. The
+  recovery of a dead driver takes it the same way.
+- A driver whose write meets a run that differs only by added inbox entries writes its step again
+  on top of them (with their entries); any other change still means another process took the run.
+  A driver that would let the run wait or end reads it again instead and takes the new entries
+  first, so no entry stays in a run that waits.
+- Each entry is taken once: it leaves the inbox in the same write as its effect. An entry that
+  matches no wait any more (its wait ended by an earlier entry, or by a cancelled branch) is
+  dropped; a time that ends no wait and a signal for a waiting run that waits for none of it are
+  not written at all. A signal for a running run is kept even before its wait is written (a task
+  answered between its creation and the step's write).
+- The end of a called run carries its outputs, or its error: the caller's node goes on by `error`,
+  or the caller fails when the node has no `error` edge, decided when the entry is taken.
+- A queue's job (`drive(runId)`) whose lease write meets a grown inbox reads the run again, up to
+  five times; after that it hands the run to the queue again itself.
+
+The memory stores of runs and tasks now compare and write without a pause between, so two
+concurrent updates of one revision never both pass (they did, which hid races in tests).
+
+### 4.8 Take-overs, leases and step timeouts (review 11b-17 to 11b-19, 2026-12-02, flow-228)
+
+Decided by the user on 2026-12-02. Three gaps of the same review let a step run without bound:
+
+- **A take-over cap (11b-17).** `recover()` took over a stale run with no count, so a step that
+  kills its process was taken over again and again. A run now counts its take-overs
+  (`FlowRun.takeOvers`); a take-over from a driver that died adds one, and a step written ends the
+  count (it is dropped with the lease, so each step has its own count and `maxSteps` bounds the
+  whole). Past `maxTakeOvers` (3) the recovery fails the run with `RunTakeOverLimitError`, at the
+  node at the head of its queue, instead of taking it over. A run handed to the queue whose job was
+  lost adds nothing: no driver died on it.
+- **A lease heartbeat (11b-18).** The lease was renewed only in each step's write, so a step
+  longer than `leaseMs` was taken over while it ran and ran twice. While a step runs, its driver
+  renews the lease every third of `leaseMs` (`LeaseHeartbeat`), a write of the run's revision that
+  keeps entries added to its inbox meanwhile; the step's write is based on the run as the last
+  beat wrote it, and the beat stops when the step ends. A beat that meets another write stops: the
+  run was taken over, and the step's write finds it out as before.
+- **A queue backlog.** A run handed to the queue had a lease of `leaseMs` without an owner, so a
+  job late in a backlog longer than that was taken as lost and the run handed again. The hand-off
+  lease is now `handOffMs` (900000), far longer than `leaseMs`; a queue that loses jobs gets them
+  back later. The engine cannot tell a late job from a lost one, so the window is the trade-off.
+- **A default step timeout (11b-19).** `stepRunner` limited a step only when its connector set
+  `defaults.timeoutMs`, so a step that never answered held its driver and the queue's job for good.
+  The engine's `stepTimeoutMs` (60000) applies when the connector gives none; the step fails with
+  `StepTimeoutError` and is tried again by its retry like any timeout. Its work may still finish,
+  so connectors stay idempotent by the step key.
+
+The three settings are options of `flowEngine.configure(...)` and keys of `FlowEngineConfig`
+(`FLOW_ENGINE_MAX_TAKE_OVERS`, `FLOW_ENGINE_STEP_TIMEOUT_MS`, `FLOW_ENGINE_HAND_OFF_MS`); a key that
+is set wins over `configure`, read when it is used. Tests: flow-t229 to flow-t233.
+
+### 4.9 The tenant of a run (review 11b-41, 2026-12-02)
+
+A run goes on outside the call that started it: a wake, a signal, a take-over by `recover`, a
+queue's job. No such call carries the tenant, so a step that wrote an isolated record either failed
+(no isolation value) or wrote in the tenant of whatever process went on with it; a human task given
+to a role was open to the same role of every tenant.
+
+- `FlowEngineParts.isolation` (`FlowIsolation`: `capture()`, `runIn(values, work)`) keeps the
+  isolation values of the starting call in the run (`FlowRun.isolation`, missing for none) and runs
+  every step in them (`runIsolation`, around the connector's work). A called run (`FlowCall`)
+  starts inside its caller's step, so it keeps the caller's tenant. A run without isolation values
+  is never put into one. The engine does not know `@leyyo/entity`; `entityRunIsolation` of
+  `@leyyo/flow-entity` answers it from `entityContext` (the isolation names of the repositories of
+  the process, read in the call; `runIn` of `entityContext`).
+- Only the isolation values are kept, never the caller's identity or permissions: a run going on
+  later never acts as that user.
+- `entityTaskStore` keeps the run's isolation with each task (`isolation`, and `isolationKey`, the
+  names sorted, `name=value` joined with `;`). The inbox lists only the tasks of the caller's
+  isolation and `find` answers no task of another one, so `flowTasks.complete` of another tenant is
+  `TaskNotFoundError`. A call without isolation values (an application without tenants, the system,
+  an escalation job) lists and finds them all, also the tasks written before the key existed.
+- Not done: the run, blueprint and table records of `@leyyo/flow-entity` are not isolated entities;
+  `flowEngine.find(runId)` answers a run of any tenant to whoever knows its id (an application that
+  shows runs filters them by `run.isolation`). Tests: flow-t234 to flow-t237.
+
 ## 5. Sagas (`@leyyo/flow-saga`)
 
 Moved from leyyo/saga-mono on 2026-11-25 (the user: nobody used it yet), with its FQN prefix changed
@@ -624,6 +716,7 @@ store `main` unless `sagas.configure` says otherwise:
 | `compensationError`   | the error of the compensation that failed                                         |
 | `attempts`            | the tries of the current step                                                     |
 | `owner`, `leaseUntil` | the driver that holds the run and until when (filterable, sortable)               |
+| `isolation`           | the isolation values (the tenant) of the call that started it; missing for none   |
 | `finishedAt`          | when it ended                                                                     |
 
 Plus the system fields of the repository (`createdAt`, `updatedAt`, `_revision`, ...). The FQN
@@ -645,6 +738,12 @@ SagaSettings.leaseMs`) and after every step (`step`, `results`), always with the
   `compensating` runs of the sagas defined in the process whose lease ran out (at most
   `batchSize`), claims each with a revision update, and drives it on. A round drives its runs one
   after the other.
+- Every step and compensation runs in the isolation of the call that started the run
+  (`entityContext.runIn` with `isolation`, review 11b-50, 2026-12-02): a run taken over by
+  `recover`, woken or signalled in a process that serves another tenant still writes as its own.
+  `start` keeps the isolation values the call has for the isolation names of the repositories of
+  the process; never the caller's identity. Tests: saga-t55, saga-t56. Not done: a 401 / 403 of a
+  command in a run that goes on outside its call still starts the compensation like any refusal.
 - Steps run at least once and may run twice (a retry; a pod that died after the command and before
   the write; a step slower than the lease, taken over meanwhile), so commands are idempotent by
   `ctx.key`, and `leaseMs` is longer than any step's `timeoutMs`.

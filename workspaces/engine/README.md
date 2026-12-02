@@ -103,6 +103,7 @@ flowEngine.use({
   blueprints, // a BlueprintStore; in memory when left out
   delayer, // a FlowDelayer of @leyyo/flow; timers of this process when left out
   secrets: (key) => config.secret(key), // `$config` values, never kept in a run
+  isolation, // a FlowIsolation: the tenant kept in a run; entityRunIsolation of @leyyo/flow-entity
 });
 const run = await flowEngine.start(blueprint, {
   input: { orderId: 'o-7', email: 'aiko@mail.example' },
@@ -125,14 +126,25 @@ await flowEngine.drive(runId); // what a queue's worker calls
 - Inputs hold references: `'{{node-1.email}}'` is the value itself, `'Order {{$input.orderId}}'` a
   text. The scope is the outputs by node id, `$input`, `$ctx` and `$settings`; secrets are never in
   it.
-- A step slower than its connector's `defaults.timeoutMs` fails with `StepTimeoutError`. A step is
+- A step slower than its connector's `defaults.timeoutMs`, or than the engine's `stepTimeoutMs`
+  (60000) when the connector gives none, fails with `StepTimeoutError`, so a step that never
+  answers does not hold its driver and its queue's job. Its work may still finish, so a connector
+  is idempotent by its step key; a longer step names its own `defaults.timeoutMs`. A step is
   tried again by its connector's `defaults.retry` when it fails at run time (not for a
   developer error or a 4xx other than 408 and 429). A step that still fails leaves by the node's
   `error` edge with `{ error: { name, message, node } }`; without one, or for a developer error,
   the run fails.
 - A run is one record of the run store, written after every step with its revision
   (`RunChangedError` when another write came first), held by its process with a lease (`leaseMs`,
-  60000). `recover` takes over a running run whose lease ended and goes on from its queue.
+  60000), renewed every third of it while a step runs, so a step longer than `leaseMs` is not
+  taken over and run twice. `recover` takes over a running run whose lease ended and goes on from
+  its queue. A run taken over more than `maxTakeOvers` (3) times without a step written meanwhile
+  (a step that kills its process) fails with `RunTakeOverLimitError` instead.
+- A signal, a wait's time (`wake`), a task's answer and the end of a called run go through the
+  run's inbox (`FlowRun.inbox`): a waiting run takes the entry at once, in the write that ends its
+  waits; a running run keeps it, and its driver takes it before the run waits or ends. Each entry
+  is taken once, in the same write as its effect, so a run with parallel branches never loses an
+  arrival and never runs a step twice when one races a step's write.
 - With a queue attached (`use({ queue })`), a run is handed to it instead of driven here; the
   application's worker drives it on any pod:
 
@@ -150,11 +162,34 @@ await flowEngine.drive(runId); // what a queue's worker calls
   }
   ```
 
+  A run handed to the queue may wait for its job `handOffMs` (900000); only then does `recover`
+  take the job as lost and hand the run again, so a backlog longer than `leaseMs` hands no run
+  twice.
+
 - `FlowHost` of `@leyyo/flow` calls `recover()` every `FlowSettings.intervalMs`; the engine
   registers itself when it loads. A failed run drops its waits, so nothing brings it back.
 - A run whose steps all wait is `waiting`; other branches go on meanwhile. A run stops at
-  `maxSteps` (1000) with `RunStepLimitError`. `flowEngine.configure({ maxSteps, leaseMs })`.
+  `maxSteps` (1000) with `RunStepLimitError`. `flowEngine.configure({ maxSteps, leaseMs,
+maxTakeOvers, stepTimeoutMs, handOffMs })`; the keys of `FlowEngineConfig` win over it when set:
+
+  | Key                           | Setting         | Default  |
+  | ----------------------------- | --------------- | -------- |
+  | `FLOW_ENGINE_MAX_TAKE_OVERS`  | `maxTakeOvers`  | `3`      |
+  | `FLOW_ENGINE_STEP_TIMEOUT_MS` | `stepTimeoutMs` | `60000`  |
+  | `FLOW_ENGINE_HAND_OFF_MS`     | `handOffMs`     | `900000` |
+
 - The step key is `{run}:{node}:{visit}`: the same on a repeated try, new on every visit of a loop.
+
+### The tenant of a run
+
+A run goes on outside the call that started it (a wake, a signal, a take-over, a queue's job),
+where no call carries the tenant. With `isolation` attached (`FlowIsolation`: `capture()` reads the
+isolation values of the active call, `runIn(values, work)` runs work in them), a run keeps the
+values of the call that starts it (`run.isolation`) and every step runs in them, wherever and
+whenever the run goes on: a run of tenant A never runs as B, also when B's call signals it. A
+called run starts inside its caller's step and keeps the caller's tenant. A run started without
+isolation values keeps none. Only the isolation is kept, never the caller's identity.
+`entityRunIsolation` of `@leyyo/flow-entity` reads and gives back the values of `entityContext`.
 
 ## Logic nodes
 

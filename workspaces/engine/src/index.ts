@@ -5,6 +5,7 @@ import './task-node.ts';
 
 export { blueprintIds, type BlueprintIds } from './blueprint-ids.ts';
 export { ConnectorKindItems, type ConnectorKind } from './connector-kind.ts';
+export { FlowEngineConfig } from './config/flow-engine.config.ts';
 export { FlowCallDepthError } from './errors/flow-call-depth.error.ts';
 export { RunCancelledError } from './errors/run-cancelled.error.ts';
 export { TaskAnsweredError } from './errors/task-answered.error.ts';
@@ -15,6 +16,7 @@ export { TaskNotFoundError } from './errors/task-not-found.error.ts';
 export { TaskRequesterError } from './errors/task-requester.error.ts';
 export { RunChangedError } from './errors/run-changed.error.ts';
 export { RunStepLimitError } from './errors/run-step-limit.error.ts';
+export { RunTakeOverLimitError } from './errors/run-take-over-limit.error.ts';
 export { StepTimeoutError } from './errors/step-timeout.error.ts';
 export { flowConnectors } from './flow-connectors.ts';
 export { flowEngine } from './flow-engine.ts';
@@ -41,12 +43,14 @@ export { FlowTriggerHost } from './flow-triggers.ts';
 export { memoryBlueprintStore, memoryRunStore } from './memory-run-store.ts';
 export { PortKindItems, type PortKind } from './port-kind.ts';
 export { RunStatusItems, type RunStatus } from './run-status.ts';
+export type { FlowIsolation } from './run-isolation.ts';
 export type {
   BlueprintStore,
   FlowEngine,
   FlowEngineOptions,
   FlowEngineParts,
   FlowRun,
+  InboxEntry,
   QueueEntry,
   RunCaller,
   RunError,

@@ -6,6 +6,7 @@ import { RunChangedError } from './errors/run-changed.error.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { flowMetrics } from './flow-metrics.ts';
 import { FQN } from './namespace.ts';
+import { runInbox } from './run-inbox.ts';
 import { runWrites } from './run-writes.ts';
 import { waitEnds } from './wait-ends.ts';
 import { engineHost } from './engine-host.ts';
@@ -100,31 +101,24 @@ class FlowCalls {
    * cancellation by `error`, or the caller fails when its node has no `error` edge.
    */
   async ended(run: FlowRun): Promise<void> {
-    const host = engineHost.get();
     if (run.caller?.isWaiting !== true) {
       return;
     }
-    const caller = await host.runs().find(run.caller.run);
-    const wait = caller?.waits.find((w) => w.signal?.name === SIGNAL && w.signal.key === run.id);
-    if (caller === undefined || wait === undefined) {
-      return;
-    }
+    const host = engineHost.get();
+    const signal = { name: SIGNAL, key: run.id };
     if (run.status === 'completed') {
-      await host.resume(caller, wait, run.outputs, 'default');
+      await host.deliver(run.caller.run, { signal, output: run.outputs, port: 'default' });
       return;
     }
     const error: RunError =
       run.status === 'failed' && run.error !== undefined
-        ? { ...run.error, node: wait.node }
+        ? { ...run.error, node: run.caller.node }
         : {
             name: this._nameOf(RunCancelledError),
             message: new RunCancelledError({ id: run.id }).message,
-            node: wait.node,
+            node: run.caller.node,
           };
-    const blueprint = await host.blueprints().find(caller.flow);
-    const hasErrorEdge =
-      blueprint?.edges.some((e) => e.source === wait.node && e.sourcePort === 'error') ?? false;
-    await (hasErrorEdge ? host.resume(caller, wait, { error }, 'error') : host.fail(caller, error));
+    await host.deliver(run.caller.run, { signal, error });
   }
 
   /** Cancels a run that has not ended, then the runs it waits for, then tells its caller. */
@@ -137,7 +131,7 @@ class FlowCalls {
     let cancelled: FlowRun;
     try {
       cancelled = await runs.update({
-        ...runWrites.unleased(run),
+        ...runInbox.with(runWrites.unleased(run), []),
         waits: [],
         queue: [],
         status: 'cancelled',

@@ -37,6 +37,12 @@ export interface SagaRunRecord<D = unknown> extends EntityDocument {
   readonly steps: readonly string[];
   /** What the run was started with (JSON). */
   readonly data: D;
+  /**
+   * The isolation values (the tenant) of the call that started the run; every step runs in them.
+   * Missing without an isolation. Never the caller's identity: a run going on later never acts
+   * as that user.
+   */
+  readonly isolation?: Readonly<Record<string, string>>;
   /** What the command of each completed step returned (JSON), by step name. */
   readonly results: Readonly<Record<string, unknown>>;
   /** The error that started the compensation. */
@@ -93,6 +99,8 @@ export class SagaRun {
   @Field('unknown') steps!: string[];
   /** What the run was started with. */
   @Field('unknown') data!: unknown;
+  /** The isolation values of the call that started the run. */
+  @Field('unknown') isolation?: Record<string, string>;
   /** What each completed step returned, by step name. */
   @Field('unknown') results!: Record<string, unknown>;
   /** The error that started the compensation. */

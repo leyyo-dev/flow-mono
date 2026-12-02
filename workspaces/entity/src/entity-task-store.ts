@@ -15,6 +15,7 @@ import {
   type TaskPage,
   type TaskStore,
 } from '@leyyo/flow-engine';
+import { entityRunIsolation } from './entity-run-isolation.ts';
 import { FQN } from './namespace.ts';
 
 /** Where the human tasks are kept on entities. */
@@ -39,6 +40,13 @@ export class FlowTaskRecord {
   @Field('leyyo.core.PlainText') openedAt!: string;
   /** The task as the engine writes it. */
   @Field('unknown') task!: unknown;
+  /**
+   * The isolation values (the tenant) of the run that opened the task; missing for none. A task
+   * is answered and listed only in them.
+   */
+  @Field('unknown') isolation?: unknown;
+  /** The key of `isolation` (`entityRunIsolation.keyOf`), `''` for none; the inbox filters by it. */
+  @Field('string') @Filterable() isolationKey!: string;
 }
 
 class TaskRecordRepo extends Repo<FlowTaskRecord> {
@@ -60,12 +68,26 @@ class EntityTaskStore implements TaskStore {
   constructor(private readonly _storage: EntityTaskStorage) {}
 
   async insert(task: FlowTask): Promise<void> {
-    await this._repo().insert(this._record(task));
+    // The task opens in a step of its run, which runs in the run's isolation (`entityRunIsolation`).
+    const isolation = entityRunIsolation.capture();
+    await this._repo().insert({
+      ...this._record(task),
+      ...(isolation === undefined ? {} : { isolation }),
+      isolationKey: entityRunIsolation.keyOf(isolation),
+    });
   }
 
+  /**
+   * The task of the id; `undefined` for a task of another isolation than the call's (a caller of
+   * another tenant never finds it). A call without isolation values (a job, the system) finds any.
+   */
   async find(id: string): Promise<FlowTask | undefined> {
     const doc = await this._repo().find(id);
-    return doc === undefined ? undefined : this._taskOf(doc);
+    const own = entityRunIsolation.keyOf(entityRunIsolation.capture());
+    if (doc === undefined || (own !== '' && (doc['isolationKey'] ?? '') !== own)) {
+      return undefined;
+    }
+    return this._taskOf(doc);
   }
 
   async update(task: FlowTask): Promise<FlowTask> {
@@ -85,6 +107,12 @@ class EntityTaskStore implements TaskStore {
     page: { readonly limit: number; readonly offset: number },
   ): Promise<TaskPage> {
     const found = new Map<string, FlowTask>();
+    // Only the tasks of the caller's isolation: a role of tenant A is never a role of tenant B. A
+    // call without isolation values (an application without tenants, the system) lists them all,
+    // also the tasks written before the key existed.
+    const isolationKey = entityRunIsolation.keyOf(entityRunIsolation.capture());
+    const inIsolation =
+      isolationKey === '' ? [] : [{ name: 'isolationKey', op: 'eq', values: [isolationKey] }];
     const asks: [string, string, readonly string[]][] = [
       ['users', 'includes', [actor.user]],
       ['roles', 'intersects', actor.roles ?? []],
@@ -96,6 +124,7 @@ class EntityTaskStore implements TaskStore {
       }
       for (const task of await this._all([
         { name: 'status', op: 'eq', values: ['open'] },
+        ...inIsolation,
         { name, op, values: [...values] },
       ])) {
         if (flowTasks.mayAnswer(task, actor)) {

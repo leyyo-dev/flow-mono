@@ -1,3 +1,4 @@
+import { sagaIsolation } from './saga-isolation.ts';
 import { DeveloperError, logger, settings } from '@leyyo/core';
 import { commands } from '@leyyo/cqrs';
 import { RecordNotFoundError, RevisionConflictError, type RecordOutboxEvent } from '@leyyo/entity';
@@ -95,7 +96,8 @@ class SagaDriverImpl implements SagaDriver {
   async drive<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>> {
     this._driving.add(run.id);
     try {
-      return await this._loop(plan, run);
+      // Every step runs in the isolation of the call that started the run, wherever it goes on.
+      return await sagaIsolation.run(run, () => this._loop(plan, run));
     } catch (e) {
       if (e instanceof RevisionConflictError || e instanceof RecordNotFoundError) {
         // Another driver took the run over (its lease ran out meanwhile): it goes on there.

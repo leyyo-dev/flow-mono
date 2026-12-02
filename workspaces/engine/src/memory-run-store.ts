@@ -16,14 +16,16 @@ class MemoryRunStore implements RunStore {
     return Promise.resolve(json === undefined ? undefined : (JSON.parse(json) as FlowRun));
   }
 
-  async update(run: FlowRun): Promise<FlowRun> {
-    const stored = await this.find(run.id);
+  /** Reads and writes without a pause between, so two updates of one revision never both pass. */
+  update(run: FlowRun): Promise<FlowRun> {
+    const json = this._runs.get(run.id);
+    const stored = json === undefined ? undefined : (JSON.parse(json) as FlowRun);
     if (stored?.revision !== run.revision) {
-      throw new RunChangedError({ id: run.id, revision: run.revision });
+      return Promise.reject(new RunChangedError({ id: run.id, revision: run.revision }));
     }
-    const next: FlowRun = { ...run, revision: run.revision + 1 };
-    this._runs.set(run.id, JSON.stringify(next));
-    return JSON.parse(JSON.stringify(next)) as FlowRun;
+    const next = JSON.stringify({ ...run, revision: run.revision + 1 });
+    this._runs.set(run.id, next);
+    return Promise.resolve(JSON.parse(next) as FlowRun);
   }
 
   findWaiting(signal: { readonly name: string; readonly key: string }): Promise<FlowRun[]> {

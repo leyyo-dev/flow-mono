@@ -1,3 +1,4 @@
+import { runIsolation } from './run-isolation.ts';
 import { BaseError, DeveloperError, getFqn, logger } from '@leyyo/core';
 import type { NodeJson } from '@leyyo/flow-types';
 import { retryTool } from '@leyyo/util-retry';
@@ -19,6 +20,8 @@ interface Visit {
   readonly incoming: number;
   readonly from: string | undefined;
   readonly secrets: (key: string) => string | undefined;
+  /** The time a step may take when its connector gives no `defaults.timeoutMs`; none when missing. */
+  readonly timeoutMs?: number;
 }
 
 /** Runs one step of a node: its references, its secrets, its tries; errors become an outcome. */
@@ -38,9 +41,14 @@ class StepRunner {
       node: this._nodeOf(run, visit),
     };
     const retry = spec?.defaults?.retry;
-    const timeoutMs = spec?.defaults?.timeoutMs;
+    const timeoutMs = spec?.defaults?.timeoutMs ?? visit.timeoutMs;
+    // The step runs in the isolation (the tenant) its run keeps, never in the one of the process.
     const once = (): Promise<StepResult> =>
-      this._within(flowConnectors.execute(node.connector, call), call.stepKey, timeoutMs);
+      this._within(
+        runIsolation.run(run, () => flowConnectors.execute(node.connector, call)),
+        call.stepKey,
+        timeoutMs,
+      );
     try {
       return await (retry === undefined
         ? once()
@@ -100,7 +108,7 @@ class StepRunner {
     return secrets;
   }
 
-  /** The work, or `StepTimeoutError` when it does not answer within `timeoutMs`. */
+  /** The work, or `StepTimeoutError` when it does not answer within `timeoutMs` (none: no limit). */
   private async _within<T>(
     work: Promise<T>,
     step: string,

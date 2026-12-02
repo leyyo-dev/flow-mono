@@ -107,13 +107,19 @@ this process did not bind), `unknown-delayer` (a wake job of a delayer this proc
 ## The runs of the engine on entities
 
 ```ts
-import { delayedDelayer, entityBlueprintStore, entityRunStore } from '@leyyo/flow-entity';
+import {
+  delayedDelayer,
+  entityBlueprintStore,
+  entityRunIsolation,
+  entityRunStore,
+} from '@leyyo/flow-entity';
 import { flowEngine } from '@leyyo/flow-engine';
 
 flowEngine.use({
   runs: entityRunStore(), // collection flow_runs; { store, runs, blueprints } to change
   blueprints: entityBlueprintStore(), // collection flow_blueprints
   delayer: delayedDelayer('leyyo.flow.engine', (id, at) => flowEngine.wake(id, new Date(at))),
+  isolation: entityRunIsolation, // a run keeps the tenant of its start; its steps run in it
 });
 ```
 
@@ -122,6 +128,12 @@ flowEngine.use({
   signal finds the waiting runs and the recovery the stale ones by a query.
 - A blueprint is kept by its reference (`fqn@version`) as it was saved first; one the engine
   saves itself is `published`.
+- `entityRunIsolation` keeps the isolation values of the call that starts a run (one per isolation
+  name of the repositories of the process, as `entityContext.isolation` reads it) in the run, and
+  runs every step in them (`entityContext.runIn`): a run woken, signalled or taken over writes the
+  records of its own tenant, never of none or of another one. The run records themselves are not
+  isolated: `flowEngine.find(runId)` answers any run by its id, so an application that shows runs
+  checks `run.isolation`.
 
 ## Named tables on entities
 
@@ -149,7 +161,12 @@ flowTasks.use(entityTaskStore()); // collection flow_tasks; { store, tasks } to 
 ```
 
 A task is one record (`FlowTaskRecord`) with the filterable `status`, `users`, `roles` and
-`groups`; the inbox queries the open records by each and joins them, oldest first.
+`groups`; the inbox queries the open records by each and joins them, oldest first. A task keeps
+the isolation of its run (`isolation`, and the filterable `isolationKey`, read through
+`entityRunIsolation`): the inbox lists only the tasks of the caller's isolation and `find` answers
+no task of another one, so a role of tenant A is never a role of tenant B (`TaskNotFoundError` for
+`flowTasks.complete` of another tenant). A call without isolation values (an application without
+tenants, the system) lists and finds them all.
 
 ## Drafts, published and archived versions
 

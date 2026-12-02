@@ -239,6 +239,12 @@ run was taken over stops at its next write and `start` answers the run as it is 
 Where the runs live: `sagas.configure({ store, collection, outboxCollection })` before the
 application starts (`main`, `saga_runs`, `outbox` by default).
 
+A run keeps the isolation values (the tenant) of the call that started it (`isolation` of the run,
+one per isolation name of the repositories of the process, as `entityContext.isolation` reads it),
+and every step and compensation runs in them (`entityContext.runIn`): a run taken over by the
+recovery, woken or signalled in a process of another tenant still writes as its own tenant. Only
+the isolation is kept, never the caller's identity or permissions.
+
 ## Developer errors
 
 | Key                                | When                                                                                                                                                                                                                               |
