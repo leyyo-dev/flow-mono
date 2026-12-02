@@ -1,11 +1,12 @@
 import { sagaIsolation } from './saga-isolation.ts';
-import { DeveloperError, logger, settings } from '@leyyo/core';
+import { logger, settings } from '@leyyo/core';
 import { commands } from '@leyyo/cqrs';
 import { RecordNotFoundError, RevisionConflictError, type RecordOutboxEvent } from '@leyyo/entity';
 import { retryTool } from '@leyyo/util-retry';
 import { SagaTimeoutError } from './errors/saga-timeout.error.ts';
 import { sagaDelayer } from './saga-delayer.ts';
 import { errorOf, errorNameOf } from './run-errors.ts';
+import { resumedRefusal } from './resumed-refusal.ts';
 import { sagaMetrics } from './saga-metrics.ts';
 import { stepTools } from './step-tools.ts';
 import { runStore } from './run-store.ts';
@@ -75,6 +76,12 @@ export interface SagaDriver {
    * took it over. A failure of the store is thrown; the run is recovered after its lease.
    */
   drive<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>>;
+  /**
+   * `drive` for a run that goes on outside the call that started it (a take-over by `recover`, a
+   * wake, an event, a reply): a step refused there as not authenticated or not authorized (401,
+   * 403) stops the run instead of undoing it (`resumedRefusal`).
+   */
+  resume<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>>;
   /** Turns a run to compensating because its deadline passed; `index` is the last step to undo. */
   timeOut<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>, index: number): Promise<SagaRunRecord<D>>;
 }
@@ -88,9 +95,16 @@ interface LoopStep<D> {
 class SagaDriverImpl implements SagaDriver {
   /** The runs this process drives now. */
   private readonly _driving = new Set<string>();
+  /** The runs of `_driving` that go on outside the call that started them (`resume`). */
+  private readonly _resumed = new Set<string>();
 
   isDriving(id: string): boolean {
     return this._driving.has(id);
+  }
+
+  resume<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>> {
+    this._resumed.add(run.id);
+    return this.drive(plan, run);
   }
 
   async drive<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>> {
@@ -111,6 +125,7 @@ class SagaDriverImpl implements SagaDriver {
       throw e;
     } finally {
       this._driving.delete(run.id);
+      this._resumed.delete(run.id);
     }
   }
 
@@ -139,27 +154,18 @@ class SagaDriverImpl implements SagaDriver {
     plan: SagaPlan<D>,
     run: SagaRunRecord<D>,
   ): Promise<SagaRunRecord<D> | undefined> {
-    const names = plan.steps.map((s) => s.name);
-    if (run.steps.join(',') === names.join(',')) {
+    const error = stepTools.changedStepsOf(plan, run);
+    if (error === undefined) {
       return undefined;
     }
-    const error = new DeveloperError(
-      'leyyo.flow.saga.steps-changed',
-      `The steps of the saga ${plan.fqn} changed while a run of it was not finished`,
-      {
-        saga: plan.fqn,
-        id: run.id,
-        stored: run.steps,
-        defined: names,
-        hint: 'A run keeps the index of its step; another list of steps would run or undo the wrong one.',
-        fix: 'Keep the steps of a saga while runs of it are open; for a new flow define a saga with a new FQN and let the old one finish.',
-      },
-    );
     log.error('saga run cannot go on', error, { saga: plan.fqn, id: run.id });
     return this._finish(plan, run, 'failed', { compensationError: errorOf(error) });
   }
 
-  /** Runs the next step of a running run; a failure turns the run to compensating. */
+  /**
+   * Runs the next step of a running run; a failure turns the run to compensating, but a refusal
+   * as not authorized in a resumed run stops it (`resumedRefusal`).
+   */
   private async _runStep<D>(plan: SagaPlan<D>, start: SagaRunRecord<D>): Promise<LoopStep<D>> {
     const index = start.step;
     const step = plan.steps[index];
@@ -188,6 +194,11 @@ class SagaDriverImpl implements SagaDriver {
         }),
         isDone: false,
       };
+    }
+    if (this._resumed.has(run.id) && resumedRefusal.is(outcome.error)) {
+      const changes = resumedRefusal.changesOf(plan.fqn, run, step.name, outcome.error);
+      const stopped = await this._finish(plan, { ...run, ...changes }, 'failed', changes);
+      return { run: stopped, isDone: true };
     }
     const error = errorOf(outcome.error, step.name);
     log.warn('saga step failed; the completed steps are undone', {

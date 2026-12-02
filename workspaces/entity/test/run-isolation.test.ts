@@ -114,4 +114,16 @@ describe('the isolation of runs and tasks on entities', () => {
     tenant = 'bike-co';
     assert.equal(await checks.find('b-2'), undefined);
   });
+
+  test('[flow-t239] a run kept on entities is found by id only in its tenant, or by a call without one', async () => {
+    tenant = 'velo';
+    const run = await flowEngine.start(inspect, { input: { bike: 'b-3' } });
+    assert.equal((await flowEngine.find(run.id))?.status, 'waiting');
+    // The abuse case: a call of another company reads the run, its input and its tasks by id.
+    tenant = 'bike-co';
+    assert.equal(await flowEngine.find(run.id), undefined);
+    assert.equal(await flowEngine.cancel(run.id), undefined);
+    tenant = undefined;
+    assert.equal((await flowEngine.find(run.id))?.status, 'waiting');
+  });
 });

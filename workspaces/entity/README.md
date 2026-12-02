@@ -131,9 +131,10 @@ flowEngine.use({
 - `entityRunIsolation` keeps the isolation values of the call that starts a run (one per isolation
   name of the repositories of the process, as `entityContext.isolation` reads it) in the run, and
   runs every step in them (`entityContext.runIn`): a run woken, signalled or taken over writes the
-  records of its own tenant, never of none or of another one. The run records themselves are not
-  isolated: `flowEngine.find(runId)` answers any run by its id, so an application that shows runs
-  checks `run.isolation`.
+  records of its own tenant, never of none or of another one. A run is read and moved by its id
+  only in its own isolation: `flowEngine.find`, `cancel`, `wake` and `drive` of a call of another
+  tenant answer it as missing (flow-t239); a call without isolation values (a job, the system)
+  reaches any run. Blueprints and named tables are shared by every tenant.
 
 ## Named tables on entities
 

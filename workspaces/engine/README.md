@@ -191,6 +191,11 @@ called run starts inside its caller's step and keeps the caller's tenant. A run 
 isolation values keeps none. Only the isolation is kept, never the caller's identity.
 `entityRunIsolation` of `@leyyo/flow-entity` reads and gives back the values of `entityContext`.
 
+A run is read and moved by its id only in its tenant: `find`, `cancel`, `wake` and `drive` of a call
+with isolation values answer a run of other values (another tenant, or none) as missing and never
+move it (flow-t238); a call without them (a job, a timer, the system) reaches any run. A signal is
+not a read by id: it reaches the waiting runs of every tenant, each running in its own.
+
 ## Logic nodes
 
 Built in, described like any connector (`leyyo.flow.engine.If@1`, `Switch@1`, `Merge@1`,

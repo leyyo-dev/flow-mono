@@ -187,7 +187,8 @@ export class SagaWaits {
     plan: SagaPlan<object>,
     run: SagaRunRecord<object>,
   ): Promise<SagaRunRecord<object>> {
-    return sagaDriver.drive(plan, run);
+    // A run that waited goes on outside the call that started it (an event, a reply, a timer).
+    return sagaDriver.resume(plan, run);
   }
 
   /** The runs of the sagas defined here that match, page by page. */

@@ -3,6 +3,7 @@ import { RecordNotFoundError } from '@leyyo/entity';
 import { sagaDriver, type SagaPlan } from './driver.ts';
 import { SagaRunNotFailedError } from './errors/saga-run-not-failed.error.ts';
 import { runStore } from './run-store.ts';
+import { sagaIsolation } from './saga-isolation.ts';
 import type { SagaRunRecord } from './saga-run.ts';
 import { SagaSettings } from './saga.settings.ts';
 
@@ -54,10 +55,15 @@ export class SagaOperations {
 
   /**
    * The run when it is `failed` and not closed.
-   * @throws {RecordNotFoundError}, {SagaRunNotFailedError}
+   * @throws {RecordNotFoundError} also for a run of another isolation than the call's.
+   * @throws {SagaRunNotFailedError}
    */
   private async _failed(id: string): Promise<SagaRunRecord<object>> {
     const run = (await runStore.repo().get(id)) as SagaRunRecord<object>;
+    if (!sagaIsolation.isOwn(run)) {
+      // A person of another tenant never moves the run, nor learns that it exists.
+      throw new RecordNotFoundError({ entity: 'leyyo.flow.saga.SagaRun', id });
+    }
     if (run.status !== 'failed' || run.closedAt !== undefined) {
       throw new SagaRunNotFailedError({
         id,

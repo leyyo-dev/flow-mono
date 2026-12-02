@@ -622,9 +622,17 @@ to a role was open to the same role of every tenant.
   isolation and `find` answers no task of another one, so `flowTasks.complete` of another tenant is
   `TaskNotFoundError`. A call without isolation values (an application without tenants, the system,
   an escalation job) lists and finds them all, also the tasks written before the key existed.
-- Not done: the run, blueprint and table records of `@leyyo/flow-entity` are not isolated entities;
-  `flowEngine.find(runId)` answers a run of any tenant to whoever knows its id (an application that
-  shows runs filters them by `run.isolation`). Tests: flow-t234 to flow-t237.
+- Reads and moves by id take the run's isolation (2026-12-02): `find`, `cancel`, `wake` and
+  `drive` of a call with isolation values answer a run of other values (another tenant, or none) as
+  missing, and never move it (`runIsolation.isOwn`); a call without them (a job, a timer, the
+  system) reaches any run. The check is the engine's, not the store's, so every run store has it
+  and the engine's own reads (a signal's delivery, the recovery) are untouched. Scans stay across
+  tenants: a signal reaches the waiting runs of every tenant (a webhook of a payment provider names
+  no tenant) and runs each in its own.
+- The run records stay plain entities (not `isolation: [...]` of `@Entity`): the recovery and the
+  signal scan runs across tenants, and an isolated entity would need `across()` for every one of
+  them. Blueprints and named tables are definitions, shared by every tenant on purpose (a published
+  version never changes), so they are not isolated. Tests: flow-t234 to flow-t239.
 
 ## 5. Sagas (`@leyyo/flow-saga`)
 
@@ -742,8 +750,21 @@ SagaSettings.leaseMs`) and after every step (`step`, `results`), always with the
   (`entityContext.runIn` with `isolation`, review 11b-50, 2026-12-02): a run taken over by
   `recover`, woken or signalled in a process that serves another tenant still writes as its own.
   `start` keeps the isolation values the call has for the isolation names of the repositories of
-  the process; never the caller's identity. Tests: saga-t55, saga-t56. Not done: a 401 / 403 of a
-  command in a run that goes on outside its call still starts the compensation like any refusal.
+  the process; never the caller's identity. Tests: saga-t55, saga-t56. A run is read and moved by
+  its id only in its isolation (`sagaIsolation.isOwn`: `find`, `retryCompensation`, `close`, and
+  `start` with a taken id answer a run of another tenant as missing or `id-taken`); a call without
+  isolation values reaches any. Test: saga-t57.
+- A 401 / 403 in a resumed run (2026-12-02, the rest of review 11b-50): the driver is told when a run
+  goes on outside the call that started it (`sagaDriver.resume` from `recover`, the waits and
+  the wakes; `drive` from `start` and a person's `retryCompensation`). There a
+  step refused with `UnauthorizedError` or `ForbiddenError` (or a subclass) stops the run: `failed`,
+  the refusal as `error`, `step` at the last completed one, nothing undone, logged as an error with
+  the fix. Decided against the other two ways: compensating (the refusal says the run has no
+  caller, not that the work is refused; undoing what the user was allowed to do loses it) and
+  retrying with a renewal of the stored identity (the run keeps no identity on purpose: a run going
+  on later never acts as that user, and a refresh token kept in the run store would be a credential
+  at rest). A person retries the compensation in their own call, or closes the run. Tests:
+  saga-t58, saga-t59.
 - Steps run at least once and may run twice (a retry; a pod that died after the command and before
   the write; a step slower than the lease, taken over meanwhile), so commands are idempotent by
   `ctx.key`, and `leaseMs` is longer than any step's `timeoutMs`.

@@ -42,7 +42,8 @@ export interface Sagas {
   configure(storage: SagaStorage): void;
   /**
    * The repository of the runs of every saga, made at its first use: to list the `failed` runs a
-   * person has to look at, for instance.
+   * person has to look at, for instance. The runs are no isolated entity: it reads the runs of
+   * every tenant, so a list shown to a tenant filters by `isolation` itself (`find` does).
    */
   readonly runs: Repo<SagaRunRecord>;
   /**
@@ -80,13 +81,16 @@ export interface Sagas {
   wake(runId: string, at?: string): Promise<SagaRunRecord | undefined>;
   /**
    * Tries the compensation of a `failed` run again, from the step where it stopped, and drives it
-   * to its end; answers the run as it ended.
-   * @throws {RecordNotFoundError}, {SagaRunNotFailedError} for a run that is not failed.
+   * to its end; answers the run as it ended. It runs in the call of the person who asks, so a run
+   * stopped because a resumed step was not authorized is undone with that person's rights.
+   * @throws {RecordNotFoundError} also for a run of another isolation (tenant) than the call's.
+   * @throws {SagaRunNotFailedError} for a run that is not failed.
    */
   retryCompensation(id: string): Promise<SagaRunRecord>;
   /**
    * Closes a `failed` run as handled by a person (`closedAt`, an optional note); it stays failed.
-   * @throws {RecordNotFoundError}, {SagaRunNotFailedError} for a run that is not failed or closed.
+   * @throws {RecordNotFoundError} also for a run of another isolation (tenant) than the call's.
+   * @throws {SagaRunNotFailedError} for a run that is not failed or closed.
    */
   close(id: string, note?: string): Promise<SagaRunRecord>;
   /** Attaches the delayer of the waits and deadlines; timers of this process by default. */
@@ -160,6 +164,7 @@ class SagaImpl<D extends object> implements Saga<D> {
       }
       // Started before: the run answers as it is, never started twice.
       const found = await repo.get(id);
+      sagaIsolation.refuseForeign(found, this.fqn);
       if (found.saga !== this.fqn) {
         throw new DeveloperError(
           'leyyo.flow.saga.id-taken',
@@ -183,8 +188,9 @@ class SagaImpl<D extends object> implements Saga<D> {
   }
 
   async find(id: string): Promise<SagaRunRecord<D> | undefined> {
-    const found = await runStore.repo().find(id);
-    return found?.saga === this.fqn ? (found as SagaRunRecord<D>) : undefined;
+    const found = (await runStore.repo().find(id)) as SagaRunRecord<D> | undefined;
+    // Read by id in the call's isolation: a run of another tenant is missing.
+    return found?.saga === this.fqn && sagaIsolation.isOwn(found) ? found : undefined;
   }
 }
 
@@ -346,7 +352,7 @@ class SagasImpl implements Sagas {
       sagasLog.info('saga run taken over', { saga: run.saga, id: run.id, from: run.owner });
       count++;
       try {
-        await sagaDriver.drive(saga.plan, claimed);
+        await sagaDriver.resume(saga.plan, claimed);
       } catch (e) {
         // Its lease runs out again; a later round takes it.
         sagasLog.warn('a saga run taken over stopped with an error', BaseError.cast(e), {

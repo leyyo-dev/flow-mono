@@ -32,6 +32,44 @@ class SagaIsolation {
     return run.isolation === undefined ? work() : entityContext.runIn(run.isolation, work);
   }
 
+  /**
+   * Whether the active call may see and move the run: a call without isolation values (a job, the
+   * system, an application without tenants) any run; a call with them only a run of the same
+   * values, never one of another tenant or one without a tenant (finding 11b-41).
+   */
+  isOwn(run: SagaRunRecord): boolean {
+    const own = this.capture();
+    return own === undefined || this._keyOf(own) === this._keyOf(run.isolation);
+  }
+
+  /**
+   * Refuses a run of another isolation found under the id a `start` was given: the id is taken,
+   * and the run is never answered, nor its saga named.
+   * @throws {DeveloperError} `leyyo.flow.saga.id-taken`.
+   */
+  refuseForeign(run: SagaRunRecord, saga: string): void {
+    if (this.isOwn(run)) {
+      return;
+    }
+    throw new DeveloperError(
+      'leyyo.flow.saga.id-taken',
+      `The id ${run.id} is a run of another tenant`,
+      {
+        id: run.id,
+        saga,
+        hint: 'The runs of every saga and every tenant share one collection, so an id names one run.',
+        fix: 'Give the run an id of its own, with the tenant or a random part in it (`place-order-${tenantId}-${orderId}`), or leave the id out.',
+      },
+    );
+  }
+
+  /** The isolation values as one text, the names sorted; `''` for none. */
+  private _keyOf(values: Readonly<Record<string, string>> | undefined): string {
+    return JSON.stringify(
+      Object.entries(values ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    );
+  }
+
   /** The value of one isolation in the call; `undefined` when nothing reads it. */
   private _valueOf(name: string): string | undefined {
     try {

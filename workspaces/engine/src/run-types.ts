@@ -229,7 +229,10 @@ export interface FlowEngine {
    * @throws {DeveloperError} `leyyo.flow.engine.invalid-blueprint`.
    */
   start(blueprint: BlueprintJson, options?: StartOptions): Promise<FlowRun>;
-  /** Goes on with the nodes of a run whose time is up at `now`; the delayer calls it. */
+  /**
+   * Goes on with the nodes of a run whose time is up at `now`; the delayer calls it. A call with
+   * isolation values wakes only a run of the same (`find`).
+   */
   wake(runId: string, now?: Date): Promise<FlowRun | undefined>;
   /** Ends the waits for a signal with its data; answers how many runs went on. */
   signal(name: string, key: string, data?: unknown): Promise<number>;
@@ -241,7 +244,8 @@ export interface FlowEngine {
   recover(now?: Date): Promise<number>;
   /**
    * Drives a `running` run that no live process holds: what a queue's worker calls. A run held
-   * by another process, or not running, is answered as it is.
+   * by another process, or not running, is answered as it is; a run of another isolation than the
+   * call's as missing (`find`).
    */
   drive(runId: string): Promise<FlowRun | undefined>;
   /**
@@ -269,7 +273,8 @@ export interface FlowEngine {
   checkPublishing(blueprint: BlueprintJson): Promise<void>;
   /**
    * Stops a run that has not ended (`cancelled`) and the runs it waits for; a caller waiting for it
-   * goes on by its `error` port with `RunCancelledError`. An ended run is answered as it is.
+   * goes on by its `error` port with `RunCancelledError`. An ended run is answered as it is; a run
+   * of another isolation than the call's is answered as missing and never stopped (`find`).
    */
   cancel(runId: string): Promise<FlowRun | undefined>;
   /**
@@ -288,7 +293,11 @@ export interface FlowEngine {
     blueprint: BlueprintJson,
     samples: NonNullable<SimulateOptions['samples']>,
   ): SimulationScenario[];
-  /** A run by its id, or `undefined`. */
+  /**
+   * A run by its id, or `undefined`. With an isolation attached (`FlowEngineParts.isolation`) a
+   * call with isolation values (a tenant) finds only a run of the same values, never one of
+   * another tenant or one without any; a call without them (a job, the system) finds any run.
+   */
   find(id: string): Promise<FlowRun | undefined>;
   /** Forgets the parts and the settings; only for tests. */
   $testReset(): void;

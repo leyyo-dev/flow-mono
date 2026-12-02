@@ -112,8 +112,9 @@ class FlowEngineImpl implements FlowEngine {
     await flowCalls.check(blueprint);
   }
 
-  cancel(runId: string): Promise<FlowRun | undefined> {
-    return flowCalls.cancel(runId);
+  async cancel(runId: string): Promise<FlowRun | undefined> {
+    // A run of another tenant is answered as missing, never stopped.
+    return (await this.find(runId)) && flowCalls.cancel(runId);
   }
 
   /** Keeps the blueprint and runs a new run of it, with its id and its caller (`FlowCall`). */
@@ -137,8 +138,9 @@ class FlowEngineImpl implements FlowEngine {
     return this._continue(run, blueprint);
   }
 
-  wake(runId: string, now = new Date()): Promise<FlowRun | undefined> {
-    return this._deliver(runId, { id: randomUUID(), at: now.toISOString() });
+  async wake(id: string, now = new Date()): Promise<FlowRun | undefined> {
+    // A run of another tenant is answered as missing, never woken from its call.
+    return (await this.find(id)) && this._deliver(id, { id: randomUUID(), at: now.toISOString() });
   }
 
   async signal(name: string, key: string, data: unknown = null): Promise<number> {
@@ -186,7 +188,8 @@ class FlowEngineImpl implements FlowEngine {
 
   async drive(runId: string): Promise<FlowRun | undefined> {
     for (let attempt = 1; ; attempt++) {
-      const run = await this._runs.find(runId);
+      // A run of another tenant is answered as missing, never driven from its call.
+      const run = runIsolation.own(await this._runs.find(runId));
       if (run?.status !== 'running') {
         return run;
       }
@@ -230,8 +233,9 @@ class FlowEngineImpl implements FlowEngine {
     return this._secrets(key);
   }
 
-  find(id: string): Promise<FlowRun | undefined> {
-    return this._runs.find(id);
+  async find(id: string): Promise<FlowRun | undefined> {
+    // Read by id in the call's isolation (finding 11b-41): a run of another tenant is missing.
+    return runIsolation.own(await this._runs.find(id));
   }
 
   $testReset(): void {

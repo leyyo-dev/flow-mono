@@ -88,4 +88,30 @@ describe('the isolation of a run', () => {
     // A run without an isolation is never put into one; the step sees the call it runs in.
     testMatch.same(seen, [undefined, undefined, 'shop-b']);
   });
+
+  test('[flow-t238] a call of tenant B never finds, cancels, wakes or drives a run of tenant A; a call without a tenant does', async () => {
+    flowEngine.use({ isolation });
+    const run = await tenantOf.run({ tenant: 'shop-a' }, () =>
+      flowEngine.start(shipAfterPayment, { input: { orderId: 'o5' } }),
+    );
+    // The abuse case: shop B guesses or learns the run id of shop A.
+    await tenantOf.run({ tenant: 'shop-b' }, async () => {
+      assert.equal(await flowEngine.find(run.id), undefined);
+      assert.equal(await flowEngine.cancel(run.id), undefined);
+      assert.equal(await flowEngine.wake(run.id), undefined);
+      assert.equal(await flowEngine.drive(run.id), undefined);
+    });
+    // Nothing moved it: shop A, and a job without a tenant, still find it waiting.
+    const own = await tenantOf.run({ tenant: 'shop-a' }, () => flowEngine.find(run.id));
+    assert.equal(own?.status, 'waiting');
+    assert.equal((await flowEngine.find(run.id))?.status, 'waiting');
+    // A run without a tenant is not one of shop B either.
+    const global = await flowEngine.start(shipAfterPayment, { input: { orderId: 'o6' } });
+    assert.equal(
+      await tenantOf.run({ tenant: 'shop-b' }, () => flowEngine.find(global.id)),
+      undefined,
+    );
+    const cancelled = await tenantOf.run({ tenant: 'shop-a' }, () => flowEngine.cancel(run.id));
+    assert.equal(cancelled?.status, 'cancelled');
+  });
 });

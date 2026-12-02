@@ -42,6 +42,28 @@ class RunIsolation {
       : this._isolation.runIn(values, work);
   }
 
+  /**
+   * Whether the active call may see and move the run: a call without isolation values (a job, a
+   * timer, the system, an application without tenants) any run; a call with them only a run of
+   * the same values, never one of another tenant or one without a tenant.
+   */
+  isOwn(run: FlowRun): boolean {
+    const own = this.capture();
+    return own === undefined || this._keyOf(own) === this._keyOf(run.isolation);
+  }
+
+  /** The run when the active call may see it (`isOwn`); `undefined` otherwise or without one. */
+  own(run: FlowRun | undefined): FlowRun | undefined {
+    return run !== undefined && this.isOwn(run) ? run : undefined;
+  }
+
+  /** The isolation values as one text, the names sorted; `''` for none. */
+  private _keyOf(values: Readonly<Record<string, string>> | undefined): string {
+    return JSON.stringify(
+      Object.entries(values ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    );
+  }
+
   /** Forgets the attached isolation. Only for tests. */
   $testReset(): void {
     this._isolation = undefined;

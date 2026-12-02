@@ -245,6 +245,23 @@ and every step and compensation runs in them (`entityContext.runIn`): a run take
 recovery, woken or signalled in a process of another tenant still writes as its own tenant. Only
 the isolation is kept, never the caller's identity or permissions.
 
+A run is read and moved by its id only in its own isolation: `saga.find`, `sagas.retryCompensation`
+and `sagas.close` of a call of another tenant answer it as missing (`RecordNotFoundError`), and
+`start` with the id of another tenant's run is `leyyo.flow.saga.id-taken` without the run (saga-t57).
+A call without isolation values (a job, the system) reaches any run; `sagas.runs` is the plain
+repository of every tenant's runs.
+
+Since a run keeps no identity, a run that goes on outside the call that started it (a take-over by
+`recover`, a wake, an event, a reply) has no caller: a step refused there as not authenticated or not
+authorized (`UnauthorizedError`, `ForbiddenError` and their subclasses, 401 and 403) is not a refusal
+of the work. The run then stops `failed` with the refusal as its `error`, nothing undone, and is
+logged as an error (saga-t58): undoing the steps the starting caller was allowed to do would be
+wrong, and trying again with a renewed identity would need the identity kept. A person decides:
+`sagas.retryCompensation(id)` undoes it in the person's own call and rights, `sagas.close(id)`
+closes it as handled. The same refusal in the call that started the run undoes the steps as any
+refusal does (saga-t59). A step that a resumed run must be able to run takes a service identity or
+checks the run instead of a user.
+
 ## Developer errors
 
 | Key                                | When                                                                                                                                                                                                                               |
@@ -255,7 +272,7 @@ the isolation is kept, never the caller's identity or permissions.
 | `leyyo.flow.saga.invalid-timeout`  | a saga `timeoutMs` that is not a whole number from 1                                                                                                                                                                               |
 | `leyyo.util.retry.invalid-options` | a wrong `retry` of a step                                                                                                                                                                                                          |
 | `leyyo.flow.saga.duplicate`        | a second `sagas.define` of an FQN                                                                                                                                                                                                  |
-| `leyyo.flow.saga.id-taken`         | `start` with the id of a run of another saga                                                                                                                                                                                       |
+| `leyyo.flow.saga.id-taken`         | `start` with the id of a run of another saga, or of another tenant                                                                                                                                                                 |
 | `leyyo.flow.saga.late-configure`   | `sagas.configure` after the repository of the runs was made                                                                                                                                                                        |
 | `leyyo.flow.saga.steps-changed`    | a run whose saga has other steps now; the run fails and is logged (not thrown)                                                                                                                                                     |
 
