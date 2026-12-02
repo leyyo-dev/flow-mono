@@ -100,10 +100,9 @@ A signal record is `{ signal, runId }`, the signal as `[name, key]` in JSON.
 - **Tenants.** The store keeps the run's isolation values as they are; the engine answers a run of
   another tenant as missing (`flowEngine.find`, `cancel`, `wake`, `drive`; flow-t238, flow-t239).
 - **Races of the database.** A conflict of the database between two inserts of one key (MySQL may
-  stop one as a deadlock) tries the insert again; pods that create the schema at once retry a
-  failed `ensure` (todo entity-711 of leyyo/common-mono takes both into the record layer). The
-  layer's `find` takes no offset, so `findWaiting` and `findStale` page through the entity store's
-  collection itself, on the same indexes (todo entity-711).
+  stop one as a deadlock) and pods that create the schema at once are retried by the record layer
+  (`insertIfAbsent`, `ensure`). `findWaiting` and `findStale` page with the layer's `find` and its
+  `offset`, on the same indexes.
 
 ## Schema
 
@@ -186,9 +185,9 @@ fails.
 
 The shared suite of a run store (flow-t243 to flow-t247, in `test/run-store-suite.ts`) runs on the
 engine's memory store and on this store on the memory entity store always, and on PostgreSQL,
-MySQL, MongoDB and Couchbase when their keys are set (`SQL_POSTGRES_*`, `SQL_MYSQL_*`,
+MySQL, SQL Server, Oracle, MongoDB and Couchbase when their keys are set (`SQL_POSTGRES_*`, `SQL_MYSQL_*`, `SQL_MSSQL_*`, `SQL_ORACLE_*` (Oracle with `SQL_ORACLE_USER=system`, which makes a user per run),
 `DOCUMENT_MONGODB_*`, `DOCUMENT_COUCHBASE_*`; the `ly-*` containers of leyyo/docker-compose), with
 the schema race (flow-t250). Each server run makes a place of its own (a schema, a database, a
-scope) and removes it at the end. SQL Server, Oracle, Cosmos DB, Firestore and DynamoDB are not run
-yet (todo entity-712 of leyyo/common-mono). The engine on this store (a signal, an end, a take-over)
+scope) and removes it at the end. Cosmos DB, Firestore and DynamoDB are not run yet (todo
+entity-746 of leyyo/common-mono). The engine on this store (a signal, an end, a take-over)
 is flow-t251 on memory.

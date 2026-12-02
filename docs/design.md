@@ -691,9 +691,10 @@ the mapping of every `RunStore` method.
   `RunStore` and the engine taking its lease times from it, as `DelayedStore.now?()` did, and is
   left until a skew is seen.
 - **Races of the database,** as scheduler-records found them: two pods creating the schema at once
-  on PostgreSQL retry a failed `ensure` (flow-t250), and an insert that MySQL stops as a deadlock is
-  tried again. They belong to the layer (todo entity-711), as does `find` with an offset, for which
-  `findWaiting` and `findStale` read the entity store's collection itself.
+  on PostgreSQL (flow-t250), and an insert that MySQL stops as a deadlock. The record layer retries
+  both itself since todo entity-711 of leyyo/common-mono (2026-12-02), and gives `find` an offset,
+  with which `findWaiting` and `findStale` page; the store reads the entity store's collection
+  nowhere.
 - **Moving from 0.x.** The runs of `flow_runs` are not carried over by themselves, and no table is
   ever dropped by the package: a service with runs that have not ended copies them once (the run
   is the field `run` of the old record, its revision `_revision`; `insert` keeps the id, so a

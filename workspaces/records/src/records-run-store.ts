@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { ConflictError, DeveloperError, logger } from '@leyyo/core';
-import type { StoreRecord, StoreValue, StoreWhere } from '@leyyo/entity';
-import { RecordCollection, type RecordInsert } from '@leyyo/entity-records';
+import { ConflictError, logger } from '@leyyo/core';
+import type { StoreCondition, StoreValue } from '@leyyo/entity';
+import { RecordCollection, type SystemRecord } from '@leyyo/entity-records';
 import { RunChangedError, type FlowRun, type RunStatus, type RunStore } from '@leyyo/flow-engine';
 
 /** The namespace of the collections: the tables are `{prefix}flow_runs` and `_run_signals`. */
@@ -66,8 +66,6 @@ const SIGNAL_INDEXES = [
 const ENDED: ReadonlySet<RunStatus> = new Set<RunStatus>(['completed', 'failed', 'cancelled']);
 /** How often a write that met another write of the database (not of the run) is tried. */
 const TRIES = 5;
-/** How often `applySchema` runs `ensure` in all, when another pod made an object meanwhile. */
-const SCHEMA_TRIES = 3;
 /** How many records a query reads at once. */
 const PAGE = 500;
 
@@ -153,24 +151,10 @@ class RecordsRunStoreImpl implements RecordsRunStore {
     return Promise.resolve([plan(this.runs, RUN_INDEXES), plan(this.signals, SIGNAL_INDEXES)]);
   }
 
-  /**
-   * Pods that start together race for the same objects: on PostgreSQL `CREATE TABLE IF NOT EXISTS`
-   * does not hold against a creation still running (the second fails on its catalog). So a failed
-   * `ensure` runs again: the second finds the objects the other pod made; a failure that stays (a
-   * missing permission) is thrown by the last try. A developer error is thrown at once.
-   */
+  /** Runs `ensure` of each collection; the record layer runs it again after a race of pods. */
   async applySchema(): Promise<void> {
     for (const records of [this.runs, this.signals]) {
-      for (let attempt = 1; ; attempt++) {
-        try {
-          await records.ensure();
-          break;
-        } catch (e) {
-          if (e instanceof DeveloperError || attempt >= SCHEMA_TRIES) {
-            throw e;
-          }
-        }
-      }
+      await records.ensure();
     }
   }
 
@@ -181,7 +165,7 @@ class RecordsRunStoreImpl implements RecordsRunStore {
    */
   async insert(run: FlowRun): Promise<void> {
     await this._writeSignals(run);
-    const inserted = await this._insert(this.runs, run.id, runBody(run));
+    const inserted = await this.runs.insertIfAbsent(run.id, runBody(run));
     if (!inserted.isInserted) {
       throw new RunChangedError({ id: run.id, revision: run.revision });
     }
@@ -229,7 +213,7 @@ class RecordsRunStoreImpl implements RecordsRunStore {
    */
   async findWaiting(signal: { readonly name: string; readonly key: string }): Promise<FlowRun[]> {
     const text = signalOf(signal);
-    const where: StoreWhere[] = [{ path: 'signal', op: 'eq', values: [text] }];
+    const where: StoreCondition[] = [{ path: 'signal', op: 'eq', values: [text] }];
     const ids = await this._all(this.signals, where, 'runId', (r) => r.value['runId'] as string);
     const runs: FlowRun[] = [];
     for (const id of ids) {
@@ -258,25 +242,20 @@ class RecordsRunStoreImpl implements RecordsRunStore {
     );
   }
 
-  /**
-   * Every record that matches, a page at a time. The record layer's `find` takes no offset
-   * (todo entity-711 of leyyo/common-mono), so the pages read the entity store's collection
-   * itself, on the same indexes.
-   */
+  /** Every record that matches, a page at a time, with the offset of the record layer. */
   private async _all<T>(
     records: RecordCollection,
-    where: readonly StoreWhere[],
+    where: readonly StoreCondition[],
     order: string,
-    map: (found: StoreRecord) => T,
+    map: (found: SystemRecord) => T,
   ): Promise<T[]> {
     const items: T[] = [];
     for (let offset = 0; ; offset += PAGE) {
-      const page = await records.collection.find({
+      const page = await records.find({
         where,
         orderBy: [{ path: order, direction: 'asc' }],
         limit: PAGE,
         offset,
-        isConsistent: true,
       });
       items.push(...page.map((r) => map(r)));
       if (page.length < PAGE) {
@@ -288,7 +267,7 @@ class RecordsRunStoreImpl implements RecordsRunStore {
   /** Writes a record per signal the run's waits wait for; one that is there stays. */
   private async _writeSignals(run: FlowRun): Promise<void> {
     for (const signal of signalsOf(run)) {
-      await this._insert(this.signals, signalKey(run.id, signal), { signal, runId: run.id });
+      await this.signals.insertIfAbsent(signalKey(run.id, signal), { signal, runId: run.id });
     }
   }
 
@@ -302,8 +281,7 @@ class RecordsRunStoreImpl implements RecordsRunStore {
     );
     for (const record of found) {
       try {
-        // The entity store's record carries its revision as `cas`, as the layer's `revision`.
-        await this.signals.remove(record.key, record.cas ?? '');
+        await this.signals.remove(record.key, record.revision);
       } catch (e) {
         if (!(e instanceof ConflictError)) {
           throw e;
@@ -312,27 +290,6 @@ class RecordsRunStoreImpl implements RecordsRunStore {
           key: record.key,
           runId,
         });
-      }
-    }
-  }
-
-  /**
-   * `insertIfAbsent`, tried again after a conflict of the database between two inserts of one key
-   * (MySQL may stop one of them as a deadlock), up to `TRIES` times.
-   * @throws {ConflictError} When the inserts kept meeting.
-   */
-  private async _insert(
-    records: RecordCollection,
-    key: string,
-    value: StoreValue,
-  ): Promise<RecordInsert> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await records.insertIfAbsent(key, value);
-      } catch (e) {
-        if (!(e instanceof ConflictError) || attempt >= TRIES) {
-          throw e;
-        }
       }
     }
   }
