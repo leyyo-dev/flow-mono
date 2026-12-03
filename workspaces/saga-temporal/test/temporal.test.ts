@@ -37,25 +37,32 @@ const script = {
 
 @Command()
 class Reserve extends CommandDto<string> {
-  @Field('string') orderId!: string;
-  @Field('string') key!: string;
+  @Field('string')
+  orderId!: string;
+  @Field('string')
+  key!: string;
 }
 @Command()
 class Release extends CommandDto {
-  @Field('string') reservationId!: string;
+  @Field('string')
+  reservationId!: string;
 }
 @Command()
 class Pay extends CommandDto<string> {
-  @Field('string') orderId!: string;
-  @Field('number') attempt!: number;
+  @Field('string')
+  orderId!: string;
+  @Field('number')
+  attempt!: number;
 }
 @Command()
 class Refund extends CommandDto {
-  @Field('string') paymentId!: string;
+  @Field('string')
+  paymentId!: string;
 }
 @Command()
 class Dispatch extends CommandDto<string> {
-  @Field('string') orderId!: string;
+  @Field('string')
+  orderId!: string;
 }
 
 @CommandHandler(Reserve)

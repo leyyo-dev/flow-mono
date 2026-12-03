@@ -14,9 +14,11 @@ export interface EntityTableStorage {
 /** A named table of `Lookup` or `DecisionTable` with its version (`velo.tax.Rates@2`). */
 @Entity(FQN, { softDelete: false })
 export class FlowTableRecord {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
   /** The table as the node reads it: a map of a lookup, or `{ hitPolicy, rows }`. */
-  @Field('unknown') table!: unknown;
+  @Field('unknown')
+  table!: unknown;
 }
 
 class TableRecordRepo extends Repo<FlowTableRecord> {

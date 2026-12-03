@@ -30,32 +30,43 @@ import {
 // The commands of the services a placed order goes through.
 @Command()
 class ReserveStock extends CommandDto<string> {
-  @Field('string') orderId!: string;
-  @Field('string') key!: string;
+  @Field('string')
+  orderId!: string;
+  @Field('string')
+  key!: string;
 }
 @Command()
 class ReleaseStock extends CommandDto {
-  @Field('string') reservationId!: string;
+  @Field('string')
+  reservationId!: string;
 }
 @Command()
 class NotifyCustomer extends CommandDto {
-  @Field('string') orderId!: string;
+  @Field('string')
+  orderId!: string;
 }
 @Command()
 class Charge extends CommandDto<string> {
-  @Field('string') orderId!: string;
-  @Field('number') amount!: number;
-  @Field('string') runId!: string;
-  @Field('string') key!: string;
-  @Field('number') attempt!: number;
+  @Field('string')
+  orderId!: string;
+  @Field('number')
+  amount!: number;
+  @Field('string')
+  runId!: string;
+  @Field('string')
+  key!: string;
+  @Field('number')
+  attempt!: number;
 }
 @Command()
 class Refund extends CommandDto {
-  @Field('string') paymentId!: string;
+  @Field('string')
+  paymentId!: string;
 }
 @Command()
 class Ship extends CommandDto<string> {
-  @Field('string') orderId!: string;
+  @Field('string')
+  orderId!: string;
 }
 
 /** What the handlers do in a test, and what they were called with. */

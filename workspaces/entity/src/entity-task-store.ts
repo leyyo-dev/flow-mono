@@ -31,22 +31,36 @@ const PAGE = 100;
 /** A human task as an entity record: the task, and the fields the inbox filters by. */
 @Entity(FQN, { softDelete: false })
 export class FlowTaskRecord {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') @Filterable() status!: string;
-  @Field('string[]') @Filterable() users!: string[];
-  @Field('string[]') @Filterable() roles!: string[];
-  @Field('string[]') @Filterable() groups!: string[];
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  status!: string;
+  @Field('string[]')
+  @Filterable()
+  users!: string[];
+  @Field('string[]')
+  @Filterable()
+  roles!: string[];
+  @Field('string[]')
+  @Filterable()
+  groups!: string[];
   /** When the task opened; `createdAt` is the record's own. */
-  @Field('leyyo.core.PlainText') openedAt!: string;
+  @Field('leyyo.core.PlainText')
+  openedAt!: string;
   /** The task as the engine writes it. */
-  @Field('unknown') task!: unknown;
+  @Field('unknown')
+  task!: unknown;
   /**
    * The isolation values (the tenant) of the run that opened the task; missing for none. A task
    * is answered and listed only in them.
    */
-  @Field('unknown') isolation?: unknown;
+  @Field('unknown')
+  isolation?: unknown;
   /** The key of `isolation` (`entityRunIsolation.keyOf`), `''` for none; the inbox filters by it. */
-  @Field('string') @Filterable() isolationKey!: string;
+  @Field('string')
+  @Filterable()
+  isolationKey!: string;
 }
 
 class TaskRecordRepo extends Repo<FlowTaskRecord> {

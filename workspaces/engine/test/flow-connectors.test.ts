@@ -6,13 +6,16 @@ import { flowConnectors, type ConnectorSpec } from '@leyyo/flow-engine';
 
 @Dto()
 class SendEmailInput {
-  @Field('string') to!: string;
-  @Field('string') subject!: string;
+  @Field('string')
+  to!: string;
+  @Field('string')
+  subject!: string;
 }
 
 @Dto()
 class SendEmailOutput {
-  @Field('string') messageId!: string;
+  @Field('string')
+  messageId!: string;
 }
 
 const sent: string[] = [];

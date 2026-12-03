@@ -21,10 +21,14 @@ export const REPLY_EVENT = 'leyyo.cqrs.reply';
 /** A reply that came before its run waited for it, kept until the run does. */
 @Entity(FQN, { softDelete: false })
 export class SagaEarlyReply {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('unknown') reply!: unknown;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('unknown')
+  reply!: unknown;
   /** When it was kept (ISO 8601); a reply no run took within `SagaSettings.replyKeepMs` is dropped. */
-  @Field('leyyo.core.PlainText') @Filterable() keptAt!: string;
+  @Field('leyyo.core.PlainText')
+  @Filterable()
+  keptAt!: string;
 }
 
 class EarlyReplyRepo extends Repo<SagaEarlyReply> {

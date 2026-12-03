@@ -17,8 +17,10 @@ const FQN = defineNamespace('velo.shop');
 
 @Dto()
 class MailInput {
-  @Field('string') to!: string;
-  @Field('string') subject!: string;
+  @Field('string')
+  to!: string;
+  @Field('string')
+  subject!: string;
 }
 
 const calls: string[] = [];

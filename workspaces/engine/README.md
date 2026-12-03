@@ -39,8 +39,10 @@ import { flowConnectors } from '@leyyo/flow-engine';
 
 @Dto()
 class SendEmailInput {
-  @Field('string') to!: string;
-  @Field('string') subject!: string;
+  @Field('string')
+  to!: string;
+  @Field('string')
+  subject!: string;
 }
 
 flowConnectors.attach({

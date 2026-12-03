@@ -15,8 +15,10 @@ type HoldState = 'free' | 'held';
 
 @Entity(FQN, { isolation: ['tenant'] })
 class Hold {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') state!: HoldState;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  state!: HoldState;
 }
 
 const holdMachine = stateMachines.define<HoldState, Hold>()({

@@ -70,9 +70,12 @@ know nothing of its machine.
 ```ts
 @Entity(FQN)
 class RentalBike {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
   // A function: the machine is typed with the class, so it is defined after it.
-  @IsState(() => bikeMachine) @Field('leyyo.core.PlainText') state!: BikeState;
+  @IsState(() => bikeMachine)
+  @Field('leyyo.core.PlainText')
+  state!: BikeState;
 }
 ```
 

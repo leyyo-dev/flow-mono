@@ -11,7 +11,8 @@ import { sagas, type Saga } from '@leyyo/flow-saga';
 // booked it, also when the run goes on in a pod that serves another company.
 @Entity('velo.isolated.Parcel', { isolation: ['tenant'] })
 class Parcel {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
 }
 
 class ParcelRepo extends Repo<Parcel> {
@@ -22,7 +23,8 @@ class ParcelRepo extends Repo<Parcel> {
 
 @Command()
 class BookParcel extends CommandDto {
-  @Field('string') orderId!: string;
+  @Field('string')
+  orderId!: string;
 }
 
 /** The tenant each booking ran as. */
@@ -41,7 +43,8 @@ class BookParcelHandler implements CommandExecutor<BookParcel> {
 
 @Command()
 class NoteTenant extends CommandDto {
-  @Field('string') orderId!: string;
+  @Field('string')
+  orderId!: string;
 }
 
 @CommandHandler(NoteTenant)
@@ -56,7 +59,8 @@ class ChargeNotAllowedError extends ForbiddenError {}
 
 @Command()
 class Charge extends CommandDto {
-  @Field('string') orderId!: string;
+  @Field('string')
+  orderId!: string;
 }
 
 @CommandHandler(Charge)
@@ -71,7 +75,8 @@ class ChargeHandler implements CommandExecutor<Charge> {
 
 @Command()
 class Release extends CommandDto {
-  @Field('string') orderId!: string;
+  @Field('string')
+  orderId!: string;
 }
 
 @CommandHandler(Release)

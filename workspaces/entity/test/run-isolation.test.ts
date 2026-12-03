@@ -15,8 +15,10 @@ const FQN = defineNamespace('velo.checks');
 
 @Entity(FQN, { isolation: ['tenant'] })
 class Check {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') verdict!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  verdict!: string;
 }
 
 class CheckRepo extends Repo<Check> {

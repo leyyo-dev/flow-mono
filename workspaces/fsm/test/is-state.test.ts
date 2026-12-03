@@ -9,10 +9,14 @@ type BikeState = 'available' | 'reserved' | 'rented';
 
 @Fqn('velo.fleet.Bike')
 class BikeDto {
-  @Field('leyyo.core.PlainText') id!: string;
+  @Field('leyyo.core.PlainText')
+  id!: string;
   // A function: the machine is typed with the class, so it is defined after it.
-  @IsState(() => bikeMachine) @Field('leyyo.core.PlainText') state!: BikeState;
-  @Field('number') batteryPercent!: number;
+  @IsState(() => bikeMachine)
+  @Field('leyyo.core.PlainText')
+  state!: BikeState;
+  @Field('number')
+  batteryPercent!: number;
 }
 
 const bikeMachine = stateMachines.define<BikeState, BikeDto>()({
@@ -82,7 +86,9 @@ describe('IsState', () => {
     });
     @Fqn('velo.fleet.TimedBike')
     class TimedBikeDto {
-      @IsState(timed) @Field('leyyo.core.PlainText') state!: BikeState;
+      @IsState(timed)
+      @Field('leyyo.core.PlainText')
+      state!: BikeState;
     }
     const error = testTool.errorOf(() => timed.toJSON());
     assert.equal((error as DeveloperError).code, 'leyyo.flow.fsm.not-serializable');

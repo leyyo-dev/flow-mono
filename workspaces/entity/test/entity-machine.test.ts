@@ -23,11 +23,16 @@ const FQN = defineNamespace('velo.rental');
 
 @Entity(FQN)
 class RentalBike {
-  @Field('leyyo.core.PlainText') id!: string;
-  @Field('leyyo.core.PlainText') state!: BikeState;
-  @Field('number') batteryPercent!: number;
-  @Field('unknown') customer?: string;
-  @Field('unknown') isLapsed?: boolean;
+  @Field('leyyo.core.PlainText')
+  id!: string;
+  @Field('leyyo.core.PlainText')
+  state!: BikeState;
+  @Field('number')
+  batteryPercent!: number;
+  @Field('unknown')
+  customer?: string;
+  @Field('unknown')
+  isLapsed?: boolean;
 }
 
 const bikeMachine = stateMachines.define<BikeState, RentalBike>()({
@@ -220,8 +225,11 @@ describe('the field of the machine', () => {
   test('[flow-t220] bind takes the machine its field names with @IsState and refuses another', () => {
     @Entity(FQN)
     class DockedBike {
-      @Field('leyyo.core.PlainText') id!: string;
-      @IsState(() => dockMachine) @Field('leyyo.core.PlainText') state!: 'docked' | 'out';
+      @Field('leyyo.core.PlainText')
+      id!: string;
+      @IsState(() => dockMachine)
+      @Field('leyyo.core.PlainText')
+      state!: 'docked' | 'out';
     }
     const dockMachine = stateMachines.define<'docked' | 'out', DockedBike>()({
       name: FQN.of('DockState'),

@@ -11,5 +11,6 @@ export class FlowSettings {
    * The wait between two rounds of the recovery (`FlowHost`), in milliseconds: a round asks every
    * registered recovery to take over the runs whose owner died.
    */
-  @Field('leyyo.core.Integer') intervalMs = 10_000;
+  @Field('leyyo.core.Integer')
+  intervalMs = 10_000;
 }

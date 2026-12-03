@@ -88,41 +88,68 @@ export interface SagaRunRecord<D = unknown> extends EntityDocument {
 @Entity(FQN, { softDelete: false })
 export class SagaRun {
   /** The id of the run. */
-  @Field('string') id!: string;
+  @Field('string')
+  id!: string;
   /** The FQN of the saga. */
-  @Field('string') @Filterable() saga!: string;
+  @Field('string')
+  @Filterable()
+  saga!: string;
   /** Where the run is. */
-  @Field('leyyo.flow.saga.SagaStatus') @Filterable() status!: SagaStatus;
+  @Field('leyyo.flow.saga.SagaStatus')
+  @Filterable()
+  status!: SagaStatus;
   /** The index of the next step to run or to undo. */
-  @Field('leyyo.core.Integer') step!: number;
+  @Field('leyyo.core.Integer')
+  step!: number;
   /** The names of the steps when the run started. */
-  @Field('unknown') steps!: string[];
+  @Field('unknown')
+  steps!: string[];
   /** What the run was started with. */
-  @Field('unknown') data!: unknown;
+  @Field('unknown')
+  data!: unknown;
   /** The isolation values of the call that started the run. */
-  @Field('unknown') isolation?: Record<string, string>;
+  @Field('unknown')
+  isolation?: Record<string, string>;
   /** What each completed step returned, by step name. */
-  @Field('unknown') results!: Record<string, unknown>;
+  @Field('unknown')
+  results!: Record<string, unknown>;
   /** The error that started the compensation. */
-  @Field('unknown') error?: SagaRunError;
+  @Field('unknown')
+  error?: SagaRunError;
   /** The error of the compensation that kept failing. */
-  @Field('unknown') compensationError?: SagaRunError;
+  @Field('unknown')
+  compensationError?: SagaRunError;
   /** The tries of the current step so far. */
-  @Field('leyyo.core.Integer') attempts!: number;
+  @Field('leyyo.core.Integer')
+  attempts!: number;
   /** The driver that holds the run. */
-  @Field('string | undefined') owner?: string;
+  @Field('string | undefined')
+  owner?: string;
   /** Until when the owner holds the run. */
-  @Field('string | undefined') @Filterable() @Sortable() leaseUntil?: string;
+  @Field('string | undefined')
+  @Filterable()
+  @Sortable()
+  leaseUntil?: string;
   /** When a person closed the failed run as handled. */
-  @Field('string | undefined') @Filterable() closedAt?: string;
+  @Field('string | undefined')
+  @Filterable()
+  closedAt?: string;
   /** What the person wrote when closing it. */
-  @Field('string | undefined') closeNote?: string;
+  @Field('string | undefined')
+  closeNote?: string;
   /** The event a waiting run waits for. */
-  @Field('string | undefined') @Filterable() waitKey?: string;
+  @Field('string | undefined')
+  @Filterable()
+  waitKey?: string;
   /** Until when a waiting run waits. */
-  @Field('string | undefined') @Filterable() waitUntil?: string;
+  @Field('string | undefined')
+  @Filterable()
+  waitUntil?: string;
   /** When the whole run times out. */
-  @Field('string | undefined') @Filterable() deadline?: string;
+  @Field('string | undefined')
+  @Filterable()
+  deadline?: string;
   /** When the run ended. */
-  @Field('string | undefined') finishedAt?: string;
+  @Field('string | undefined')
+  finishedAt?: string;
 }
