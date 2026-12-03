@@ -7,7 +7,9 @@ import {
   flowConnectors,
   flowEngine,
   flowExports,
+  memoryRunStore,
   RunCancelledError,
+  type RunStore,
   type FlowRun,
 } from '@leyyo/flow-engine';
 import type { BlueprintJson, EdgeJson, NodeJson } from '@leyyo/flow-types';
@@ -180,6 +182,28 @@ describe('flows that call flows', () => {
     assert.equal(await flowEngine.signal('bank', 'o-1'), 2);
     assert.equal((await flowEngine.find(run.id))?.status, 'completed');
     assert.equal((await flowEngine.find(started.id))?.revision, started.revision);
+  });
+
+  test('[flow-t259] a call whose callee run id is taken starts no second callee', async () => {
+    // An earlier try of the step started the callee: its run is there under the step key.
+    const runs = memoryRunStore();
+    const insert = async (run: FlowRun): Promise<void> => {
+      await runs.insert(run);
+      if (run.flow.startsWith('velo.shop.Order')) {
+        await runs.insert({ ...run, id: calleeId(run.id), flow: 'velo.shop.Payment@1', queue: [] });
+      }
+    };
+    const store = new Proxy(runs, {
+      get: (target, key: keyof RunStore) =>
+        key === 'insert' ? insert : (target[key] as (...args: unknown[]) => unknown).bind(target),
+    });
+    flowEngine.use({ runs: store });
+    const run = await flowEngine.start(order({}), { input: { amount: 9 } });
+    const callee = await calleeOf(run);
+    assert.deepEqual(
+      [run.status, callee?.flow, callee?.revision, visited],
+      ['waiting', 'velo.shop.Payment@1', 1, []],
+    );
   });
 
   test('[flow-t144] calls deeper than maxCallDepth fail with FlowCallDepthError', async () => {

@@ -26,9 +26,9 @@ models and take their common parts from here.
   it runs every recovery once at start and again every `FlowSettings.intervalMs` (10000).
 - `FlowDelayer`: wakes a target at a time (`schedule(target, at)`); `timerDelayer(wake)` does it
   with the timers of `backgroundWork` of `@leyyo/core` (they never keep the process alive, and fall
-  due at the next tick on an edge isolate), `@leyyo/flow-entity` with delayed jobs that survive
-  restarts. A wake of `timerDelayer` that runs is deferred work, so the stop of the application
-  waits for it before the shutdown hooks close its stores.
+  due at the next tick on an edge isolate; flow-t257), `@leyyo/flow-entity` with delayed jobs that
+  survive restarts. A wake of `timerDelayer` that runs is deferred work, so the stop of the
+  application waits for it before the shutdown hooks close its stores.
 
 - `FlowQueue`: hands work to the pods of the service (`push(target)`); `@leyyo/flow-engine` hands
   its runs to it when one is attached, and the application's worker drives them.

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-records",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "The runs of the Leyyo flow engine on the system records of @leyyo/entity-records: one record per run, written by revision, on any entity store",
   "keywords": [
     "leyyo",

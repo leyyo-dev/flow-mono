@@ -243,7 +243,7 @@ A run keeps the isolation values (the tenant) of the call that started it (`isol
 one per isolation name of the repositories of the process, as `entityContext.isolation` reads it),
 and every step and compensation runs in them (`entityContext.runIn`): a run taken over by the
 recovery, woken or signalled in a process of another tenant still writes as its own tenant. Only
-the isolation is kept, never the caller's identity or permissions.
+the isolation is kept, never the caller's identity or permissions (saga-t58).
 
 A run is read and moved by its id only in its own isolation: `saga.find`, `sagas.retryCompensation`
 and `sagas.close` of a call of another tenant answer it as missing (`RecordNotFoundError`), and

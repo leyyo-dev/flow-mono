@@ -94,9 +94,9 @@ A signal record is `{ signal, runId }`, the signal as `[name, key]` in JSON.
   the run's own record, fenced by that revision; it is not a lock of `@leyyo/lock`
   (`docs/design.md` of flow-mono, "Runs on the system record layer").
 - **Signals** are a collection of their own: the record layer indexes no list field on every
-  database. A signal a run waits for is written before the run, so a signal never misses a run; a
-  signal record left by a run that moved on is skipped (its run no longer waits for it), and the
-  signals of a run are removed when it ends.
+  database. A signal a run waits for is written before the run, so a signal never misses a run
+  (flow-t261); a signal record left by a run that moved on is skipped (its run no longer waits for
+  it), and the signals of a run are removed when it ends.
 - **Tenants.** The store keeps the run's isolation values as they are; the engine answers a run of
   another tenant as missing (`flowEngine.find`, `cancel`, `wake`, `drive`; flow-t238, flow-t239).
 - **Races of the database.** A conflict of the database between two inserts of one key (MySQL may
@@ -134,9 +134,9 @@ collection leyyo_flow_run_signals, index ix_leyyo_flow_run_signals_signal (signa
 ## Moving from 0.x (`entityRunStore` of `@leyyo/flow-entity`)
 
 The runs of 0.x are **not carried over by themselves**: this store never reads, renames or drops
-the old collection (`flow_runs`, or the `runs` name given to `entityRunStore`). Runs that ended
-need nothing. A service with runs that wait (a signal, a time) or run copies them once, with a
-script that reads the old records and inserts each run into the new store:
+the old collection (`flow_runs`, or the `runs` name given to `entityRunStore`; flow-t262). Runs
+that ended need nothing. A service with runs that wait (a signal, a time) or run copies them once,
+with a script that reads the old records and inserts each run into the new store:
 
 1. Stop the drivers of the old version (scale the service to zero), so no step is in flight.
 2. Make the new collections (`leyyo run core.schema`, or `store.applySchema()` in the script);
@@ -172,7 +172,7 @@ run }` with its revision in `_revision`; the run is its field `run`. Insert each
 4. Start the new version; drop the old collection by hand once the copy is checked.
 
 Without the copy, the old runs simply never go on: a signal or a wake finds nothing, and nothing
-fails.
+fails (flow-t262).
 
 ## Options
 

@@ -96,7 +96,7 @@ await worker.run(); // worker.shutdown() at the drain
 - A try past the step's `timeoutMs` is `leyyo.flow.saga.SagaStepTimeoutError`, a runtime failure
   tried again like the others.
 - A start with the id of a run answers that run as it is, running or ended, and never runs it
-  again (ids are never reused); the id of a run of another saga is the developer error
+  again (ids are never reused; flow-t186); the id of a run of another saga is the developer error
   `leyyo.flow.temporal.id-taken`. The step key of a command is
   `{runId}.{step}` (`.compensate` for its compensation), its `attempt` Temporal's.
 - The end of a run is counted by `sagaMetrics` of `@leyyo/flow-saga` (`saga_runs_total`,

@@ -154,6 +154,25 @@ describe('runs', () => {
     assert.equal(run.status, 'completed');
     assert.deepEqual(calls, ['sms {"text":"leyyo.core.ValidationError"}']);
   });
+  test('[flow-t258] a reference never reads a secret: the scope holds no secrets', async () => {
+    flowEngine.use({ secrets: (key) => (key === 'MAIL_API_KEY' ? 'k-secret' : undefined) });
+    const run = await flowEngine.start(
+      {
+        fqn: 'velo.shop.Leak',
+        version: 1,
+        nodes: [
+          node('node-1', 'SendSms', {
+            text: '[{{MAIL_API_KEY}}][{{$secrets.MAIL_API_KEY}}][{{$settings.MAIL_API_KEY}}]',
+          }),
+        ],
+        edges: [],
+      },
+      { ctx: { tenant: 'velo-nl' } },
+    );
+    assert.equal(run.status, 'completed');
+    assert.deepEqual(calls, ['sms {"text":"[][][]"}']);
+    assert.equal(JSON.stringify(run).includes('k-secret'), false);
+  });
 });
 
 describe('limits and the store', () => {

@@ -80,4 +80,17 @@ describe('recoveries', () => {
     await backgroundWork.settle();
     assert.equal(backgroundWork.pending, 0);
   });
+  test('[flow-t257] a timer of timerDelayer that waits does not keep the process alive', async () => {
+    const timers = (): number =>
+      process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
+    const before = timers();
+    let isWoken = false;
+    const delayer = timerDelayer(() => {
+      isWoken = true;
+      return Promise.resolve();
+    });
+    await delayer.schedule('run-3', new Date(Date.now() + 3_600_000).toISOString());
+    assert.equal(timers(), before);
+    assert.equal(isWoken, false);
+  });
 });

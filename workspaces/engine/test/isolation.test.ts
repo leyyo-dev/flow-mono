@@ -12,6 +12,10 @@ const FQN = defineNamespace('velo.tenants');
 const tenantOf = new AsyncLocalStorage<Readonly<Record<string, string>>>();
 /** The tenant each step ran as. */
 const seen: (string | undefined)[] = [];
+/** The signed-in user of the active call, kept apart from its tenant. */
+const userOf = new AsyncLocalStorage<string>();
+/** The user each step ran as. */
+const users: (string | undefined)[] = [];
 
 const isolation: FlowIsolation = {
   capture: () => tenantOf.getStore(),
@@ -46,6 +50,7 @@ beforeEach(() => {
     sideEffects: false,
     execute: () => {
       seen.push(tenantOf.getStore()?.['tenant']);
+      users.push(userOf.getStore());
       return {};
     },
   });
@@ -55,6 +60,7 @@ afterEach(() => {
   flowConnectors.$testReset();
   flowEngine.$testReset();
   seen.length = 0;
+  users.length = 0;
 });
 
 describe('the isolation of a run', () => {
@@ -113,5 +119,24 @@ describe('the isolation of a run', () => {
     );
     const cancelled = await tenantOf.run({ tenant: 'shop-a' }, () => flowEngine.cancel(run.id));
     assert.equal(cancelled?.status, 'cancelled');
+  });
+
+  test('[flow-t260] a run keeps only the isolation of its call, never the identity of its caller', async () => {
+    flowEngine.use({ isolation });
+    const run = await userOf.run('mina', () =>
+      tenantOf.run({ tenant: 'shop-a' }, () =>
+        flowEngine.start(shipAfterPayment, { input: { orderId: 'o7' } }),
+      ),
+    );
+    assert.equal(JSON.stringify(run).includes('mina'), false);
+    // The payment comes in a job: the step runs as shop A, but as nobody.
+    await flowEngine.signal('order-paid', 'o7');
+    testMatch.same(
+      [seen, users],
+      [
+        ['shop-a', 'shop-a'],
+        ['mina', undefined],
+      ],
+    );
   });
 });

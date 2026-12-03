@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, defineNamespace, SchemaConfig } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -177,5 +177,61 @@ describe('the records run store', () => {
     } finally {
       config.$testSet(SchemaConfig, {});
     }
+  });
+
+  test('[flow-t261] the signals of a run are written before the run, so a signal never misses it', async () => {
+    const { store } = await memoryStore();
+    const signalsSeen: number[] = [];
+    const seeSignals = async (): Promise<void> => {
+      signalsSeen.push((await store.signals.find({ limit: 10 })).length);
+    };
+    const insert = store.runs.insertIfAbsent.bind(store.runs);
+    vi.spyOn(store.runs, 'insertIfAbsent').mockImplementation(async (...args) => {
+      await seeSignals();
+      return insert(...args);
+    });
+    const update = store.runs.update.bind(store.runs);
+    vi.spyOn(store.runs, 'update').mockImplementation(async (...args) => {
+      await seeSignals();
+      return update(...args);
+    });
+    await store.insert(shopRun('r-40', { waits: [paidWait('o-40')] }));
+    const first = await store.find('r-40');
+    assert.ok(first !== undefined);
+    await store.update({ ...first, waits: [paidWait('o-40'), paidWait('o-41')] });
+    assert.deepEqual(signalsSeen, [1, 2]);
+    assert.deepEqual(
+      (await store.findWaiting({ name: 'order-paid', key: 'o-41' })).map((r) => r.id),
+      ['r-40'],
+    );
+  });
+
+  test('[flow-t262] the old collection of 0.x is never read or dropped; its runs simply never go on', async () => {
+    const entity = MemoryEntityStore.create('flow-old').attach();
+    await entity.connect();
+    const old = {
+      value: { id: 'r-old', status: 'waiting', signals: ['order-paid:o-50'] },
+      cas: '1',
+    };
+    entity.docs('flow_runs').set('r-old', old);
+    const store = recordsRunStore({ store: 'flow-old' });
+    await store.applySchema();
+    await store.open();
+    flowEngine.use({ runs: store });
+    flowConnectors.attach({
+      fqn: FQN.of('Note'),
+      version: 1,
+      kind: 'action',
+      sideEffects: false,
+      execute: () => ({}),
+    });
+    // Neither a signal nor a wake finds the old run, and nothing fails.
+    assert.equal(await flowEngine.signal('order-paid', 'o-50'), 0);
+    assert.equal(await flowEngine.wake('r-old'), undefined);
+    assert.equal(await flowEngine.find('r-old'), undefined);
+    const run = await flowEngine.start(awaitPayment, { input: { orderId: 'o-51' } });
+    assert.equal(await flowEngine.signal('order-paid', 'o-51'), 1);
+    testMatch.like(await flowEngine.find(run.id), { status: 'completed' });
+    assert.deepEqual([...entity.docs('flow_runs').entries()], [['r-old', old]]);
   });
 });
