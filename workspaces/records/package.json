@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-records",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "The runs of the Leyyo flow engine on the system records of @leyyo/entity-records: one record per run, written by revision, on any entity store",
   "keywords": [
     "leyyo",
@@ -34,7 +34,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=24"
@@ -56,13 +57,13 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.144",
+    "@leyyo/core": "^2.0.168",
     "@leyyo/entity": "^2.0.63",
     "@leyyo/entity-records": "^2.0.6",
     "@leyyo/flow-engine": "^0.1.16"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.144",
+    "@leyyo/core": "^2.0.168",
     "@leyyo/document": "^2.0.33",
     "@leyyo/document-couchbase": "^2.0.17",
     "@leyyo/document-mongodb": "^2.0.19",

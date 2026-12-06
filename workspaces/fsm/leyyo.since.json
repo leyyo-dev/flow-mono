@@ -1,0 +1,5 @@
+{
+  "leyyo.flow.fsm.EventNotAllowedError": "2.0.0",
+  "leyyo.flow.fsm.TransitionNotAllowedError": "2.0.0",
+  "leyyo.flow.fsm.TransitionRefusedError": "2.0.0"
+}

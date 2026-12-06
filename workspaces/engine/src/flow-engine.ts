@@ -303,14 +303,18 @@ class FlowEngineImpl implements FlowEngine {
     return this._continue(woken, blueprint);
   }
 
-  /** Runs steps while the run is `running`; stops when another process took it over. */
+  /** Runs steps until the run ends, another driver takes it over or a renewal is unconfirmed. */
   private async _drive(start: FlowRun, blueprint: BlueprintJson): Promise<FlowRun> {
     const nodes = new Map(blueprint.nodes.map((n) => [n.id, n]));
     let run = start;
     this._driving.add(start.id);
     try {
       while (run.status === 'running') {
-        run = await this._step(run, blueprint, nodes);
+        const next = await this._step(run, blueprint, nodes);
+        if (next === undefined) {
+          return run;
+        }
+        run = next;
       }
       return run;
     } catch (e) {
@@ -324,12 +328,12 @@ class FlowEngineImpl implements FlowEngine {
     }
   }
 
-  /** Runs the next node of the queue and writes the run; ends it when nothing is left. */
+  /** Runs the next node and writes its outcome once the lease renewal has settled. */
   private async _step(
     run: FlowRun,
     blueprint: BlueprintJson,
     nodes: ReadonlyMap<string, NodeJson>,
-  ): Promise<FlowRun> {
+  ): Promise<FlowRun | undefined> {
     const [entry, ...rest] = run.queue;
     if (entry === undefined) {
       // What came meanwhile is taken before the run may wait or end.
@@ -341,7 +345,7 @@ class FlowEngineImpl implements FlowEngine {
     }
     const visit = (run.visits[node.id] ?? 0) + 1;
     const beat = { runs: this._runs, lease: () => this._lease(), leaseMs: this._settings.leaseMs };
-    const { result: outcome, held } = await LeaseHeartbeat.during(run, beat, () =>
+    const completed = await LeaseHeartbeat.during(run, beat, () =>
       stepRunner.run(run, {
         node,
         visit,
@@ -351,6 +355,10 @@ class FlowEngineImpl implements FlowEngine {
         timeoutMs: this._settings.stepTimeoutMs,
       }),
     );
+    if (completed === undefined) {
+      return undefined;
+    }
+    const { result: outcome, held } = completed;
     // The step's write is based on the run as the last beat of its lease wrote it; a step written
     // ends the count of take-overs.
     const next: FlowRun = {

@@ -142,6 +142,46 @@ describe('take-overs, leases and step timeouts', () => {
     );
   });
 
+  test('[flow-t267] a hung heartbeat releases the driver and its late write cannot replace recovery', async () => {
+    vi.useFakeTimers();
+    flowEngine.configure({ leaseMs: 1000, stepTimeoutMs: 1500 });
+    const resumeRenewal = Promise.withResolvers<undefined>();
+    const update = runs.update.bind(runs);
+    const writes = vi.spyOn(runs, 'update').mockImplementationOnce(async (run) => {
+      await resumeRenewal.promise;
+      return update(run);
+    });
+
+    try {
+      const started = flowEngine.start(flow('Hung'));
+      await vi.advanceTimersByTimeAsync(1900);
+      const abandoned = await started;
+      assert.equal(writes.mock.calls.length, 1);
+      assert.equal(abandoned.status, 'running');
+      assert.equal(abandoned.steps, 0);
+
+      const recovered = flowEngine.recover();
+      await vi.advanceTimersByTimeAsync(0);
+      const taken = await runs.find(abandoned.id);
+      assert.equal(taken?.takeOvers, 1);
+      assert.ok(taken.revision > abandoned.revision);
+
+      resumeRenewal.resolve(undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      assert.equal((await runs.find(abandoned.id))?.revision, taken.revision);
+
+      await vi.advanceTimersByTimeAsync(1500);
+      assert.equal(await recovered, 1);
+      const finished = await runs.find(abandoned.id);
+      assert.equal(finished?.status, 'failed');
+      assert.equal(finished.error?.name, getFqn(StepTimeoutError));
+      assert.deepEqual(visited, ['hung', 'hung']);
+    } finally {
+      resumeRenewal.resolve(undefined);
+      writes.mockRestore();
+    }
+  });
+
   test('[flow-t233] FLOW_ENGINE_MAX_TAKE_OVERS wins over configure', async () => {
     config.load({ sources: [testTool.source({ FLOW_ENGINE_MAX_TAKE_OVERS: '1' }, 'env')] });
     flowEngine.configure({ maxTakeOvers: 5 });

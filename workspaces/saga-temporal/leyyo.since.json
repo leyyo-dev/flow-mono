@@ -1,0 +1,4 @@
+{
+  "leyyo.flow.temporal.ReplyNotTakenError": "2.0.0",
+  "leyyo.flow.temporal.WorkflowClosedError": "2.0.0"
+}

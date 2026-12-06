@@ -74,11 +74,13 @@ class RunInbox {
    * Writes a run its driver read as `base`. An entry added to its inbox meanwhile is no reason to
    * stop: the write is made again with it. Any other write first throws `RunChangedError`.
    */
-  async save(runs: RunStore, next: FlowRun, base: FlowRun): Promise<FlowRun> {
+  async save(runs: RunStore, next: FlowRun, base: FlowRun, signal?: AbortSignal): Promise<FlowRun> {
     for (let target = next; ;) {
+      signal?.throwIfAborted();
       try {
         return await runs.update(target);
       } catch (e) {
+        signal?.throwIfAborted();
         const stored = await this.rebased(runs, e, base);
         const isOver = next.status !== 'running' && next.status !== 'waiting';
         const inbox = isOver ? [] : this._merged(next, base, stored);

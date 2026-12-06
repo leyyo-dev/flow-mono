@@ -1,4 +1,4 @@
-import { logger } from '@leyyo/core';
+import { logger, timeLimits } from '@leyyo/core';
 import { runInbox } from './run-inbox.ts';
 import type { FlowRun, RunStore } from './run-types.ts';
 
@@ -24,45 +24,55 @@ export class LeaseHeartbeat {
   private _beat: Promise<void> | undefined;
   private _isLost = false;
   private readonly _timer: NodeJS.Timeout;
+  private readonly _intervalMs: number;
+  private readonly _renewal = new AbortController();
 
   constructor(
     run: FlowRun,
     private readonly _parts: HeartbeatParts,
   ) {
     this._held = run;
-    this._timer = setInterval(
-      () => {
-        this._beat ??= this._renew().finally(() => {
-          this._beat = undefined;
-        });
-      },
-      Math.max(1, Math.floor(_parts.leaseMs / 3)),
-    );
+    this._intervalMs = Math.max(1, Math.floor(_parts.leaseMs / 3));
+    this._timer = setInterval(() => {
+      this._beat ??= this._renew().finally(() => {
+        this._beat = undefined;
+      });
+    }, this._intervalMs);
     this._timer.unref();
   }
 
   /**
    * Runs the work with the lease of the run renewed meanwhile; answers its result and the run as
-   * the last beat wrote it: the base of the step's write.
+   * the last beat wrote it: the base of the step's write. Missing when a pending renewal could
+   * not be confirmed within one heartbeat interval, so the step leaves the run for recovery.
    */
   static async during<T>(
     run: FlowRun,
     parts: HeartbeatParts,
     work: () => Promise<T>,
-  ): Promise<{ result: T; held: FlowRun }> {
+  ): Promise<{ result: T; held: FlowRun } | undefined> {
     const heartbeat = new LeaseHeartbeat(run, parts);
+    let result: T;
+    let held: FlowRun | undefined;
     try {
-      const result = await work();
-      return { result, held: await heartbeat.stop() };
+      result = await work();
     } finally {
-      await heartbeat.stop();
+      held = await heartbeat._stop();
     }
+    return held === undefined ? undefined : { result, held };
   }
 
-  /** Stops beating and answers the run as the last beat wrote it. */
-  async stop(): Promise<FlowRun> {
+  /** Stops beating and bounds the wait for any write already in flight. */
+  private async _stop(): Promise<FlowRun | undefined> {
     clearInterval(this._timer);
-    await this._beat;
+    if (this._beat !== undefined && (await timeLimits.outlasts(this._beat, this._intervalMs))) {
+      this._renewal.abort();
+      log.warn('a flow lease renewal did not settle in time; the run is left for recovery', {
+        run: this._held.id,
+        timeoutMs: this._intervalMs,
+      });
+      return undefined;
+    }
     return this._held;
   }
 
@@ -72,9 +82,17 @@ export class LeaseHeartbeat {
     }
     const held = this._held;
     try {
-      this._held = await runInbox.save(this._parts.runs, { ...held, ...this._parts.lease() }, held);
+      this._held = await runInbox.save(
+        this._parts.runs,
+        { ...held, ...this._parts.lease() },
+        held,
+        this._renewal.signal,
+      );
     } catch (e) {
       this._isLost = true;
+      if (this._renewal.signal.aborted) {
+        return;
+      }
       log.warn('the lease of a run could not be renewed during a step', {
         run: held.id,
         error: e instanceof Error ? e.name : typeof e,
