@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.6 (2026-12-07)
+
+Docs: RECORD_TABLE_PREFIX, the new name of the record table prefix
+
 ## 2.0.5 (2026-12-07)
 
 Move to @leyyo/record: record stores, drivers and RecordStoreHost replace the entity store names

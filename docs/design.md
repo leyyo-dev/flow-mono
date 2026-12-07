@@ -661,7 +661,7 @@ the mapping of every `RunStore` method.
   `saga_runs_replies` keep their names until the layer has a transactional outbox, or the user
   decides otherwise (todo entity-681 of leyyo/common-mono).
 - **Names.** The namespace `flow`: `leyyo_flow_runs` and `leyyo_flow_run_signals` (the prefix
-  `LEYYO_TABLE_PREFIX`). The old collection was unprefixed (`flow_runs`).
+  `RECORD_TABLE_PREFIX`). The old collection was unprefixed (`flow_runs`).
 - **A run's record** is the `FlowRun` in JSON, with its own `revision` (the engine's counter) and
   `leaseMs` (the end of its lease in milliseconds, for the index `stale` on `status, leaseMs`). A
   write reads the record, checks that its `revision` is the run's and writes at the record's

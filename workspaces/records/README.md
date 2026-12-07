@@ -64,7 +64,7 @@ that they exist. The collections come from the schema, not from the code above: 
 
 ## What it keeps
 
-The namespace `flow` of the record layer; the prefix is `LEYYO_TABLE_PREFIX` of
+The namespace `flow` of the record layer; the prefix is `RECORD_TABLE_PREFIX` of
 `@leyyo/record`, `leyyo_` by default.
 
 | Collection               | Key                                | Indexes                                                  |

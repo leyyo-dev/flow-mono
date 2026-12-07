@@ -312,7 +312,7 @@ business record.
 
 **What Leyyo offers.** `recordsRunStore({ store })` of `@leyyo/flow-records`: the runs are system
 records of `@leyyo/record` on any record store, in `leyyo_flow_runs` and
-`leyyo_flow_run_signals` (the prefix `LEYYO_TABLE_PREFIX`), each run written by revision, a signal
+`leyyo_flow_run_signals` (the prefix `RECORD_TABLE_PREFIX`), each run written by revision, a signal
 found through its own collection, the stale runs through an index. The blueprints, tasks and tables,
 which people edit, stay entities.
 
