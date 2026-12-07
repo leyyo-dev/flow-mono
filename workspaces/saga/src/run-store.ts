@@ -5,7 +5,7 @@ import { SagaRun, type SagaRunRecord } from './saga-run.ts';
 
 /** Where the runs of the sagas are kept: `sagas.configure({ ... })`. */
 export interface SagaStorage {
-  /** The entity store, by name; `main` when missing. */
+  /** The record store, by name; `main` when missing. */
   readonly store?: string;
   /** The collection of the runs; `saga_runs` when missing. */
   readonly collection?: string;

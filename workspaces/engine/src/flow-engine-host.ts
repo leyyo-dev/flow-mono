@@ -15,8 +15,8 @@ export class FlowEngineHost {
   /**
    * Opens the run store, once per store attached.
    * @throws {DeveloperError} The errors of the store's `open`: for `@leyyo/flow-records`,
-   * `leyyo.entity.records.missing-collection` when its tables are not made (staging and
-   * production before `leyyo run core.schema`), `leyyo.entity.store.not-found`.
+   * `leyyo.record.missing-collection` when its tables are not made (staging and
+   * production before `leyyo run core.schema`), `leyyo.record.store.not-found`.
    */
   @OnReady({ before: [FlowHost, FlowTriggerHost] })
   open(): Promise<void> {

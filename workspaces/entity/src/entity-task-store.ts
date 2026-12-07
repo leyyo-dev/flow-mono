@@ -20,7 +20,7 @@ import { FQN } from './namespace.ts';
 
 /** Where the human tasks are kept on entities. */
 export interface EntityTaskStorage {
-  /** The entity store, by name; `main` when missing. */
+  /** The record store, by name; `main` when missing. */
   readonly store?: string;
   /** The collection of the tasks; `flow_tasks` when missing. */
   readonly tasks?: string;

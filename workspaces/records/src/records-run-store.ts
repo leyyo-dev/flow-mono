@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { ConflictError, logger } from '@leyyo/core';
-import type { StoreCondition, StoreValue } from '@leyyo/entity';
-import { RecordCollection, type SystemRecord } from '@leyyo/entity-records';
+import {
+  RecordCollection,
+  type StoreCondition,
+  type StoreValue,
+  type SystemRecord,
+} from '@leyyo/record';
 import { RunChangedError, type FlowRun, type RunStatus, type RunStore } from '@leyyo/flow-engine';
 
 /** The namespace of the collections: the tables are `{prefix}flow_runs` and `_run_signals`. */
@@ -9,7 +13,7 @@ export const FLOW_RECORDS_NAMESPACE = 'flow';
 
 /** Options of `recordsRunStore`. */
 export interface RecordsRunStoreOptions {
-  /** The entity store the records live in, by name; `main` when left out. */
+  /** The record store the records live in, by name; `main` when left out. */
   readonly store?: string;
   /**
    * Creates the collections and their indexes at `open` unless they exist (`applySchema`);
@@ -22,7 +26,7 @@ export interface RecordsRunStoreOptions {
 }
 
 /**
- * The runs of the flow engine on the system records of `@leyyo/entity-records`: the collections
+ * The runs of the flow engine on the system records of `@leyyo/record`: the collections
  * `flow.runs` and `flow.run_signals` (`leyyo_flow_runs`, `leyyo_flow_run_signals`) on any entity
  * store.
  */
@@ -34,14 +38,14 @@ export interface RecordsRunStore extends RunStore {
   /** The collection of the signals the runs wait for (`findWaiting`), one record per pair. */
   readonly signals: RecordCollection;
   /**
-   * Finds the entity store; with `shouldCreateCollections`, creates the collections first. Then
+   * Finds the record store; with `shouldCreateCollections`, creates the collections first. Then
    * `start()` of each collection makes it where `schemaSteps.isOnStart()` of `@leyyo/core` says so
    * (development and test) and checks that it and its indexes exist, so in staging and production
    * the start stops until `leyyo run core.schema` made them. `FlowEngineHost` of
    * `@leyyo/flow-engine` calls it at the start; the first call of any other method finds the store
    * too, without the check.
-   * @throws {DeveloperError} `leyyo.entity.records.missing-collection`,
-   * `leyyo.entity.store.not-found`.
+   * @throws {DeveloperError} `leyyo.record.missing-collection`,
+   * `leyyo.record.store.not-found`.
    */
   open(): Promise<void>;
   /** What the schema step makes: the two collections and their indexes. */
@@ -296,9 +300,9 @@ class RecordsRunStoreImpl implements RecordsRunStore {
 }
 
 /**
- * A new store of the engine's runs on the system records of an entity store:
+ * A new store of the engine's runs on the system records of a record store:
  * `flowEngine.use({ runs: recordsRunStore({ store: 'main' }) })`.
- * @throws {DeveloperError} `leyyo.entity.records.invalid-name` for a configured table prefix that
+ * @throws {DeveloperError} `leyyo.record.invalid-name` for a configured table prefix that
  * makes a name too long (at the first use).
  */
 export function recordsRunStore(options: RecordsRunStoreOptions = {}): RecordsRunStore {

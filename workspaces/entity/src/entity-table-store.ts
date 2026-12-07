@@ -5,7 +5,7 @@ import { FQN } from './namespace.ts';
 
 /** Where the named tables of the flows are kept on entities. */
 export interface EntityTableStorage {
-  /** The entity store, by name; `main` when missing. */
+  /** The record store, by name; `main` when missing. */
   readonly store?: string;
   /** The collection of the tables; `flow_tables` when missing. */
   readonly tables?: string;

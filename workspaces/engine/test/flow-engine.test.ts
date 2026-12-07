@@ -256,16 +256,13 @@ describe('opening the run store', () => {
       open: (): Promise<void> => {
         opened++;
         return shouldFail
-          ? Promise.reject(new DeveloperError('leyyo.entity.records.missing-collection', 'missing'))
+          ? Promise.reject(new DeveloperError('leyyo.record.missing-collection', 'missing'))
           : Promise.resolve();
       },
     };
     const start = (): Promise<void> => testTool.lifecycle([FlowEngineHost] as never[]).start();
     flowEngine.use({ runs });
-    assert.equal(
-      await testTool.rejectionCodeOf(start()),
-      'leyyo.entity.records.missing-collection',
-    );
+    assert.equal(await testTool.rejectionCodeOf(start()), 'leyyo.record.missing-collection');
     assert.equal(opened, 1);
     shouldFail = false;
     await start();

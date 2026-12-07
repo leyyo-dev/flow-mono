@@ -4,7 +4,7 @@ import { config, defineNamespace } from '@leyyo/core';
 import { delayedJobs } from '@leyyo/delayed';
 import { memoryDelayedStore } from '@leyyo/delayed/testing';
 import { entityContext } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { delayedDelayer, entityBlueprintStore } from '@leyyo/flow-entity';
 import { flowConnectors, flowEngine } from '@leyyo/flow-engine';
 import { recordsRunStore } from '@leyyo/flow-records';
@@ -55,7 +55,7 @@ beforeAll(async () => {
   if (!config.isLoaded) {
     config.load({ sources: [testTool.source({})] });
   }
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ client: () => 'shop', user: () => 'mina' });
 });
 

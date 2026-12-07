@@ -4,7 +4,7 @@ import { defineNamespace, Field } from '@leyyo/core';
 import { delayedJobs, type DelayedJobFinished } from '@leyyo/delayed';
 import { memoryDelayedStore } from '@leyyo/delayed/testing';
 import { Entity, entityContext, Repo } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { entityMachines } from '@leyyo/flow-entity';
 import { stateMachines } from '@leyyo/flow-fsm';
 
@@ -41,7 +41,7 @@ class HoldRepo extends Repo<Hold> {
 }
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({
     client: () => 'rental',
     user: () => 'mina',

@@ -15,7 +15,7 @@ import/export); what was kept and what changed is in section 2.
 | `workspaces/base`    | `@leyyo/flow`         | what the flows share: the recovery host of their runs (`FlowHost`, `flowRecoveries`) and the delayer contract (`FlowDelayer`, `timerDelayer`); the sagas move onto it next (flow-22)       |
 | `workspaces/types`   | `@leyyo/flow-types`   | the blueprint and the connector descriptor as plain JSON types, an `x-js-component` without dependencies that an editor reads too                                                          |
 | `workspaces/engine`  | `@leyyo/flow-engine`  | the connector pool (built), the runner and the built-in logic nodes (section 4.1)                                                                                                          |
-| `workspaces/records` | `@leyyo/flow-records` | the run store of the engine on the system records of `@leyyo/entity-records` (section 4.10), since 2026-12-02                                                                              |
+| `workspaces/records` | `@leyyo/flow-records` | the run store of the engine on the system records of `@leyyo/record` (section 4.10), since 2026-12-02                                                                                      |
 
 No `flow-contracts`, like the other area monorepos (cqrs, rule). There are no connector packages
 in flow-mono: the engine knows no channel (section 4.1).
@@ -352,7 +352,7 @@ output. `flowEngine.checkCalls` refuses cycles and missing callees (`flowBluepri
 `flowEngine.cancel` and a failure cancel the runs a run waits for (the status `cancelled`, new).
 Grown the same day (flow-38): a `FlowCall` that names a flow without its version (`velo.shop.Payment`)
 runs the latest published version, read once when the callee starts and pinned for its run
-(`BlueprintStore.findLatest`; the entity store keeps the `fqn` and `version` of each record and
+(`BlueprintStore.findLatest`; the record store keeps the `fqn` and `version` of each record and
 skips drafts and archived versions). A cycle is found by FQN, whatever the versions.
 `flowExports.manifest(blueprints, { samples? })` carries the flows, every flow they call, their
 connectors and the samples; `flowExports.preflight(manifest)` names what stops an import (a
@@ -639,8 +639,8 @@ to a role was open to the same role of every tenant.
 ### 4.10 Runs on the system record layer (entity-681, 2026-12-02)
 
 `@leyyo/flow-records` (2.0.0, experimental) keeps the engine's runs on the system records of
-`@leyyo/entity-records`, as `@leyyo/scheduler-records`, `@leyyo/webhook-records` and
-`@leyyo/delayed-records` keep theirs: `recordsRunStore({ store })`, on every entity store, without
+`@leyyo/record`, as `@leyyo/scheduler-records`, `@leyyo/webhook-records` and
+`@leyyo/delayed-records` keep theirs: `recordsRunStore({ store })`, on every record store, without
 the meanings of an entity (no cache, events, outbox, history, trash, isolation). It replaces
 `entityRunStore` and `FlowRunRecord` of `@leyyo/flow-entity`, removed the same day. Its README has
 the mapping of every `RunStore` method.
@@ -669,7 +669,7 @@ the mapping of every `RunStore` method.
   tried again while the counter stays. A second insert of an id is `RunChangedError`: another start
   of it came first (a `FlowCall` tried again on two pods).
 - **Signals** are a collection of their own, as the references of delayed jobs are: the record
-  layer indexes no list field on every database (the entity store's `signals` was an `includes`
+  layer indexes no list field on every database (the record store's `signals` was an `includes`
   filter on a list). A signal is written before the run, so a signal never misses a run that waits
   for it; one whose run moved on is skipped by `findWaiting` (the run is read and its waits
   checked), and the signals of a run are removed when it ends (also by `findWaiting` when it finds
@@ -693,7 +693,7 @@ the mapping of every `RunStore` method.
 - **Races of the database,** as scheduler-records found them: two pods creating the schema at once
   on PostgreSQL (flow-t250), and an insert that MySQL stops as a deadlock. The record layer retries
   both itself since todo entity-711 of leyyo/common-mono (2026-12-02), and gives `find` an offset,
-  with which `findWaiting` and `findStale` page; the store reads the entity store's collection
+  with which `findWaiting` and `findStale` page; the store reads the record store's collection
   nowhere.
 - **Moving from 0.x.** The runs of `flow_runs` are not carried over by themselves, and no table is
   ever dropped by the package: a service with runs that have not ended copies them once (the run
@@ -702,7 +702,7 @@ the mapping of every `RunStore` method.
   `@leyyo/flow-records` has the steps and a script. Without the copy, the old runs never go on.
 
 Tests: the shared suite of a run store (flow-t243 to flow-t247) on the engine's memory store, and
-on the records on the memory entity store, PostgreSQL, MySQL, MongoDB and Couchbase, with the
+on the records on the memory record store, PostgreSQL, MySQL, MongoDB and Couchbase, with the
 schema race (flow-t250); flow-t248, flow-t249 and the engine on the records (flow-t251) on memory;
 flow-t116, flow-t236, flow-t237 and flow-t239 of `@leyyo/flow-entity` run on the records store.
 
@@ -745,7 +745,7 @@ later step fails the completed ones are undone in reverse order. This is leyyo/c
   the earlier ones (its command and its compensation read their `results`), so what depends on a
   step is undone before that step, as in the saga pattern.
 - **The state is an entity record.** Every run is a record of `leyyo.flow.saga.SagaRun` in the
-  application's entity store, written after every step (and before every try) with its revision.
+  application's record store, written after every step (and before every try) with its revision.
   Its end events go to the entity outbox in the same transaction as its last state.
 - **Only commands that answer, for now.** The first version drives steps whose command answers
   synchronously: a local handler or the HTTP transport. Waiting for a reply from a queue is later
@@ -782,7 +782,7 @@ Decided while building (Claude, 2026-11-18; the user may change them):
 
 `leyyo.flow.saga.SagaRun` (`softDelete: false`, ids given by the driver), collection `saga_runs` of the
 store `main` unless `sagas.configure` says otherwise. It stays an entity, not a system record of
-`@leyyo/entity-records`, because of its end event in the outbox (section 4.10):
+`@leyyo/record`, because of its end event in the outbox (section 4.10):
 
 | Field                 | What it is                                                                        |
 | --------------------- | --------------------------------------------------------------------------------- |
@@ -869,7 +869,7 @@ first driver because:
 - the state lives outside the service's own database, so the end of a run cannot be written to the
   outbox in the transaction of its state.
 
-Most sagas of the platform are a few commands that answer within seconds; the entity store and
+Most sagas of the platform are a few commands that answer within seconds; the record store and
 the outbox the services have already cover them. A Temporal driver (`@leyyo/flow-saga-temporal`) comes
 when long-running processes are needed (flow-31); the step definitions (`run` / `compensate` as
 commands) stay the same, the driver keeps the state and the recovery in Temporal instead.
@@ -884,7 +884,7 @@ Temporal `ApplicationFailure` named by the FQN of its class, non-retryable when 
 `waitFor` step waits for the signal `leyyo.flow.saga.event` (`temporalSagas.signal(id, event, key,
 data)`); the saga's `timeoutMs` is a cancellation scope around each step. The query
 `leyyo.flow.saga.state` answers where a run is (`temporalSagas.find`). The end calls the
-application's `onEnd` with the topic of the end (no outbox on Temporal). Unlike the entity store,
+application's `onEnd` with the topic of the end (no outbox on Temporal). Unlike the record store,
 a signal names its run and `retryCompensation`, `close` and the saga metrics are not there yet.
 `Saga.spec` (new in `@leyyo/flow-saga`) gives the driver the definition. The local server is the
 container `ly-temporal` (`FLOW_TEMPORAL_ADDRESS`).

@@ -35,7 +35,7 @@ export interface Sagas {
   /** The FQNs of the sagas defined, in order. */
   readonly fqns: readonly string[];
   /**
-   * Sets where the runs are kept (the entity store, the collection, the outbox); call it before the
+   * Sets where the runs are kept (the record store, the collection, the outbox); call it before the
    * application starts.
    * @throws {DeveloperError} `leyyo.flow.saga.late-configure` once the repository of the runs exists.
    */

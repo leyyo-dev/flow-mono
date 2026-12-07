@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { config, defineNamespace, Field } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { Entity, entityContext, Repo } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { entityRunIsolation, entityTaskStore } from '@leyyo/flow-entity';
 import { flowConnectors, flowEngine, flowTasks, TaskNotFoundError } from '@leyyo/flow-engine';
 import { recordsRunStore } from '@leyyo/flow-records';
@@ -54,7 +54,7 @@ beforeAll(async () => {
   if (!config.isLoaded) {
     config.load({ sources: [testTool.source({})] });
   }
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({
     client: () => 'rental',
     user: () => 'mina',

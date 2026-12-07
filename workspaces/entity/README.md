@@ -191,7 +191,7 @@ const kept = await flowBlueprints.find('velo.shop.OnOrder@2'); // { status, blue
 - `flowBlueprints.export(refs, { withSamples })` makes the manifest of versions with the flows they
   call (`flowExports` of `@leyyo/flow-engine`); `flowBlueprints.import(manifest)` checks it first
   and keeps its flows as drafts, with their samples, leaving a version kept here as it is.
-- The entity store finds the latest published version of a flow (`findLatest`) for a `FlowCall`
+- The record store finds the latest published version of a flow (`findLatest`) for a `FlowCall`
   without a version; drafts and archived versions are skipped. Records kept before 0.1.10 (without
   `fqn`, `version` or `status`) get them at the first `findLatest` of a process, as published.
 - `import` leaves a version kept here as it is, its samples too.

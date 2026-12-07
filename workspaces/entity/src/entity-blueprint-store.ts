@@ -16,7 +16,7 @@ import { FQN } from './namespace.ts';
  * `@leyyo/flow-records` (`recordsRunStore`) since 2026-12-02.
  */
 export interface EntityFlowStorage {
-  /** The entity store, by name; `main` when missing. */
+  /** The record store, by name; `main` when missing. */
   readonly store?: string;
   /** The collection of the blueprints; `flow_blueprints` when missing. */
   readonly blueprints?: string;

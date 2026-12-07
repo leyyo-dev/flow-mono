@@ -4,7 +4,7 @@ import { DeveloperError, Field, ForbiddenError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { Command, CommandDto, CommandHandler, commands, type CommandExecutor } from '@leyyo/cqrs';
 import { Entity, entityContext, RecordNotFoundError, Repo } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { sagas, type Saga } from '@leyyo/flow-saga';
 
 // Two rental companies share the platform; a booking saga writes a parcel of the company that
@@ -144,7 +144,7 @@ async function withHandlers(work: () => Promise<void>): Promise<void> {
 }
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({
     client: () => 'rental',
     user: () => user,

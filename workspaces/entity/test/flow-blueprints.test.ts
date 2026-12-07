@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { defineNamespace } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { entityContext, RecordNotFoundError, repositories } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   BlueprintPublishedError,
   entityBlueprintStore,
@@ -31,7 +31,7 @@ const draft = (text: string, version: number): BlueprintJson => ({
 });
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ client: () => 'shop', user: () => 'mina' });
 });
 
@@ -127,7 +127,7 @@ describe('the life of a blueprint', () => {
     assert.ok(missing instanceof RecordNotFoundError);
   });
 
-  test('[flow-t210] the entity store finds the latest published version, not a draft or an archived one', async () => {
+  test('[flow-t210] the record store finds the latest published version, not a draft or an archived one', async () => {
     const store = entityBlueprintStore();
     const sheet = (version: number): BlueprintJson => ({
       ...draft('sheet', version),

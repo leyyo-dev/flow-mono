@@ -13,8 +13,9 @@ import {
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { Command, CommandDto, CommandHandler, commands, type CommandExecutor } from '@leyyo/cqrs';
-import { entityStores, repositories, type OutboxEvent } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { repositories, type OutboxEvent } from '@leyyo/entity';
+import { recordStores } from '@leyyo/record';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { FlowHost, FlowSettings } from '@leyyo/flow';
 import {
   SagaHost,
@@ -208,7 +209,7 @@ function definePlaceOrder(timeoutMs?: number): Saga<PlaceOrderData> {
 
 /** The events waiting in the outbox, oldest first. */
 async function outbox(): Promise<OutboxEvent[]> {
-  const records = await entityStores
+  const records = await recordStores
     .get()
     .collection('outbox')
     .find({ orderBy: [{ path: 'createdAt', direction: 'asc' }], isConsistent: true });
@@ -216,7 +217,7 @@ async function outbox(): Promise<OutboxEvent[]> {
 }
 
 async function clearOutbox(): Promise<void> {
-  const col = entityStores.get().collection('outbox');
+  const col = recordStores.get().collection('outbox');
   for (const r of await col.find({ isConsistent: true })) {
     await col.remove(r.key);
   }
@@ -254,7 +255,7 @@ async function crashed(id: string, step: number): Promise<void> {
 }
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
 });
 
 afterEach(async () => {
@@ -992,7 +993,7 @@ describe('replies of queued commands', () => {
       assert.equal(await sagas.reply({ jobId: 'job-nobody', result: 1 }), 0);
       const kept = async (): Promise<number> =>
         (
-          await entityStores.get().collection('saga_runs_replies').find({ isConsistent: true })
+          await recordStores.get().collection('saga_runs_replies').find({ isConsistent: true })
         ).filter((r) => r.key.includes('job-nobody')).length;
       assert.equal(await kept(), 1);
       await sagas.recover(new Date(Date.now() + 86_400_000));

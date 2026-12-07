@@ -39,7 +39,7 @@ Workspaces (each versions on its own):
 - `workspaces/engine`: `@leyyo/flow-engine`, the flow engine: connectors, runs, logic, calls, human tasks, tables, simulation (`x-be-component`).
 
 - `workspaces/records`: `@leyyo/flow-records`, the runs of the engine on the system records of
-  `@leyyo/entity-records`, on any entity store (`x-be-component`). It replaced `entityRunStore` of
+  `@leyyo/record`, on any record store (`x-be-component`). It replaced `entityRunStore` of
   `@leyyo/flow-entity` (2026-12-02); its README says how the runs of 0.x move.
 
 - `workspaces/expression`: `@leyyo/flow-expression`, the `Expression` node on JSONata (`x-be-component`).

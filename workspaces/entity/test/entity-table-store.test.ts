@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import type { DeveloperError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { entityContext } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { entityTableStore } from '@leyyo/flow-entity';
 import { flowEngine } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
@@ -24,7 +24,7 @@ const pricing: BlueprintJson = {
 };
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ client: () => 'finance', user: () => 'ece' });
 });
 

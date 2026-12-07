@@ -83,7 +83,7 @@ export interface SagaRunRecord<D = unknown> extends EntityDocument {
 
 /**
  * The entity of the runs of every saga (`leyyo.flow.saga.SagaRun`). Where its records live is the
- * application's entity store (`sagas.configure`); `leyyo run entity.schema` creates its collection.
+ * application's record store (`sagas.configure`); `leyyo run entity.schema` creates its collection.
  */
 @Entity(FQN, { softDelete: false })
 export class SagaRun {

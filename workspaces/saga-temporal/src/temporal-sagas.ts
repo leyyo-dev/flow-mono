@@ -81,7 +81,7 @@ export interface TemporalSagas {
   /**
    * Hands the event to every running run that waits for it with the key, found through Temporal's
    * visibility (eventually consistent: a wait of the last moments may be missed); answers how
-   * many. Like `sagas.signal` of the entity store.
+   * many. Like `sagas.signal` of the record store.
    * @throws {DeveloperError} `leyyo.flow.temporal.not-prepared` without `prepare`.
    */
   signalWaiting(event: string, key: string, data?: unknown): Promise<number>;

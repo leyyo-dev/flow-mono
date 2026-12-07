@@ -3,7 +3,7 @@ import { strict as assert } from 'node:assert';
 import { config } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { entityContext } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { entityTaskStore } from '@leyyo/flow-entity';
 import { flowEngine, flowTasks, TaskChangedError } from '@leyyo/flow-engine';
 import { recordsRunStore } from '@leyyo/flow-records';
@@ -33,7 +33,7 @@ beforeAll(async () => {
   if (!config.isLoaded) {
     config.load({ sources: [testTool.source({})] });
   }
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ client: () => 'workshop', user: () => 'deniz' });
 });
 

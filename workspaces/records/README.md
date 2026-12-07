@@ -35,14 +35,14 @@ Stability: experimental, no stability promise yet.
 
 # @leyyo/flow-records
 
-The runs of `@leyyo/flow-engine` on the system records of `@leyyo/entity-records`: one record per
-run in a collection of an entity store, so the engine's runs live on every database the entity
+The runs of `@leyyo/flow-engine` on the system records of `@leyyo/record`: one record per
+run in a collection of a record store, so the engine's runs live on every database the entity
 stores run on (PostgreSQL, MySQL, SQL Server, Oracle, MongoDB, Couchbase, Cosmos DB, Firestore,
 DynamoDB) without the meanings of an entity (no cache, events, outbox, history, trash or
 isolation). It replaces `entityRunStore` of `@leyyo/flow-entity` (2026-12-02).
 
 ```bash
-npm install @leyyo/flow-engine @leyyo/flow-records @leyyo/entity @leyyo/entity-records
+npm install @leyyo/flow-engine @leyyo/flow-records @leyyo/record
 ```
 
 ```ts
@@ -51,7 +51,7 @@ import { entityBlueprintStore, entityRunIsolation } from '@leyyo/flow-entity';
 import { recordsRunStore } from '@leyyo/flow-records';
 
 flowEngine.use({
-  runs: recordsRunStore({ store: 'main' }), // the entity store, by name
+  runs: recordsRunStore({ store: 'main' }), // the record store, by name
   blueprints: entityBlueprintStore(), // blueprints stay entities: people draft and publish them
   isolation: entityRunIsolation, // a run keeps the tenant of its start; its steps run in it
 });
@@ -65,7 +65,7 @@ that they exist. The collections come from the schema, not from the code above: 
 ## What it keeps
 
 The namespace `flow` of the record layer; the prefix is `LEYYO_TABLE_PREFIX` of
-`@leyyo/entity-records`, `leyyo_` by default.
+`@leyyo/record`, `leyyo_` by default.
 
 | Collection               | Key                                | Indexes                                                  |
 | ------------------------ | ---------------------------------- | -------------------------------------------------------- |
@@ -78,7 +78,7 @@ A signal record is `{ signal, runId }`, the signal as `[name, key]` in JSON.
 
 | `RunStore`                  | On the records                                                                                                                                                                                        |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `open`                      | `start()` of both collections: finds the entity store; makes the collections in development and test; checks that they exist; with `shouldCreateCollections`, `applySchema()` first (flow-t255, t256) |
+| `open`                      | `start()` of both collections: finds the record store; makes the collections in development and test; checks that they exist; with `shouldCreateCollections`, `applySchema()` first (flow-t255, t256) |
 | `insert`                    | the signals of its waits, then `insertIfAbsent` of the run id; an id that is taken is `RunChangedError` (flow-t243, t248)                                                                             |
 | `find`                      | `get` of the run id (flow-t243)                                                                                                                                                                       |
 | `update`                    | the signals of its waits, then a write at the revision of the record read while the run's own `revision` is unchanged; else `RunChangedError` (flow-t244, t245)                                       |
@@ -108,7 +108,7 @@ A signal record is `{ signal, runId }`, the signal as `[name, key]` in JSON.
 
 The two collections and their indexes are the schema step `records.flow.{store}` of `@leyyo/core`
 (`records.flow.main` for the store `main`), which `RecordCollection.define` of
-`@leyyo/entity-records` registers when the store is made:
+`@leyyo/record` registers when the store is made:
 
 - **Plain `leyyo run core.schema`**, the deploy step, (a deploy Job or an init container) makes them with every other step;
   `--step records.flow.main` runs this one, `--dry-run` prints its plan.
@@ -116,7 +116,7 @@ The two collections and their indexes are the schema step `records.flow.{store}`
   `development` and `test` only) `open()` makes them before its check, so a developer needs neither
   the command nor `shouldCreateCollections` (flow-t256).
 - **In staging and production** `open()` checks that they and their indexes exist and stops the
-  start with the developer error `leyyo.entity.records.missing-collection` until the step has run,
+  start with the developer error `leyyo.record.missing-collection` until the step has run,
   instead of failing at the first run (flow-t256). The engine opens its run store at the start:
   `FlowEngineHost` calls `open()` when the application gets ready (flow-t255).
 - `recordsRunStore({ shouldCreateCollections: true })` runs `store.applySchema()` (`ensure()` of
@@ -178,13 +178,13 @@ fails (flow-t262).
 
 | Option                    | Default | What                                                                                   |
 | ------------------------- | ------- | -------------------------------------------------------------------------------------- |
-| `store`                   | `main`  | the entity store the records live in, by name; the store's `name` is `records:{store}` |
+| `store`                   | `main`  | the record store the records live in, by name; the store's `name` is `records:{store}` |
 | `shouldCreateCollections` | `false` | runs `applySchema()` at `open`                                                         |
 
 ## Testing
 
 The shared suite of a run store (flow-t243 to flow-t247, in `test/run-store-suite.ts`) runs on the
-engine's memory store and on this store on the memory entity store always, and on PostgreSQL,
+engine's memory store and on this store on the memory record store always, and on PostgreSQL,
 MySQL, SQL Server, Oracle, MongoDB and Couchbase when their keys are set (`SQL_POSTGRES_*`, `SQL_MYSQL_*`, `SQL_MSSQL_*`, `SQL_ORACLE_*` (Oracle with `SQL_ORACLE_USER=system`, which makes a user per run),
 `DOCUMENT_MONGODB_*`, `DOCUMENT_COUCHBASE_*`; the `ly-*` containers of leyyo/docker-compose), with
 the schema race (flow-t250). Each server run makes a place of its own (a schema, a database, a

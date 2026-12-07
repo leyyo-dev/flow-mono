@@ -7,12 +7,12 @@ import { memoryDelayedStore } from '@leyyo/delayed/testing';
 import {
   Entity,
   entityContext,
-  entityStores,
   Repo,
   RevisionConflictError,
   type OutboxEvent,
 } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { recordStores } from '@leyyo/record';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import { entityMachines, StateChangeDeniedError, type EntityMachine } from '@leyyo/flow-entity';
 import { IsState, stateMachines, TransitionRefusedError } from '@leyyo/flow-fsm';
 
@@ -85,7 +85,7 @@ const bike = (batteryPercent = 80): Promise<RentalBike> => {
 
 /** The events waiting in the outbox that the machine wrote. */
 async function events(): Promise<OutboxEvent[]> {
-  const records = await entityStores
+  const records = await recordStores
     .get()
     .collection('outbox')
     .find({ orderBy: [{ path: 'createdAt', direction: 'asc' }], isConsistent: true });
@@ -103,7 +103,7 @@ async function threeHoursLater(): Promise<void> {
 }
 
 beforeAll(async () => {
-  await MemoryEntityStore.create().attach().connect();
+  await MemoryRecordStore.create().attach().connect();
   entityContext.use({ client: () => 'rental-app', user: () => 'mina' });
   repo = new RentalBikeRepo();
 });
@@ -118,7 +118,7 @@ afterEach(async () => {
   entityMachines.$testReset();
   delayedJobs.$testReset();
   finished.length = 0;
-  const outbox = entityStores.get().collection('outbox');
+  const outbox = recordStores.get().collection('outbox');
   for (const r of await outbox.find({ isConsistent: true })) {
     await outbox.remove(r.key);
   }

@@ -2,8 +2,8 @@ import { afterEach, beforeAll, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, defineNamespace, SchemaConfig } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { entityStores, type EntityStore } from '@leyyo/entity';
-import { MemoryEntityStore } from '@leyyo/entity/testing';
+import { recordStores, type RecordStore } from '@leyyo/record';
+import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   FlowEngineHost,
   flowConnectors,
@@ -18,20 +18,20 @@ import { schemaRaceTest } from './schema-race.ts';
 
 let count = 0;
 
-/** A connected memory entity store of its own. */
-async function memoryEntityStore(): Promise<EntityStore> {
+/** A connected memory record store of its own. */
+async function memoryRecordStore(): Promise<RecordStore> {
   count++;
-  const entity = MemoryEntityStore.create(`flow-${String(count)}`).attach();
+  const entity = MemoryRecordStore.create(`flow-${String(count)}`).attach();
   await entity.connect();
   return entity;
 }
 
-/** A records store, its schema made and opened, on a new memory entity store. */
+/** A records store, its schema made and opened, on a new memory record store. */
 async function memoryStore(): Promise<{
   readonly store: RecordsRunStore;
-  readonly entity: EntityStore;
+  readonly entity: RecordStore;
 }> {
-  const entity = await memoryEntityStore();
+  const entity = await memoryRecordStore();
   const store = recordsRunStore({ store: entity.name });
   await store.applySchema();
   await store.open();
@@ -67,7 +67,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  entityStores.$testReset();
+  recordStores.$testReset();
 });
 
 afterEach(() => {
@@ -80,7 +80,7 @@ runStoreSuite('memory (the engine)', () => Promise.resolve(memoryRunStore()));
 runStoreSuite('records on memory', async () => (await memoryStore()).store);
 
 schemaRaceTest('memory', async () => {
-  const name = (await memoryEntityStore()).name;
+  const name = (await memoryRecordStore()).name;
   return Promise.allSettled(
     [1, 2].map((): Promise<void> =>
       recordsRunStore({ store: name, shouldCreateCollections: true }).open(),
@@ -151,7 +151,7 @@ describe('the records run store', () => {
   });
 
   test('[flow-t256] the start opens the run store: in production a missing collection stops it, in development and test it is made', async () => {
-    const entity = MemoryEntityStore.create('flow-strict').strictSchema(true).attach();
+    const entity = MemoryRecordStore.create('flow-strict').strictSchema(true).attach();
     await entity.connect();
     const store = recordsRunStore({ store: 'flow-strict' });
     flowEngine.use({ runs: store });
@@ -161,7 +161,7 @@ describe('the records run store', () => {
       const stopped = testTool.lifecycle([FlowEngineHost] as never[]);
       assert.equal(
         await testTool.rejectionCodeOf(stopped.start()),
-        'leyyo.entity.records.missing-collection',
+        'leyyo.record.missing-collection',
       );
       assert.equal((await store.runs.collection.inspect())?.hasCollection, false);
       // Development and test (the default of a test run): the start makes them, then checks them.
@@ -207,7 +207,7 @@ describe('the records run store', () => {
   });
 
   test('[flow-t262] the old collection of 0.x is never read or dropped; its runs simply never go on', async () => {
-    const entity = MemoryEntityStore.create('flow-old').attach();
+    const entity = MemoryRecordStore.create('flow-old').attach();
     await entity.connect();
     const old = {
       value: { id: 'r-old', status: 'waiting', signals: ['order-paid:o-50'] },

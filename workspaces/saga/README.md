@@ -49,7 +49,7 @@ state.
 npm i @leyyo/flow-saga @leyyo/flow @leyyo/cqrs @leyyo/entity @leyyo/util-retry @leyyo/core
 ```
 
-The entity store of the runs needs transactions (the end event is written with the run), like the
+The record store of the runs needs transactions (the end event is written with the run), like the
 outbox of `@leyyo/entity`. `leyyo run entity.schema` creates the collection `saga_runs`.
 
 ## Usage

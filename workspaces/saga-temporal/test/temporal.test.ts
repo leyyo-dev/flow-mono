@@ -22,7 +22,7 @@ import {
 import { Client, Connection } from '@temporalio/client';
 import { NativeConnection, type Worker } from '@temporalio/worker';
 
-// The shop runs its order sagas on Temporal: the same steps as on the entity store.
+// The shop runs its order sagas on Temporal: the same steps as on the record store.
 const address = process.env['FLOW_TEMPORAL_ADDRESS'];
 const namespace = process.env['FLOW_TEMPORAL_NAMESPACE'] ?? 'default';
 const FQN = defineNamespace('velo.shop');

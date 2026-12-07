@@ -73,7 +73,7 @@ export function errorOf(
 ): { error: TemporalSagaError; isRefusal: boolean } {
   const cause = e instanceof ActivityFailure ? e.cause : e;
   if (cause instanceof TimeoutFailure) {
-    // A try past the step's timeoutMs: a runtime failure, as on the entity store.
+    // A try past the step's timeoutMs: a runtime failure, as on the record store.
     return {
       error: {
         step,
