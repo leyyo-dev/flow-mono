@@ -7,11 +7,11 @@ import {
   settings,
   timeLimits,
 } from '@leyyo/core';
+import { FlowRecoveryStoppedError } from './errors/flow-recovery-stopped.error.ts';
 import { FlowSettings } from './flow.settings.ts';
 import { flowRecoveries } from './flow-recoveries.ts';
 
 const log = logger.named('leyyo.flow.FlowHost');
-const DEFAULT_DRAIN_MS = 5_000;
 
 /** The recovery loop: a round at start, then one every `FlowSettings.intervalMs`. */
 class RecoveryLoop {
@@ -49,11 +49,19 @@ class RecoveryLoop {
       });
   }
 
-  async stop(timeoutMs: number): Promise<void> {
-    this._rounds?.abort();
+  /** Aborts the rounds and waits for the running one: at most `timeoutMs` when given. */
+  async stop(timeoutMs?: number): Promise<void> {
+    this._rounds?.abort(new FlowRecoveryStoppedError());
     this._wake?.();
     const running = this._running;
-    if (running !== undefined && (await timeLimits.outlasts(running, timeoutMs))) {
+    if (running === undefined) {
+      return;
+    }
+    if (timeoutMs === undefined) {
+      await running;
+      return;
+    }
+    if (await timeLimits.outlasts(running, timeoutMs)) {
       log.warn('flow recovery did not stop within the drain budget', { timeoutMs });
     }
   }
@@ -95,11 +103,17 @@ export class FlowHost {
     return Promise.resolve();
   }
 
-  /** Stops new recovery work and waits for the active round within part of the drain budget. */
+  /**
+   * Stops new recovery work and waits for the active round: within half of the drain budget when
+   * the lifecycle gives one, else (a direct call, or a budget of `0`) until the round ends, so the
+   * record store never closes under a takeover that still writes.
+   */
   @OnDrain()
   async stop(call?: HookCall): Promise<void> {
     const timeoutMs =
-      call === undefined ? DEFAULT_DRAIN_MS : Math.max(1, Math.floor(call.timeoutMs / 2));
+      call !== undefined && call.timeoutMs > 0
+        ? Math.max(1, Math.floor(call.timeoutMs / 2))
+        : undefined;
     await this._loop.stop(timeoutMs);
   }
 }

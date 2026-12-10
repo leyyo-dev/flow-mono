@@ -24,6 +24,10 @@ models and take their common parts from here.
   `leyyo.flow.saga`).
 - `FlowHost`: joins the lifecycle when the package is imported; from the ready stage to the drain
   it runs every recovery once at start and again every `FlowSettings.intervalMs` (10000).
+  At the drain it aborts the running round's `signal` with `FlowRecoveryStoppedError` and waits
+  for it: within half of the drain hook's budget, or with no time limit when `stop()` is called
+  directly or the budget is `0`, so the record store never closes under a takeover that still
+  writes (flow-t273, flow-t274).
 - `FlowDelayer`: wakes a target at a time (`schedule(target, at)`); `timerDelayer(wake)` does it
   with the timers of `backgroundWork` of `@leyyo/core` (they never keep the process alive, and fall
   due at the next tick on an edge isolate; flow-t257), `@leyyo/flow-entity` with delayed jobs that

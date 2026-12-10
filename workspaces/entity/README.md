@@ -63,7 +63,7 @@ await bikes.send(bike.id, { event: 'pick-up' });
 
 `@IsState` of `@leyyo/flow-fsm` on the state field says which machine it holds; the API documents
 of `@leyyo/doc` then show the field's states and the machine's name, and the machine once
-(`x-leyyo-state-machines`). `bind` refuses a field whose `@IsState` names another machine
+(`x-leyyo.stateMachines`). `bind` refuses a field whose `@IsState` names another machine
 (`leyyo.flow.entity.other-machine`); a field without it is bound as before, only the documents
 know nothing of its machine.
 

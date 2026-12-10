@@ -65,7 +65,7 @@ const { to, doc } = await bikeMachine.transition({ from: bike.state, to: 'rented
 - `machine.toJSON()` and `stateMachines.fromJson(json, functions)` keep a machine in a database.
 - `@IsState(() => bikeMachine)` on a DTO field: the value must be one of the machine's states, and
   the API documents of `@leyyo/doc` show the field's states, the machine's name
-  (`x-leyyo-state-machine`) and the machine once (`x-leyyo-state-machines`), guards and actions by
+  (`x-leyyo.stateMachine`) and the machine once (`x-leyyo.stateMachines`), guards and actions by
   name. A function gives a machine defined after the class. `stateMachines.findByField(cls, field)`
   gives the machine a field names.
 

@@ -1,8 +1,8 @@
-import { afterEach, describe, onTestFinished, test } from 'vitest';
+import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { backgroundWork, packageGuard, type DeveloperError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
-import { FlowHost, flowRecoveries, timerDelayer } from '@leyyo/flow';
+import { FlowHost, FlowRecoveryStoppedError, flowRecoveries, timerDelayer } from '@leyyo/flow';
 
 afterEach(() => {
   flowRecoveries.$testReset();
@@ -114,6 +114,66 @@ describe('recoveries', () => {
     assert.equal(second.signal.aborted, false);
     await host.stop(call);
     assert.equal(second.signal.aborted, true);
+  });
+
+  test('[flow-t273] a direct stop waits for a recovery round however long it runs', async () => {
+    vi.useFakeTimers();
+    const host = new FlowHost();
+    const started = Promise.withResolvers<AbortSignal>();
+    const release = Promise.withResolvers<number>();
+    flowRecoveries.register('velo.test.long', (_now, signal) => {
+      assert.ok(signal);
+      started.resolve(signal);
+      return release.promise;
+    });
+    try {
+      await host.start();
+      const signal = await started.promise;
+      let isStopped = false;
+      const stopping = host.stop().then(() => {
+        isStopped = true;
+      });
+      assert.ok(signal.reason instanceof FlowRecoveryStoppedError);
+      // Far beyond the 5 s the stop used to give up after.
+      await vi.advanceTimersByTimeAsync(60_000);
+      assert.equal(isStopped, false);
+      release.resolve(0);
+      await stopping;
+      assert.equal(isStopped, true);
+    } finally {
+      release.resolve(0);
+      vi.useRealTimers();
+    }
+  });
+
+  test('[flow-t274] a stop with a drain budget gives up on a round that outlasts half of it', async () => {
+    vi.useFakeTimers();
+    const host = new FlowHost();
+    const started = Promise.withResolvers<AbortSignal>();
+    const release = Promise.withResolvers<number>();
+    flowRecoveries.register('velo.test.long', (_now, signal) => {
+      assert.ok(signal);
+      started.resolve(signal);
+      return release.promise;
+    });
+    const call = { stage: 'drain' as const, signal: new AbortController().signal, timeoutMs: 2000 };
+    try {
+      await host.start();
+      await started.promise;
+      let isStopped = false;
+      const stopping = host.stop(call).then(() => {
+        isStopped = true;
+      });
+      await vi.advanceTimersByTimeAsync(999);
+      assert.equal(isStopped, false);
+      await vi.advanceTimersByTimeAsync(1);
+      await stopping;
+      assert.equal(isStopped, true);
+    } finally {
+      release.resolve(0);
+      await host.stop();
+      vi.useRealTimers();
+    }
   });
 
   test('[flow-t113] timerDelayer wakes the target at its time', async () => {

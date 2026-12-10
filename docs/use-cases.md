@@ -164,8 +164,8 @@ the machine.
 
 **What Leyyo offers.** `@IsState(() => bikeMachine)` on the field checks that a value is one of the
 machine's states and tells the API documents of `@leyyo/doc` the machine: the field keeps its
-`enum` of states and names the machine (`x-leyyo-state-machine: 'velo.fleet.BikeState'`), and
-the machine is written once per document (`x-leyyo-state-machines`), guards and actions by name.
+`enum` of states and names the machine (`x-leyyo.stateMachine: 'velo.fleet.BikeState'`), and
+the machine is written once per document (`x-leyyo.stateMachines`), guards and actions by name.
 `entityMachines.bind` refuses a field whose `@IsState` names another machine.
 
 **What it brings.**

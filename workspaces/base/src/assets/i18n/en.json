@@ -1,0 +1,5 @@
+{
+  "leyyo.flow.error": {
+    "FlowRecoveryStoppedError": "The recovery of flow runs stopped"
+  }
+}

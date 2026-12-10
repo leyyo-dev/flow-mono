@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12 (2026-12-10)
+
+flow: a plain stop waits without a limit, FlowRecoveryStoppedError; fsm writes x-leyyo
+
 ## 0.1.11 (2026-12-10)
 
 Flow: bounded heartbeats and recovery; a start after a timed-out stop runs again

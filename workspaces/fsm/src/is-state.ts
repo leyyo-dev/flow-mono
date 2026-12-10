@@ -7,7 +7,7 @@ import type { IsStateOptions } from './types.ts';
  * The field holds the state of a machine: `@IsState(() => bikeMachine)`. It checks that the value
  * is one of the machine's states (not the move: that is the machine's), and tells the API
  * documents which machine the field belongs to. Its named properties:
- * - `json-schema`: `{ enum: [...states], 'x-leyyo-state-machine': '<machine name>' }`;
+ * - `json-schema`: `{ enum: [...states], 'x-leyyo': { stateMachine: '<machine name>' } }`;
  * - `state-machine`: `{ name, definition }`, the machine as `toJSON()` writes it without its name
  *   (guards, actions and hooks by name only), which a document writes once per machine.
  *
@@ -20,7 +20,7 @@ export const IsState = defineValidator<IsStateOptions>({
   properties: {
     'json-schema': (options) => {
       const machine = machineDocs.resolve(options);
-      return { enum: [...machine.states], 'x-leyyo-state-machine': machine.name };
+      return { enum: [...machine.states], 'x-leyyo': { stateMachine: machine.name } };
     },
     'state-machine': (options) => {
       const machine = machineDocs.resolve(options);

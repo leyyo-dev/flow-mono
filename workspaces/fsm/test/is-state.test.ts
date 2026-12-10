@@ -59,7 +59,7 @@ describe('IsState', () => {
   test('[flow-t217] tells the documents the states, the machine name and the machine by name only', () => {
     assert.deepEqual(propertyOf('json-schema'), {
       enum: ['available', 'reserved', 'rented'],
-      'x-leyyo-state-machine': 'velo.fleet.BikeState',
+      'x-leyyo': { stateMachine: 'velo.fleet.BikeState' },
     });
     const { name: _name, ...definition } = bikeMachine.toJSON();
     assert.equal(_name, 'velo.fleet.BikeState');

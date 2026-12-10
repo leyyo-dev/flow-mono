@@ -110,7 +110,7 @@ scheduling in `@leyyo/flow-entity` (section 3.1).
 - `@IsState(machine | () => machine)` of `@leyyo/flow-fsm` is a validator of the field: the value
   must be one of the machine's states (the move is the machine's). A function gives a machine
   defined after the class, as a machine typed with its class is.
-- Its named properties are read by `@leyyo/doc`: `json-schema` (`{ enum, 'x-leyyo-state-machine' }`)
+- Its named properties are read by `@leyyo/doc`: `json-schema` (`{ enum, 'x-leyyo': { stateMachine } }`)
   and `state-machine` (`{ name, definition }`, the machine's `toJSON()` without the name; a
   timeout whose `after` is a function is written without `after`, so a document never fails on it).
   Neither repository imports the other; `@leyyo/core`'s rule properties are the meeting point.

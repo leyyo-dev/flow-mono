@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.25 (2026-12-10)
+
+flow: a plain stop waits without a limit, FlowRecoveryStoppedError; fsm writes x-leyyo
+
 ## 0.1.24 (2026-12-07)
 
 Move to @leyyo/record: record stores, drivers and RecordStoreHost replace the entity store names
