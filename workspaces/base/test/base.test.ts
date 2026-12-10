@@ -1,4 +1,4 @@
-import { afterEach, describe, test } from 'vitest';
+import { afterEach, describe, onTestFinished, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { backgroundWork, packageGuard, type DeveloperError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
@@ -49,6 +49,71 @@ describe('recoveries', () => {
     }
     await lifecycle.stop();
     assert.equal(rounds, 1);
+  });
+
+  test('[flow-t271] a stalled recovery cannot hold drain or run the callbacks after it', async () => {
+    const host = new FlowHost();
+    const started = Promise.withResolvers<AbortSignal>();
+    const release = Promise.withResolvers<number>();
+    let rounds = 0;
+    let later = 0;
+    flowRecoveries.register('velo.test.stalled', (_now, signal) => {
+      assert.ok(signal);
+      rounds++;
+      started.resolve(signal);
+      return release.promise;
+    });
+    flowRecoveries.register('velo.test.later', () => {
+      later++;
+      return Promise.resolve(0);
+    });
+    const call = { stage: 'drain' as const, signal: new AbortController().signal, timeoutMs: 40 };
+    try {
+      await host.start();
+      const signal = await started.promise;
+      await host.stop(call);
+      assert.equal(signal.aborted, true);
+      assert.equal(rounds, 1);
+    } finally {
+      release.resolve(0);
+      await host.stop(call);
+    }
+    assert.equal(later, 0);
+  });
+
+  test('[flow-t272] a start after a timed-out stop runs a new loop that the stalled round cannot disturb', async () => {
+    const host = new FlowHost();
+    const calls: { signal: AbortSignal; release: PromiseWithResolvers<number> }[] = [];
+    flowRecoveries.register('velo.test.stalled', (_now, signal) => {
+      assert.ok(signal);
+      const release = Promise.withResolvers<number>();
+      calls.push({ signal, release });
+      return release.promise;
+    });
+    const call = { stage: 'drain' as const, signal: new AbortController().signal, timeoutMs: 40 };
+    onTestFinished(async () => {
+      for (const c of calls) {
+        c.release.resolve(0);
+      }
+      await host.stop(call);
+    });
+    await host.start();
+    await testTool.until(() => calls.length === 1);
+    await host.stop(call);
+    await host.start();
+    // The new loop runs although the round of the first one has not settled.
+    await testTool.until(() => calls.length === 2);
+    calls[0]?.release.resolve(0);
+    await testTool.flush();
+    // The late end of the first loop leaves the new one current: no third loop, and its stop
+    // still reaches the new loop.
+    await host.start();
+    assert.equal(calls.length, 2);
+    const second = calls[1];
+    assert.ok(second);
+    assert.equal(second.signal.aborted, false);
+    await host.stop(call);
+    assert.equal(second.signal.aborted, true);
   });
 
   test('[flow-t113] timerDelayer wakes the target at its time', async () => {

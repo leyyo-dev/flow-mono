@@ -19,12 +19,18 @@ class FlowRecoveriesImpl implements FlowRecoveries {
     this._recoveries.set(name, recovery);
   }
 
-  async runAll(now = new Date()): Promise<number> {
+  async runAll(now = new Date(), signal?: AbortSignal): Promise<number> {
     let count = 0;
     for (const [name, recovery] of this._recoveries) {
+      if (signal?.aborted === true) {
+        break;
+      }
       try {
-        count += await recovery(now);
+        count += await recovery(now, signal);
       } catch (e) {
+        if (signal?.reason !== undefined && e === signal.reason) {
+          break;
+        }
         log.error('a recovery of flow runs failed', e, { name });
       }
     }

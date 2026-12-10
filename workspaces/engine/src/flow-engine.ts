@@ -153,10 +153,13 @@ class FlowEngineImpl implements FlowEngine {
     return count;
   }
 
-  async recover(now = new Date()): Promise<number> {
+  async recover(now = new Date(), signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted();
     let count = 0;
     for (const stale of await this._runs.findStale(now.toISOString())) {
+      signal?.throwIfAborted();
       const blueprint = await this._blueprints.find(stale.flow);
+      signal?.throwIfAborted();
       if (blueprint === undefined) {
         log.error('a run cannot be taken over: its blueprint is not kept', { run: stale.id });
         continue;
@@ -488,4 +491,4 @@ export const flowEngine: FlowEngine = flowEngineImpl;
 flowTriggers.bind(flowEngineImpl);
 
 // The recovery host of @leyyo/flow takes over the engine's runs whose process died.
-flowRecoveries.register('leyyo.flow.engine', (now) => flowEngine.recover(now));
+flowRecoveries.register('leyyo.flow.engine', (now, signal) => flowEngine.recover(now, signal));

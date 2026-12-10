@@ -1,5 +1,5 @@
 /** Takes over the runs of one kind whose owner died; answers how many it took over. */
-export type Recovery = (now: Date) => Promise<number>;
+export type Recovery = (now: Date, signal?: AbortSignal) => Promise<number>;
 
 /** The recoveries of the kinds of runs (the engine's runs, the sagas' runs). */
 export interface FlowRecoveries {
@@ -8,8 +8,8 @@ export interface FlowRecoveries {
    * @throws {DeveloperError} `leyyo.flow.duplicate-recovery` for a name registered already.
    */
   register(name: string, recovery: Recovery): void;
-  /** Runs every recovery once; one that fails is logged and the others still run. */
-  runAll(now?: Date): Promise<number>;
+  /** Runs recoveries in order until aborted; one that fails is logged and the others still run. */
+  runAll(now?: Date, signal?: AbortSignal): Promise<number>;
   /** Forgets the recoveries the application registered; Leyyo's own stay. Only for tests. */
   $testReset(): void;
 }

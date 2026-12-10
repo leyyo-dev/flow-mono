@@ -1,54 +1,81 @@
-import { Injectable, logger, OnDrain, OnReady, settings } from '@leyyo/core';
+import {
+  type HookCall,
+  Injectable,
+  logger,
+  OnDrain,
+  OnReady,
+  settings,
+  timeLimits,
+} from '@leyyo/core';
 import { FlowSettings } from './flow.settings.ts';
 import { flowRecoveries } from './flow-recoveries.ts';
 
 const log = logger.named('leyyo.flow.FlowHost');
+const DEFAULT_DRAIN_MS = 5_000;
 
 /** The recovery loop: a round at start, then one every `FlowSettings.intervalMs`. */
 class RecoveryLoop {
   private _running: Promise<void> | undefined;
-  private _isStopping = false;
+  private _rounds: AbortController | undefined;
+  /**
+   * The loop that is current; a loop of an earlier generation (one whose stop timed out while a
+   * round stalled) may still settle later, and then must not clear the state of the current one.
+   */
+  private _generation = 0;
   /** Ends the wait between two rounds; set only while the loop waits. */
   private _wake: (() => void) | undefined;
 
   start(): void {
-    if (this._running !== undefined) {
+    // A loop whose stop began is not running any more, even while a stalled round of it has not
+    // settled: a start after a timed-out stop runs a new loop.
+    if (this._running !== undefined && this._rounds?.signal.aborted !== true) {
       return;
     }
-    this._isStopping = false;
-    this._running = this._loop().catch((e: unknown) => {
-      log.error('the recovery of flow runs stopped with an error', e);
-    });
+    const generation = ++this._generation;
+    const rounds = new AbortController();
+    this._rounds = rounds;
+    this._running = Promise.resolve()
+      .then(() => this._loop(rounds.signal))
+      .catch((e: unknown) => {
+        if (!rounds.signal.aborted || e !== rounds.signal.reason) {
+          log.error('the recovery of flow runs stopped with an error', e);
+        }
+      })
+      .finally(() => {
+        if (this._generation === generation) {
+          this._running = undefined;
+          this._rounds = undefined;
+        }
+      });
   }
 
-  async stop(): Promise<void> {
-    this._isStopping = true;
+  async stop(timeoutMs: number): Promise<void> {
+    this._rounds?.abort();
     this._wake?.();
-    await this._running;
-    this._running = undefined;
+    const running = this._running;
+    if (running !== undefined && (await timeLimits.outlasts(running, timeoutMs))) {
+      log.warn('flow recovery did not stop within the drain budget', { timeoutMs });
+    }
   }
 
-  private async _loop(): Promise<void> {
-    while (!this._hasStopped()) {
-      await flowRecoveries.runAll();
-      if (this._hasStopped()) {
-        return;
-      }
+  private async _loop(signal: AbortSignal): Promise<void> {
+    while (!signal.aborted) {
+      await flowRecoveries.runAll(undefined, signal);
+      signal.throwIfAborted();
       const wait = Math.max(1, settings.get(FlowSettings).intervalMs);
+      let wake: (() => void) | undefined;
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, wait);
-        this._wake = () => {
+        wake = () => {
           clearTimeout(timer);
           resolve();
         };
+        this._wake = wake;
       });
-      this._wake = undefined;
+      if (this._wake === wake) {
+        this._wake = undefined;
+      }
     }
-  }
-
-  /** Read through a method, so a `stop` during a round is seen after it. */
-  private _hasStopped(): boolean {
-    return this._isStopping;
   }
 }
 
@@ -68,9 +95,11 @@ export class FlowHost {
     return Promise.resolve();
   }
 
-  /** Stops the recovery after its running round. */
+  /** Stops new recovery work and waits for the active round within part of the drain budget. */
   @OnDrain()
-  async stop(): Promise<void> {
-    await this._loop.stop();
+  async stop(call?: HookCall): Promise<void> {
+    const timeoutMs =
+      call === undefined ? DEFAULT_DRAIN_MS : Math.max(1, Math.floor(call.timeoutMs / 2));
+    await this._loop.stop(timeoutMs);
   }
 }

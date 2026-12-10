@@ -249,7 +249,7 @@ export interface FlowEngine {
    * queued job was lost; answers how many. A run taken over more than `maxTakeOvers` times on the
    * same step fails with `RunTakeOverLimitError` instead and is not counted.
    */
-  recover(now?: Date): Promise<number>;
+  recover(now?: Date, signal?: AbortSignal): Promise<number>;
   /**
    * Drives a `running` run that no live process holds: what a queue's worker calls. A run held
    * by another process, or not running, is answered as it is; a run of another isolation than the

@@ -123,20 +123,21 @@ export class SagaWaits {
   }
 
   /** Wakes the waiting runs whose wait or deadline passed: a safety net for a lost wake. */
-  async recover(now: Date): Promise<number> {
+  async recover(now: Date, signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted();
     const at = now.toISOString();
-    const due = [
-      ...(await this._list([
-        { name: 'status', op: 'eq', values: ['waiting'] },
-        { name: 'waitUntil', op: 'lt', values: [at] },
-      ])),
-      ...(await this._list([
-        { name: 'status', op: 'eq', values: ['waiting'] },
-        { name: 'deadline', op: 'lt', values: [at] },
-      ])),
-    ];
+    const elapsed = await this._list([
+      { name: 'status', op: 'eq', values: ['waiting'] },
+      { name: 'waitUntil', op: 'lt', values: [at] },
+    ]);
+    signal?.throwIfAborted();
+    const expired = await this._list([
+      { name: 'status', op: 'eq', values: ['waiting'] },
+      { name: 'deadline', op: 'lt', values: [at] },
+    ]);
     let count = 0;
-    for (const id of new Set(due.map((r) => r.id))) {
+    for (const id of new Set([...elapsed, ...expired].map((r) => r.id))) {
+      signal?.throwIfAborted();
       const woken = await this._wakeSafely(id, at);
       count += woken ? 1 : 0;
     }

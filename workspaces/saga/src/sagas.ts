@@ -53,7 +53,7 @@ export interface Sagas {
    * another pod took first is left to it. `FlowHost` of `@leyyo/flow` runs it at start and every
    * `FlowSettings.intervalMs`, with the recoveries of the other kinds of flow runs.
    */
-  recover(now?: Date): Promise<number>;
+  recover(now?: Date, signal?: AbortSignal): Promise<number>;
   /**
    * Whether an error of a step is a runtime failure, worth another try: not a `DeveloperError`, and
    * no 4xx status but 408 and 429 (a timeout, a 5xx error such as `ServiceUnavailableError`, an
@@ -303,12 +303,14 @@ class SagasImpl implements Sagas {
     runStore.configure(storage);
   }
 
-  async recover(now = new Date()): Promise<number> {
+  async recover(now = new Date(), signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted();
     const batchSize = Math.min(100, Math.max(1, settings.get(SagaSettings).batchSize));
     // Kept replies expire also in a process that only hands replies on and defines no saga.
     const keepMs = Math.max(1, settings.get(SagaSettings).replyKeepMs);
     await sagaReplies.expire(new Date(now.getTime() - keepMs).toISOString(), batchSize);
     const fqns = this.fqns;
+    signal?.throwIfAborted();
     if (fqns.length === 0) {
       return 0;
     }
@@ -326,6 +328,7 @@ class SagasImpl implements Sagas {
     );
     let count = 0;
     for (const run of items) {
+      signal?.throwIfAborted();
       const saga = this._defs.get(run.saga);
       if (saga === undefined || sagaDriver.isDriving(run.id)) {
         continue;
@@ -361,7 +364,7 @@ class SagasImpl implements Sagas {
         });
       }
     }
-    return count + (await this._waits.recover(now));
+    return count + (await this._waits.recover(now, signal));
   }
 
   isRetryable(error: unknown): boolean {
@@ -508,4 +511,4 @@ testResets.register('leyyo.flow.saga.definitions', () => {
 });
 
 // FlowHost of @leyyo/flow takes over the runs of the sagas whose driver died.
-flowRecoveries.register('leyyo.flow.saga', (now) => sagas.recover(now));
+flowRecoveries.register('leyyo.flow.saga', (now, signal) => sagas.recover(now, signal));

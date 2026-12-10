@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.35 (2026-12-10)
+
+Flow: bounded heartbeats and recovery; a start after a timed-out stop runs again
+
 ## 2.0.34 (2026-12-07)
 
 Move to @leyyo/record: record stores, drivers and RecordStoreHost replace the entity store names
