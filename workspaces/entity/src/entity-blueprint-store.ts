@@ -7,13 +7,13 @@ import {
   repositories,
   UniqueConflictError,
 } from '@leyyo/entity';
-import type { BlueprintStore } from '@leyyo/flow-engine';
+import { flowBlueprintStores, type BlueprintStore } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { FQN } from './namespace.ts';
 
 /**
  * Where the engine's blueprints are kept on entities. The runs are system records of
- * `@leyyo/flow-records` (`recordsRunStore`) since 2026-12-02.
+ * `@leyyo/flow-records` (`FlowRunRecords`) since 2026-12-02.
  */
 export interface EntityFlowStorage {
   /** The record store, by name; `main` when missing. */
@@ -67,6 +67,11 @@ class EntityBlueprintStore implements BlueprintStore {
   private _isBackfilled = false;
 
   constructor(private readonly _storage: EntityFlowStorage) {}
+
+  /** Where the blueprints are kept, for `flowBlueprints`. */
+  get storage(): EntityFlowStorage {
+    return this._storage;
+  }
 
   async save(blueprint: BlueprintJson): Promise<void> {
     const id = `${blueprint.fqn}@${String(blueprint.version)}`;
@@ -155,7 +160,20 @@ export function blueprintRepo(storage: EntityFlowStorage): Repo {
   return repositories.find(FlowBlueprintRecord) ?? new BlueprintRecordRepo(storage);
 }
 
-/** The blueprints of the engine on entities: `flowEngine.use({ blueprints: entityBlueprintStore() })`. */
+/**
+ * Where the blueprint store `main` keeps the blueprints when it is on entities
+ * (`FlowBlueprintEntity`); the defaults otherwise.
+ * @internal
+ */
+export function mainBlueprintStorage(): EntityFlowStorage {
+  const main = flowBlueprintStores.find();
+  return main instanceof EntityBlueprintStore ? main.storage : {};
+}
+
+/**
+ * The blueprints of the engine on entities; `FlowBlueprintEntity` attaches them.
+ * @internal
+ */
 export function entityBlueprintStore(storage: EntityFlowStorage = {}): BlueprintStore {
   return new EntityBlueprintStore(storage);
 }

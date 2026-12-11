@@ -131,10 +131,12 @@ export interface TaskStore {
   ): Promise<TaskPage>;
 }
 
-/** Works on human tasks: the inbox, claims and answers. */
+/**
+ * Works on human tasks: the inbox, claims and answers, on the task store `main` of
+ * `flowTaskStores` (`FlowTaskEntity.create().configure({ store: 'main' }).attach()` of
+ * `@leyyo/flow-entity`).
+ */
 export interface FlowTasks {
-  /** Attaches the task store; one in memory when not called. */
-  use(store: TaskStore): void;
   /** A task, or `undefined`. */
   find(id: string): Promise<FlowTask | undefined>;
   /**

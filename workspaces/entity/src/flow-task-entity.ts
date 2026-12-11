@@ -1,0 +1,40 @@
+import { flowTaskStores, type TaskStore } from '@leyyo/flow-engine';
+import { entityTaskStore, type EntityTaskStorage } from './entity-task-store.ts';
+import { SetupOptions } from './setup-options.ts';
+
+/**
+ * The setup of the store of the human tasks on entities:
+ * `FlowTaskEntity.create().configure({ store: 'main' }).attach()`; then `flowTasks` and the `Task`
+ * node keep the tasks in that record store (`flow_tasks`). They run on the task store `main`
+ * (`flowTaskStores`).
+ */
+export class FlowTaskEntity {
+  private readonly _options: SetupOptions<EntityTaskStorage>;
+
+  private constructor(private readonly _name: string) {
+    this._options = new SetupOptions(_name, 'task', 'FlowTaskEntity');
+  }
+
+  /** Starts the setup of the task store of a name (`main` by default). */
+  static create(name = 'main'): FlowTaskEntity {
+    return new FlowTaskEntity(name);
+  }
+
+  /**
+   * Names the record store and the collection of the tasks (`flow_tasks` by default).
+   * @throws {DeveloperError} `leyyo.flow.entity.configured` when called twice.
+   */
+  configure(options: EntityTaskStorage): this {
+    this._options.set(options);
+    return this;
+  }
+
+  /**
+   * Adds the store to `flowTaskStores` under the setup's name and answers it.
+   * @throws {DeveloperError} `leyyo.flow.entity.not-configured` without `configure`, and the
+   * errors of `flowTaskStores.attach`.
+   */
+  attach(): TaskStore {
+    return flowTaskStores.attach(this._name, entityTaskStore(this._options.get()));
+  }
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.24 (2026-12-11)
+
+flow: one store registry per kind
+
 ## 0.1.23 (2026-12-10)
 
 Flow: bounded heartbeats and recovery; a start after a timed-out stop runs again

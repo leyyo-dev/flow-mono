@@ -4,7 +4,7 @@ import { flowEngine, flowExports, type SimulateOptions } from '@leyyo/flow-engin
 import { stateMachines } from '@leyyo/flow-fsm';
 import type { BlueprintJson, FlowManifestJson } from '@leyyo/flow-types';
 import { BlueprintStatusItems, type BlueprintStatus } from './blueprint-status.ts';
-import { blueprintRepo, type EntityFlowStorage } from './entity-blueprint-store.ts';
+import { blueprintRepo, mainBlueprintStorage } from './entity-blueprint-store.ts';
 import { BlueprintPublishedError } from './errors/blueprint-published.error.ts';
 import { FQN } from './namespace.ts';
 
@@ -16,10 +16,12 @@ export interface KeptBlueprint {
   readonly samples?: NonNullable<SimulateOptions['samples']>;
 }
 
-/** The life of the versions of flows on entities: drafts, published and archived versions. */
+/**
+ * The life of the versions of flows on entities: drafts, published and archived versions, kept
+ * where the blueprint store `main` keeps them (`FlowBlueprintEntity.create().configure({ store,
+ * blueprints }).attach()`), else in `flow_blueprints` of the record store `main`.
+ */
 export interface FlowBlueprints {
-  /** Where the blueprints are kept; the defaults of `entityBlueprintStore` when not called. */
-  configure(storage: EntityFlowStorage): void;
   /**
    * Saves a version as a draft, which may change until it is published.
    * @throws {BlueprintPublishedError} for a version that is published or archived.
@@ -78,12 +80,6 @@ const lifeMachine = stateMachines.define<BlueprintStatus, { status: BlueprintSta
 });
 
 class FlowBlueprintsImpl implements FlowBlueprints {
-  private _storage: EntityFlowStorage = {};
-
-  configure(storage: EntityFlowStorage): void {
-    this._storage = storage;
-  }
-
   async saveDraft(blueprint: BlueprintJson): Promise<void> {
     const id = `${blueprint.fqn}@${String(blueprint.version)}`;
     const found = await this._repo().find(id);
@@ -211,7 +207,7 @@ class FlowBlueprintsImpl implements FlowBlueprints {
   }
 
   private _repo(): ReturnType<typeof blueprintRepo> {
-    return blueprintRepo(this._storage);
+    return blueprintRepo(mainBlueprintStorage());
   }
 }
 

@@ -15,8 +15,8 @@ import { SqlMssql } from '@leyyo/sql-mssql';
 import { SqlMysql } from '@leyyo/sql-mysql';
 import { SqlOracle } from '@leyyo/sql-oracle';
 import { SqlPostgres } from '@leyyo/sql-postgres';
-import { recordsRunStore, type RecordsRunStore } from '@leyyo/flow-records';
-import { runStoreSuite } from './run-store-suite.ts';
+import type { RecordsRunStore } from '@leyyo/flow-records';
+import { recordsRunStore, runStoreSuite } from './run-store-suite.ts';
 import { schemaRaceTest } from './schema-race.ts';
 
 // The records store on real servers, each when its keys are set (the keys of the drivers'

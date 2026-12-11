@@ -10,7 +10,7 @@ export interface SagaStorage {
   /** The collection of the runs; `saga_runs` when missing. */
   readonly collection?: string;
   /**
-   * The outbox collection the end events go to, the one the application's `OutboxRelay` reads;
+   * The outbox collection the end events go to, the one the application's `EntityOutbox` reads;
    * `outbox` when missing.
    */
   readonly outboxCollection?: string;

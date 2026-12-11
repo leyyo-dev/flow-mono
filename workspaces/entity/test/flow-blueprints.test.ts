@@ -6,11 +6,16 @@ import { entityContext, RecordNotFoundError, repositories } from '@leyyo/entity'
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   BlueprintPublishedError,
-  entityBlueprintStore,
+  FlowBlueprintEntity,
   FlowBlueprintRecord,
   flowBlueprints,
 } from '@leyyo/flow-entity';
-import { flowConnectors, flowEngine, FlowTriggerHost } from '@leyyo/flow-engine';
+import {
+  flowBlueprintStores,
+  flowConnectors,
+  flowEngine,
+  FlowTriggerHost,
+} from '@leyyo/flow-engine';
 import { TransitionNotAllowedError } from '@leyyo/flow-fsm';
 import type { BlueprintJson } from '@leyyo/flow-types';
 
@@ -36,7 +41,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  flowEngine.use({ blueprints: entityBlueprintStore() });
+  FlowBlueprintEntity.create().configure({ store: 'main' }).attach();
   flowConnectors.attach({
     fqn: FQN.of('OrderHook'),
     version: 1,
@@ -128,7 +133,7 @@ describe('the life of a blueprint', () => {
   });
 
   test('[flow-t210] the record store finds the latest published version, not a draft or an archived one', async () => {
-    const store = entityBlueprintStore();
+    const store = flowBlueprintStores.get();
     const sheet = (version: number): BlueprintJson => ({
       ...draft('sheet', version),
       fqn: 'velo.shop.Sheet',
@@ -169,7 +174,7 @@ describe('the life of a blueprint', () => {
   });
 
   test('[flow-t215] a version kept before 0.1.10 (no fqn, version or status) is found as the latest published', async () => {
-    const store = entityBlueprintStore();
+    const store = flowBlueprintStores.get();
     // The record as 0.1.9 wrote it: only the id and the blueprint.
     const old: BlueprintJson = { ...draft('old', 4), fqn: 'velo.shop.Legacy' };
     const repo = repositories.find(FlowBlueprintRecord);

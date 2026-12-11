@@ -294,9 +294,9 @@ failing recovery is logged and the others still run.
 **Situation.** A run that waits three days for a bank transfer must survive deploys, be woken
 once across pods, and be found by the webhook's signal.
 
-**What Leyyo offers.** `recordsRunStore()` of `@leyyo/flow-records` (since 2026-12-02; before,
-`entityRunStore()` of `@leyyo/flow-entity`), `entityBlueprintStore()` and `delayedDelayer(...)` of
-`@leyyo/flow-entity`: runs are system records and blueprints entity records in the service's own
+**What Leyyo offers.** `FlowRunRecords` of `@leyyo/flow-records` (since 2026-12-02; before,
+`entityRunStore()` of `@leyyo/flow-entity`), `FlowBlueprintEntity` and `delayedDelayer(...)` of
+`@leyyo/flow-entity`, each attached by name (`create().configure({ store }).attach()`): runs are system records and blueprints entity records in the service's own
 database, a signal and the recovery find runs by queries, and waits are delayed jobs.
 
 **What it brings.** The engine runs on the database the service has; no workflow cluster.
@@ -310,7 +310,7 @@ MongoDB or Couchbase in another; a database administrator must see at a glance w
 platform's, and a run must never be cached, versioned into history or sent to the outbox like a
 business record.
 
-**What Leyyo offers.** `recordsRunStore({ store })` of `@leyyo/flow-records`: the runs are system
+**What Leyyo offers.** `FlowRunRecords.create().configure({ store }).attach()` of `@leyyo/flow-records`: the runs are system
 records of `@leyyo/record` on any record store, in `leyyo_flow_runs` and
 `leyyo_flow_run_signals` (the prefix `RECORD_TABLE_PREFIX`), each run written by revision, a signal
 found through its own collection, the stale runs through an index. The blueprints, tasks and tables,
@@ -394,7 +394,7 @@ checks the form's data, a button may ask for its own fields; `assignees` by user
 (references fill them from the run), `requester` for four eyes, `quorum` and `decisive` for
 several people, `dueMs` for the `timeout` port. `flowTasks.inbox(actor)` lists the open tasks a
 person may answer; `claim`, `release`, `delegate`, `complete` and `cancel` work on them, and
-`entityTaskStore()` keeps them in the service's database.
+`FlowTaskEntity` keeps them in the service's database.
 
 **What it brings.** Approvals inside the flow, without a second workflow product; the application
 draws only the inbox.
@@ -465,9 +465,9 @@ read from a table store the application attaches, so several flows share it.
 **Situation.** Finance publishes a new tax table every quarter; the flows that price orders name
 the table they were built on, and a running flow must never see its table change.
 
-**What Leyyo offers.** `entityTableStore()` of `@leyyo/flow-entity`: tables saved by name and
+**What Leyyo offers.** `FlowTableEntity` of `@leyyo/flow-entity`: tables saved by name and
 version (`velo.tax.Rates@2`) in the service's database, a kept version never changing, read by the
-`Lookup` and `DecisionTable` nodes through `flowEngine.use({ tables })`.
+`Lookup` and `DecisionTable` nodes from the table store `main` (`flowTableStores`).
 
 **What it brings.** Business tables that change without a deploy and without touching running flows.
 
@@ -762,3 +762,17 @@ imported.
 **saga-u11**
 
 **saga-d34** saga-t28, saga-t29, saga-t30, saga-t13
+
+## Stores attached by name (2026-12-11)
+
+**The need.** A service keeps the runs of its flows in one database and an audit copy, or the
+human tasks of two departments apart, and wants a forgotten store to fail at deploy time, not to
+lose waiting runs in a pod's memory.
+
+**What Leyyo offers.** One registry per kind of store (`flowRunStores`, `flowBlueprintStores`,
+`flowTaskStores`, `flowTableStores` of `@leyyo/flow-engine`), filled by setups
+(`FlowRunRecords.create().configure({ store: 'main' }).attach()`, `FlowTaskEntity`, ...); a memory
+store outside development and test only with a stated reason (`FLOW_RUNS_MEMORY_REASON`, ...).
+
+**What it brings.** The flow engine is attached like every other leyyo area (locks, webhooks,
+delayed jobs), and production never runs flows in memory by accident.

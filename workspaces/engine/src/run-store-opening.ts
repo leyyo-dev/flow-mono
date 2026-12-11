@@ -2,7 +2,7 @@ import type { RunStore } from './run-types.ts';
 
 /**
  * The opening of the engine's run store: once per store, so another store attached with
- * `flowEngine.use` is opened again; a failed opening is forgotten so the next call tries again.
+ * `flowRunStores` is opened again; a failed opening is forgotten so the next call tries again.
  */
 class RunStoreOpening {
   private _store: RunStore | undefined;

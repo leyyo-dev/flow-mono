@@ -4,9 +4,15 @@ import { config, defineNamespace, Field } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { Entity, entityContext, Repo } from '@leyyo/entity';
 import { MemoryRecordStore } from '@leyyo/record/testing';
-import { entityRunIsolation, entityTaskStore } from '@leyyo/flow-entity';
-import { flowConnectors, flowEngine, flowTasks, TaskNotFoundError } from '@leyyo/flow-engine';
-import { recordsRunStore } from '@leyyo/flow-records';
+import { entityRunIsolation, FlowTaskEntity } from '@leyyo/flow-entity';
+import {
+  flowConnectors,
+  flowEngine,
+  flowTasks,
+  flowTaskStores,
+  TaskNotFoundError,
+} from '@leyyo/flow-engine';
+import { FlowRunRecords } from '@leyyo/flow-records';
 import type { BlueprintJson } from '@leyyo/flow-types';
 
 // Two rental companies share the platform; each asks its own mechanics to check a returned bike,
@@ -64,8 +70,9 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  flowEngine.use({ runs: recordsRunStore(), isolation: entityRunIsolation });
-  flowTasks.use(entityTaskStore());
+  FlowRunRecords.create().configure({ store: 'main' }).attach();
+  FlowTaskEntity.create().configure({ store: 'main' }).attach();
+  flowEngine.use({ isolation: entityRunIsolation });
   flowConnectors.attach({
     fqn: FQN.of('Write'),
     version: 1,
@@ -97,7 +104,7 @@ describe('the isolation of runs on records and tasks on entities', () => {
     // The abuse case: a mechanic of another company holds a role of the same name.
     tenant = 'bike-co';
     assert.equal((await flowTasks.inbox({ user: 'eda', roles: ['mechanic'] })).pagination.total, 0);
-    assert.equal(await entityTaskStore().find(id), undefined);
+    assert.equal(await flowTaskStores.get().find(id), undefined);
     const refused = await testTool.rejectionOf(
       flowTasks.complete(id, { user: 'eda', roles: ['mechanic'] }, 'fit'),
     );

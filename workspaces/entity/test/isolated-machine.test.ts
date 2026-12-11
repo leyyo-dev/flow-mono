@@ -2,7 +2,6 @@ import { beforeAll, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { defineNamespace, Field } from '@leyyo/core';
 import { delayedJobs, type DelayedJobFinished } from '@leyyo/delayed';
-import { memoryDelayedStore } from '@leyyo/delayed/testing';
 import { Entity, entityContext, Repo } from '@leyyo/entity';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import { entityMachines } from '@leyyo/flow-entity';
@@ -48,7 +47,7 @@ beforeAll(async () => {
     isolation: { tenant: () => tenant },
   });
   repo = new HoldRepo();
-  delayedJobs.use(memoryDelayedStore());
+  delayedJobs.attachMemory();
   delayedJobs.hook({ finished: (e) => void finished.push(e) });
 });
 

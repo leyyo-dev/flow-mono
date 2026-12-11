@@ -4,9 +4,9 @@ import { config } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { entityContext } from '@leyyo/entity';
 import { MemoryRecordStore } from '@leyyo/record/testing';
-import { entityTaskStore } from '@leyyo/flow-entity';
-import { flowEngine, flowTasks, TaskChangedError } from '@leyyo/flow-engine';
-import { recordsRunStore } from '@leyyo/flow-records';
+import { FlowTaskEntity } from '@leyyo/flow-entity';
+import { flowEngine, flowTasks, TaskChangedError, type TaskStore } from '@leyyo/flow-engine';
+import { FlowRunRecords } from '@leyyo/flow-records';
 import type { BlueprintJson } from '@leyyo/flow-types';
 
 // The workshop of Velo asks a mechanic or the workshop group to check a returned bike.
@@ -26,7 +26,7 @@ const inspection: BlueprintJson = {
   ],
   edges: [],
 };
-const tasks = entityTaskStore();
+let tasks: TaskStore;
 
 beforeAll(async () => {
   // The table prefix of the run records is read from the config; outside a lifecycle the tests load it.
@@ -38,8 +38,8 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  flowEngine.use({ runs: recordsRunStore() });
-  flowTasks.use(tasks);
+  FlowRunRecords.create().configure({ store: 'main' }).attach();
+  tasks = FlowTaskEntity.create().configure({ store: 'main' }).attach();
 });
 
 afterEach(() => {

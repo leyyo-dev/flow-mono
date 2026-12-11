@@ -1,9 +1,12 @@
-import { memoryTaskStore } from './memory-task-store.ts';
+import { flowTaskStores } from './flow-stores.ts';
 import type { FlowTask, TaskStore } from './task-types.ts';
 
-/** The task store the tasks and the Task node share; one in memory until one is attached. */
+/** The task store `main` the tasks and the Task node share (`flowTaskStores`). */
 class TaskBook {
-  store: TaskStore = memoryTaskStore();
+  /** The task store `main`; a memory one is made when none is attached. */
+  get store(): TaskStore {
+    return flowTaskStores.get();
+  }
 
   /** Opens the task of a node's visit once; a step tried again finds it. Answers whether it opened. */
   async open(task: FlowTask): Promise<boolean> {

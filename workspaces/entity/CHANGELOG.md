@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.26 (2026-12-11)
+
+flow: one store registry per kind
+
 ## 0.1.25 (2026-12-10)
 
 flow: a plain stop waits without a limit, FlowRecoveryStoppedError; fsm writes x-leyyo

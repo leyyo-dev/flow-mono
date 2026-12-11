@@ -12,7 +12,12 @@ import { flowTasks } from './flow-tasks.ts';
 import { flowTriggers } from './flow-triggers.ts';
 import { RunChangedError } from './errors/run-changed.error.ts';
 import { LeaseHeartbeat } from './lease-heartbeat.ts';
-import { memoryBlueprintStore, memoryRunStore } from './memory-run-store.ts';
+import {
+  flowBlueprintStores,
+  flowRunStores,
+  flowTableStores,
+  flowTaskStores,
+} from './flow-stores.ts';
 import { runInbox } from './run-inbox.ts';
 import { runProblems } from './run-problems.ts';
 import type {
@@ -31,7 +36,7 @@ import type {
 import { runWrites } from './run-writes.ts';
 import type { SimulateOptions, Simulation, SimulationScenario } from './simulation-types.ts';
 import { waitEnds } from './wait-ends.ts';
-import { tableNodes } from './table-nodes.ts';
+import './table-nodes.ts';
 import { runIsolation } from './run-isolation.ts';
 import { stepRunner, type StepOutcome } from './step-runner.ts';
 
@@ -50,8 +55,6 @@ interface StepTarget {
 class FlowEngineImpl implements FlowEngine {
   /** The name of this process among the drivers of runs. */
   private readonly _owner = randomUUID();
-  private _runs: RunStore = memoryRunStore();
-  private _blueprints: BlueprintStore = memoryBlueprintStore();
   private _delayer: FlowDelayer = timerDelayer((id, at) => this.wake(id, new Date(at)));
   private _secrets: (key: string) => string | undefined = () => undefined;
   private _queue: FlowQueue | undefined;
@@ -69,13 +72,20 @@ class FlowEngineImpl implements FlowEngine {
     });
   }
 
+  /** The run store `main` (`flowRunStores`); a memory one is made when none is attached. */
+  private get _runs(): RunStore {
+    return flowRunStores.get();
+  }
+
+  /** The blueprint store `main` (`flowBlueprintStores`). */
+  private get _blueprints(): BlueprintStore {
+    return flowBlueprintStores.get();
+  }
+
   use(parts: FlowEngineParts): void {
-    this._runs = parts.runs ?? this._runs;
-    this._blueprints = parts.blueprints ?? this._blueprints;
     this._delayer = parts.delayer ?? this._delayer;
     this._secrets = parts.secrets ?? this._secrets;
     this._queue = parts.queue ?? this._queue;
-    tableNodes.use(parts.tables);
     runIsolation.use(parts.isolation);
   }
 
@@ -155,8 +165,13 @@ class FlowEngineImpl implements FlowEngine {
 
   async recover(now = new Date(), signal?: AbortSignal): Promise<number> {
     signal?.throwIfAborted();
+    // Without an attached run store there is nothing to take over; none is made for it.
+    const runs = flowRunStores.find();
+    if (runs === undefined) {
+      return 0;
+    }
     let count = 0;
-    for (const stale of await this._runs.findStale(now.toISOString())) {
+    for (const stale of await runs.findStale(now.toISOString())) {
       signal?.throwIfAborted();
       const blueprint = await this._blueprints.find(stale.flow);
       signal?.throwIfAborted();
@@ -242,14 +257,15 @@ class FlowEngineImpl implements FlowEngine {
   }
 
   $testReset(): void {
-    this._runs = memoryRunStore();
-    this._blueprints = memoryBlueprintStore();
+    flowRunStores.$testReset();
+    flowBlueprintStores.$testReset();
+    flowTaskStores.$testReset();
+    flowTableStores.$testReset();
     this._delayer = timerDelayer((id, at) => this.wake(id, new Date(at)));
     this._secrets = () => undefined;
     this._queue = undefined;
     flowTriggers.$testReset();
     flowTasks.$testReset();
-    tableNodes.$testReset();
     runIsolation.$testReset();
     this._settings.reset();
   }

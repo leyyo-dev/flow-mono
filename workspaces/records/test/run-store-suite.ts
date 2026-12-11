@@ -2,9 +2,26 @@ import { test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { RunChangedError, type FlowRun, type RunStore, type WaitEntry } from '@leyyo/flow-engine';
+import {
+  FlowRunRecords,
+  type FlowRunRecordsOptions,
+  type RecordsRunStore,
+} from '@leyyo/flow-records';
 
 // The runs of the web shop of Velo: an order waits for its bank transfer, a label is printed by a
 // pod that may die. The contract every run store keeps, on the store `open` gives (emptied).
+
+let attached = 0;
+
+/**
+ * A records run store made by its setup (`FlowRunRecords`), attached under `name` or a name of its
+ * own, so the tests of a file never take a name twice.
+ */
+export function recordsRunStore(options: FlowRunRecordsOptions, name?: string): RecordsRunStore {
+  attached++;
+  const setup = FlowRunRecords.create(name ?? `records-${String(attached)}`);
+  return setup.configure(options).attach();
+}
 
 /** A run of the shop, `waiting` at revision 1 unless told otherwise. */
 export const shopRun = (id: string, changes: Partial<FlowRun> = {}): FlowRun => ({

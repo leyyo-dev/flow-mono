@@ -2,12 +2,11 @@ import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, defineNamespace } from '@leyyo/core';
 import { delayedJobs } from '@leyyo/delayed';
-import { memoryDelayedStore } from '@leyyo/delayed/testing';
 import { entityContext } from '@leyyo/entity';
 import { MemoryRecordStore } from '@leyyo/record/testing';
-import { delayedDelayer, entityBlueprintStore } from '@leyyo/flow-entity';
+import { delayedDelayer, FlowBlueprintEntity } from '@leyyo/flow-entity';
 import { flowConnectors, flowEngine } from '@leyyo/flow-engine';
-import { recordsRunStore } from '@leyyo/flow-records';
+import { FlowRunRecords } from '@leyyo/flow-records';
 import type { BlueprintJson, EdgeJson, NodeJson } from '@leyyo/flow-types';
 import { testTool } from '@leyyo/core/testing';
 
@@ -48,7 +47,6 @@ const awaitPayment: BlueprintJson = {
     edge('paid', 'timeout', 'remind'),
   ],
 };
-const runs = recordsRunStore();
 
 beforeAll(async () => {
   // The table prefix of the run records is read from the config; outside a lifecycle the tests load it.
@@ -60,10 +58,10 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  delayedJobs.use(memoryDelayedStore());
+  delayedJobs.attachMemory();
+  FlowRunRecords.create().configure({ store: 'main' }).attach();
+  FlowBlueprintEntity.create().configure({ store: 'main' }).attach();
   flowEngine.use({
-    runs,
-    blueprints: entityBlueprintStore(),
     delayer: delayedDelayer('leyyo.flow.engine', (id, at) => flowEngine.wake(id, new Date(at))),
   });
   flowConnectors.attach({
@@ -93,7 +91,7 @@ describe('runs woken by delayed jobs', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     assert.deepEqual(
-      [(await runs.find(run.id))?.status, visited],
+      [(await flowEngine.find(run.id))?.status, visited],
       ['completed', ['placed', 'remind']],
     );
   });

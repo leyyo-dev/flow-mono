@@ -2,7 +2,8 @@ import { DeveloperError } from '@leyyo/core';
 import { conditions } from './conditions.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { FQN } from './namespace.ts';
-import type { ConnectorContext, ConnectorResult, TableStore } from './types.ts';
+import { flowTableStores } from './flow-stores.ts';
+import type { ConnectorContext, ConnectorResult } from './types.ts';
 
 /** The input of a Lookup: the key, its table (in the node or by name), and a default. */
 interface LookupInput {
@@ -47,17 +48,6 @@ const POLICIES = ['first', 'unique', 'all'];
  * table lives in the node or is kept by name (`velo.tax.Rates@2`) in the table store.
  */
 class TableNodes {
-  private _tables: TableStore = { find: () => Promise.resolve(undefined) };
-
-  /** Where the named tables are kept; none until the application attaches one. */
-  use(store: TableStore | undefined): void {
-    this._tables = store ?? this._tables;
-  }
-
-  $testReset(): void {
-    this._tables = { find: () => Promise.resolve(undefined) };
-  }
-
   attach(): void {
     flowConnectors.attach({
       fqn: FQN.of('Lookup'),
@@ -134,7 +124,7 @@ class TableNodes {
       }
       return table;
     }
-    const found = await this._tables.find(table);
+    const found = await flowTableStores.get().find(table);
     if (found === undefined) {
       throw new DeveloperError('leyyo.flow.engine.unknown-table', `No table is kept as ${table}`, {
         table,
@@ -179,5 +169,5 @@ class TableNodes {
  * The table nodes.
  * @internal
  */
-export const tableNodes = new TableNodes();
+const tableNodes = new TableNodes();
 tableNodes.attach();

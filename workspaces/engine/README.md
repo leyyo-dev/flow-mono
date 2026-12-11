@@ -99,10 +99,14 @@ gets the secrets it names from the attached reader.
 
 ```ts
 import { flowEngine } from '@leyyo/flow-engine';
+import { FlowBlueprintEntity } from '@leyyo/flow-entity';
+import { FlowRunRecords } from '@leyyo/flow-records';
 
+// The stores, by name, one registry per kind; the engine runs on `main` of each.
+FlowRunRecords.create().configure({ store: 'main' }).attach(); // flowRunStores
+FlowBlueprintEntity.create().configure({ store: 'main' }).attach(); // flowBlueprintStores
+// The parts that are not stores, each left out keeps the one it had.
 flowEngine.use({
-  runs, // a RunStore; runs in memory when left out
-  blueprints, // a BlueprintStore; in memory when left out
   delayer, // a FlowDelayer of @leyyo/flow; timers of this process when left out
   secrets: (key) => config.secret(key), // `$config` values, never kept in a run
   isolation, // a FlowIsolation: the tenant kept in a run; entityRunIsolation of @leyyo/flow-entity
@@ -119,6 +123,34 @@ await flowEngine.wake(run.id); // what the delayer calls at a wait's time
 await flowEngine.recover(); // takes over running runs whose process died
 await flowEngine.drive(runId); // what a queue's worker calls
 ```
+
+### The stores
+
+The engine keeps four kinds of state, each in a registry of stores by name (`docs/stores.md` of
+leyyo/common-mono): `flowRunStores` (`RunStore`), `flowBlueprintStores` (`BlueprintStore`),
+`flowTaskStores` (`TaskStore`, the human tasks) and `flowTableStores` (`TableStore`, the named
+tables). Each has `attach(name, store)`, `attachMemory(name?, { memory: { reason } })`,
+`get(name?)` and `find(name?)`, with `main` by default; the engine, the tasks and the table nodes
+read `main`. The setups of the backends attach them:
+
+| Kind       | Setup                                                                               |
+| ---------- | ----------------------------------------------------------------------------------- |
+| runs       | `FlowRunRecords.create().configure({ store }).attach()` (`@leyyo/flow-records`)     |
+| blueprints | `FlowBlueprintEntity.create().configure({ store }).attach()` (`@leyyo/flow-entity`) |
+| tasks      | `FlowTaskEntity.create().configure({ store }).attach()` (`@leyyo/flow-entity`)      |
+| tables     | `FlowTableEntity.create().configure({ store }).attach()` (`@leyyo/flow-entity`)     |
+
+- Without an attached `main`, the first call that needs it makes a memory one: a developer warning
+  in `development` and `test`, refused elsewhere (`leyyo.flow.engine.memory-refused`) unless a
+  reason is given, `attachMemory('main', { memory: { reason } })` or
+  `FLOW_RUNS_MEMORY_REASON`, `FLOW_BLUEPRINTS_MEMORY_REASON`, `FLOW_TASKS_MEMORY_REASON`,
+  `FLOW_TABLES_MEMORY_REASON`. `FlowEngineHost` checks the memory stores attached before the start
+  and opens the run store `main`; `recover` makes no store and answers `0` without one.
+- A taken name is `leyyo.flow.engine.name-taken`, another name never attached
+  `leyyo.flow.engine.unknown-store`, a name that is not kebab-case `leyyo.flow.engine.invalid-name`.
+- `flowTableStores.attachMemory()` answers a `MemoryTableStore`, which `save(ref, table)` fills.
+- `flowEngine.use({ delayer, queue, secrets, isolation })` attaches the parts that are not stores;
+  `flowTasks.useDelayer` and `flowTasks.useCalendar` those of the tasks.
 
 - `flowEngine.check(blueprint)` refuses a blueprint with a node id given twice, an unknown connector,
   an edge from an unknown port or to an unknown node, a trigger with an entering edge, or no node to
@@ -311,7 +343,7 @@ await flowExports.import(manifest); // keeps the flows; `import-refused` with th
   ] },
 } }
 
-flowEngine.use({ tables: { find: (ref) => rates.find(ref) } }); // table: 'velo.tax.Rates@2'
+await flowTableStores.attachMemory().save('velo.tax.Rates@2', rates); // or FlowTableEntity
 ```
 
 - Hit policies: `first` answers the row's `then`; `all` answers `{ results }`; `unique` fails the
@@ -356,8 +388,8 @@ await flowTasks.cancel(taskId); // the run goes on by `cancelled`
 - The buttons are the node's own ports (at least two; a task with one is a notification, a
   connector). Every task also has `timeout`, `cancelled` and `error`.
 - The port of a button gets `{ user, at, button, data, answers }`.
-- A task is one record of a `TaskStore` (`flowTasks.use(store)`; `memoryTaskStore()` by default,
-  `entityTaskStore()` of `@leyyo/flow-entity`); its id is the step key of its node's visit.
+- A task is one record of the task store `main` (`flowTaskStores`; in memory when none is
+  attached, `FlowTaskEntity` of `@leyyo/flow-entity`); its id is the step key of its node's visit.
 - A deadline that passes expires the task; a run that fails or is cancelled cancels it.
 - `remindMs` reminds the people of a task every so often until its deadline
   (`flowTasks.onRemind(task => mail(task))`); `flowTasks.snooze(id, actor, delayMs)` moves the next

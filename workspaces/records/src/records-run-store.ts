@@ -11,7 +11,7 @@ import { RunChangedError, type FlowRun, type RunStatus, type RunStore } from '@l
 /** The namespace of the collections: the tables are `{prefix}flow_runs` and `_run_signals`. */
 export const FLOW_RECORDS_NAMESPACE = 'flow';
 
-/** Options of `recordsRunStore`. */
+/** Options of the records run store (`FlowRunRecords.configure`). */
 export interface RecordsRunStoreOptions {
   /** The record store the records live in, by name; `main` when left out. */
   readonly store?: string;
@@ -300,8 +300,9 @@ class RecordsRunStoreImpl implements RecordsRunStore {
 }
 
 /**
- * A new store of the engine's runs on the system records of a record store:
- * `flowEngine.use({ runs: recordsRunStore({ store: 'main' }) })`.
+ * A new store of the engine's runs on the system records of a record store; `FlowRunRecords`
+ * attaches it.
+ * @internal
  * @throws {DeveloperError} `leyyo.record.invalid-name` for a configured table prefix that
  * makes a name too long (at the first use).
  */

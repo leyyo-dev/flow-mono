@@ -5,10 +5,11 @@ import { testTool } from '@leyyo/core/testing';
 import {
   flowConnectors,
   flowEngine,
-  memoryRunStore,
+  flowRunStores,
   RunTakeOverLimitError,
   StepTimeoutError,
   type ConnectorResult,
+  type RunStore,
 } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
 
@@ -16,7 +17,7 @@ import type { BlueprintJson } from '@leyyo/flow-types';
 // sometimes takes minutes, and sometimes never answers.
 const FQN = defineNamespace('velo.warehouse');
 const visited: string[] = [];
-let runs = memoryRunStore();
+let runs: RunStore;
 
 const flow = (connector: string): BlueprintJson => ({
   fqn: 'velo.warehouse.PrintLabel',
@@ -40,8 +41,7 @@ const die = async (runId: string): Promise<void> => {
 };
 
 beforeEach(() => {
-  runs = memoryRunStore();
-  flowEngine.use({ runs });
+  runs = flowRunStores.attachMemory();
   flowConnectors.attach({
     fqn: FQN.of('Note'),
     version: 1,

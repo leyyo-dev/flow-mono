@@ -79,12 +79,18 @@ class MemoryBlueprintStore implements BlueprintStore {
   }
 }
 
-/** A new store of runs in memory; its runs are lost on restart. */
+/**
+ * A new store of runs in memory (`flowRunStores.attachMemory()`); its runs are lost on restart.
+ * @internal
+ */
 export function memoryRunStore(): RunStore {
   return new MemoryRunStore();
 }
 
-/** A new store of blueprints in memory; its blueprints are lost on restart. */
+/**
+ * A new store of blueprints in memory (`flowBlueprintStores.attachMemory()`).
+ * @internal
+ */
 export function memoryBlueprintStore(): BlueprintStore {
   return new MemoryBlueprintStore();
 }

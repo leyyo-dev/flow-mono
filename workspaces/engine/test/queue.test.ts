@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { defineNamespace } from '@leyyo/core';
-import { flowConnectors, flowEngine, memoryRunStore } from '@leyyo/flow-engine';
+import { flowConnectors, flowEngine, flowRunStores, type RunStore } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
 
 // The shop's flows run on whichever pod takes their job from the queue.
 const FQN = defineNamespace('velo.shop');
 const visited: string[] = [];
 const pushed: string[] = [];
-let runs = memoryRunStore();
+let runs: RunStore;
 
 const blueprint: BlueprintJson = {
   fqn: 'velo.shop.Queued',
@@ -21,9 +21,8 @@ const blueprint: BlueprintJson = {
 };
 
 beforeEach(() => {
-  runs = memoryRunStore();
+  runs = flowRunStores.attachMemory();
   flowEngine.use({
-    runs,
     queue: {
       push: (target) => {
         pushed.push(target);

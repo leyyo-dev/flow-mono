@@ -7,7 +7,7 @@ import {
   flowConnectors,
   flowEngine,
   flowExports,
-  memoryRunStore,
+  flowRunStores,
   RunCancelledError,
   type RunStore,
   type FlowRun,
@@ -186,7 +186,7 @@ describe('flows that call flows', () => {
 
   test('[flow-t259] a call whose callee run id is taken starts no second callee', async () => {
     // An earlier try of the step started the callee: its run is there under the step key.
-    const runs = memoryRunStore();
+    const runs = flowRunStores.attachMemory('raw');
     const insert = async (run: FlowRun): Promise<void> => {
       await runs.insert(run);
       if (run.flow.startsWith('velo.shop.Order')) {
@@ -197,7 +197,7 @@ describe('flows that call flows', () => {
       get: (target, key: keyof RunStore) =>
         key === 'insert' ? insert : (target[key] as (...args: unknown[]) => unknown).bind(target),
     });
-    flowEngine.use({ runs: store });
+    flowRunStores.attach('main', store);
     const run = await flowEngine.start(order({}), { input: { amount: 9 } });
     const callee = await calleeOf(run);
     assert.deepEqual(

@@ -6,7 +6,7 @@ import {
   FlowEngineHost,
   flowConnectors,
   flowEngine,
-  memoryRunStore,
+  flowRunStores,
   RunChangedError,
   type FlowRun,
 } from '@leyyo/flow-engine';
@@ -238,8 +238,7 @@ describe('limits and the store', () => {
   });
 
   test('[flow-t90] the run store refuses a write of an old revision', async () => {
-    const store = memoryRunStore();
-    flowEngine.use({ runs: store });
+    const store = flowRunStores.attachMemory();
     const run = await start('aiko@mail.example');
     const error = await testTool.rejectionOf(store.update({ ...run, revision: 1 }));
     assert.ok(error instanceof RunChangedError);
@@ -251,8 +250,9 @@ describe('opening the run store', () => {
   test('[flow-t255] the engine opens its run store once at the ready stage; a failed opening is tried again, another store is opened again', async () => {
     let opened = 0;
     let shouldFail = true;
+    const memory = flowRunStores.attachMemory('raw');
     const runs = {
-      ...memoryRunStore(),
+      ...memory,
       open: (): Promise<void> => {
         opened++;
         return shouldFail
@@ -261,18 +261,20 @@ describe('opening the run store', () => {
       },
     };
     const start = (): Promise<void> => testTool.lifecycle([FlowEngineHost] as never[]).start();
-    flowEngine.use({ runs });
+    flowRunStores.attach('main', runs);
     assert.equal(await testTool.rejectionCodeOf(start()), 'leyyo.record.missing-collection');
     assert.equal(opened, 1);
     shouldFail = false;
     await start();
     await start();
     assert.equal(opened, 2);
-    flowEngine.use({ runs: { ...runs } });
+    flowRunStores.$testReset();
+    flowRunStores.attach('main', { ...runs });
     await start();
     assert.equal(opened, 3);
     // A store without open needs nothing.
-    flowEngine.use({ runs: memoryRunStore() });
+    flowRunStores.$testReset();
+    flowRunStores.attachMemory();
     await start();
   });
 });

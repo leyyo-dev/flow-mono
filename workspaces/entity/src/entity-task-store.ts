@@ -198,7 +198,10 @@ class EntityTaskStore implements TaskStore {
   }
 }
 
-/** The human tasks on entities: `flowTasks.use(entityTaskStore())`. */
+/**
+ * The human tasks on entities; `FlowTaskEntity` attaches them.
+ * @internal
+ */
 export function entityTaskStore(storage: EntityTaskStorage = {}): TaskStore {
   return new EntityTaskStore(storage);
 }

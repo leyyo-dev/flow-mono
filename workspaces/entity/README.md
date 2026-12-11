@@ -86,7 +86,7 @@ gets a delayed job when a record enters it, one per record (a new state replaces
 tied to the record with `recordTies` of `@leyyo/delayed-entity`: when the record left the state,
 was written over, trashed or removed, the job is skipped (`record-moved-on`, ...) and nothing
 changes. Otherwise it makes the timeout's move or runs its action, and sends its `trigger` topic
-with the save. The application attaches a store of `@leyyo/delayed` (`delayedJobs.use(...)`); every
+with the save. The application attaches a store of `@leyyo/delayed` (`DelayedRecords` of `@leyyo/delayed-records`); every
 process that runs delayed jobs binds the machines.
 
 The job of an isolated record carries the record's isolation values (in its data, its tie and its
@@ -110,13 +110,15 @@ this process did not bind), `unknown-delayer` (a wake job of a delayer this proc
 ## The blueprints of the engine on entities, its runs on records
 
 ```ts
-import { delayedDelayer, entityBlueprintStore, entityRunIsolation } from '@leyyo/flow-entity';
+import { delayedDelayer, entityRunIsolation, FlowBlueprintEntity } from '@leyyo/flow-entity';
 import { flowEngine } from '@leyyo/flow-engine';
-import { recordsRunStore } from '@leyyo/flow-records';
+import { FlowRunRecords } from '@leyyo/flow-records';
 
+// System records: leyyo_flow_runs, leyyo_flow_run_signals.
+FlowRunRecords.create().configure({ store: 'main' }).attach();
+// Collection flow_blueprints; `blueprints` in configure to change it.
+FlowBlueprintEntity.create().configure({ store: 'main' }).attach();
 flowEngine.use({
-  runs: recordsRunStore(), // system records: leyyo_flow_runs, leyyo_flow_run_signals
-  blueprints: entityBlueprintStore(), // collection flow_blueprints; { store, blueprints } to change
   delayer: delayedDelayer('leyyo.flow.engine', (id, at) => flowEngine.wake(id, new Date(at))),
   isolation: entityRunIsolation, // a run keeps the tenant of its start; its steps run in it
 });
@@ -126,6 +128,11 @@ flowEngine.use({
   `FlowRunRecord` are gone from this package, and the README of `@leyyo/flow-records` says how the
   runs of `flow_runs` move (a one-time copy; the old collection is never dropped by a package;
   flow-t262).
+- Each setup (`FlowBlueprintEntity`, `FlowTableEntity`, `FlowTaskEntity`) is
+  `create(name = 'main')`, `configure(storage)` once (`leyyo.flow.entity.configured` the second
+  time) and `attach()`, which hands the store to the registry of its kind in `@leyyo/flow-engine`
+  (`flowBlueprintStores`, `flowTableStores`, `flowTaskStores`) and answers it; `attach()` without
+  `configure` is `leyyo.flow.entity.not-configured`.
 - A blueprint is kept by its reference (`fqn@version`) as it was saved first; one the engine
   saves itself is `published`.
 - `entityRunIsolation` keeps the isolation values of the call that starts a run (one per isolation
@@ -139,12 +146,12 @@ flowEngine.use({
 ## Named tables on entities
 
 ```ts
-import { entityTableStore } from '@leyyo/flow-entity';
-import { flowEngine } from '@leyyo/flow-engine';
+import { FlowTableEntity } from '@leyyo/flow-entity';
 
-const tables = entityTableStore(); // collection flow_tables; { store, tables } to change
+// Collection flow_tables; `tables` in configure to change it.
+const tables = FlowTableEntity.create().configure({ store: 'main' }).attach();
 await tables.save('velo.tax.Rates@2', { TR: 0.2, NL: 0.21 });
-flowEngine.use({ tables }); // Lookup and DecisionTable read `table: 'velo.tax.Rates@2'`
+// Lookup and DecisionTable read `table: 'velo.tax.Rates@2'` from the table store `main`.
 ```
 
 - A table is one record (`FlowTableRecord`) by its name with its version; `save` of a kept version
@@ -155,10 +162,10 @@ flowEngine.use({ tables }); // Lookup and DecisionTable read `table: 'velo.tax.R
 ## Human tasks on entities
 
 ```ts
-import { entityTaskStore } from '@leyyo/flow-entity';
-import { flowTasks } from '@leyyo/flow-engine';
+import { FlowTaskEntity } from '@leyyo/flow-entity';
 
-flowTasks.use(entityTaskStore()); // collection flow_tasks; { store, tasks } to change
+// Collection flow_tasks; `tasks` in configure to change it. flowTasks runs on it.
+FlowTaskEntity.create().configure({ store: 'main' }).attach();
 ```
 
 A task is one record (`FlowTaskRecord`) with the filterable `status`, `users`, `roles` and
@@ -174,7 +181,7 @@ application without tenants, the system) lists and finds them all.
 ```ts
 import { flowBlueprints } from '@leyyo/flow-entity';
 
-flowBlueprints.configure({ blueprints: 'flow_blueprints' }); // optional, like entityBlueprintStore
+// Kept where the blueprint store `main` of FlowBlueprintEntity keeps them, else in flow_blueprints.
 await flowBlueprints.saveDraft(blueprint); // again and again while it is a draft
 await flowBlueprints.publish('velo.shop.OnOrder@2'); // checked; its triggers listen
 await flowBlueprints.archive('velo.shop.OnOrder@1'); // its triggers stop; its runs go on

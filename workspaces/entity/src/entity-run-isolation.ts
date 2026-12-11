@@ -6,7 +6,7 @@ import type { FlowIsolation } from '@leyyo/flow-engine';
  * The isolation of the engine's runs from `entityContext` of `@leyyo/entity`: a run keeps the
  * isolation values of the call that starts it, and its steps run in them
  * (`entityContext.runIn`), so a run that goes on in a job, a wake or another pod never writes as
- * no tenant or as another one. The human tasks of `entityTaskStore` keep the same values.
+ * no tenant or as another one. The human tasks of `FlowTaskEntity` keep the same values.
  */
 class EntityRunIsolation implements FlowIsolation {
   /**

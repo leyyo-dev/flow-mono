@@ -210,7 +210,7 @@ the delayer, the triggers' lifecycle and the runner come with flow-35.
 
 The first runner, built on 2026-11-26 (`flowEngine.check`, `start`, `find`, `use`, `configure`):
 
-- A run is one record (`FlowRun`) of an attached `RunStore` (`memoryRunStore()` by default), written
+- A run is one record (`FlowRun`) of the run store `main` (`flowRunStores`, section 4.11), written
   after every step with its revision: the outputs by node id, the queue of nodes to run, the visits
   per node and the step count. Secrets come from the attached reader at every step and are never
   kept.
@@ -299,7 +299,7 @@ The life of a blueprint on entities, built on 2026-11-26 (flow-37): `flowBluepri
 triggers deactivated, its running runs go on, `find` still reads it) with the machine
 `leyyo.flow.entity.BlueprintLife` of `@leyyo/flow-fsm`; an archived version may be published
 again. A draft saved over a published or archived version is `BlueprintPublishedError`. A version
-the engine saves itself (`start` with a blueprint, `entityBlueprintStore().save`) is written as
+the engine saves itself (`start` with a blueprint, `save` of `FlowBlueprintEntity`) is written as
 `published`, since a flow defined in code never has a draft. The engine knows no status:
 archiving stops the triggers, so no run starts by itself, but `flowEngine.start` with the version
 still runs it (found by the site session, 2026-11-26; the application refuses it where it starts
@@ -398,7 +398,7 @@ a signal, and the signal comes from a person.
 Built on 2026-11-26 (flow-39): the node `leyyo.flow.engine.Task@1` (its buttons are the node's
 own ports, at least two, none named `default`, `error`, `timeout` or `cancelled`; refused by
 `flowEngine.check` otherwise), `flowTasks` (`inbox`, `claim`, `release`, `delegate`, `complete`,
-`cancel`) and the task stores (`memoryTaskStore`, `entityTaskStore` of `@leyyo/flow-entity`, whose
+`cancel`) and the task stores (memory, `FlowTaskEntity` of `@leyyo/flow-entity`, whose
 inbox is three queries of the open records: by user, role and group). A task's id is the step key
 of its node's visit, so a step tried again opens it once. The run waits for the signal
 `leyyo.flow.task` with the task id; `complete` ends the wait by the button's port, which the
@@ -512,9 +512,9 @@ Built on 2026-11-26 (flow-42): the transform nodes `Lookup` (a key to `{ value }
 with the operators of `pag` or `-` for any value, `then` outputs; the hit policies `first`,
 `unique`, which fails the run as `leyyo.flow.engine.ambiguous-table` when two rows hold, and
 `all`, which answers `{ results }`; the port `no-match`). A table lives in the node or is named
-(`velo.tax.Rates@2`) and read from the `TableStore` the application attaches
-(`flowEngine.use({ tables })`). `flowEngine.check` refuses a table without columns, an unknown hit
-policy, a row on a missing column or an unknown operator. `entityTableStore()` of `@leyyo/flow-entity`
+(`velo.tax.Rates@2`) and read from the table store `main` the application attaches
+(`flowTableStores`, section 4.11). `flowEngine.check` refuses a table without columns, an unknown hit
+policy, a row on a missing column or an unknown operator. `FlowTableEntity` of `@leyyo/flow-entity`
 keeps the named tables on entities (flow-42, 2026-11-26): `save(ref, table)` with the version in
 the name, a kept version never changing (`leyyo.flow.entity.changed-table`).
 
@@ -619,7 +619,7 @@ to a role was open to the same role of every tenant.
   the process, read in the call; `runIn` of `entityContext`).
 - Only the isolation values are kept, never the caller's identity or permissions: a run going on
   later never acts as that user.
-- `entityTaskStore` keeps the run's isolation with each task (`isolation`, and `isolationKey`, the
+- The task store of `FlowTaskEntity` keeps the run's isolation with each task (`isolation`, and `isolationKey`, the
   names sorted, `name=value` joined with `;`). The inbox lists only the tasks of the caller's
   isolation and `find` answers no task of another one, so `flowTasks.complete` of another tenant is
   `TaskNotFoundError`. A call without isolation values (an application without tenants, the system,
@@ -640,7 +640,7 @@ to a role was open to the same role of every tenant.
 
 `@leyyo/flow-records` (2.0.0, experimental) keeps the engine's runs on the system records of
 `@leyyo/record`, as `@leyyo/scheduler-records`, `@leyyo/webhook-records` and
-`@leyyo/delayed-records` keep theirs: `recordsRunStore({ store })`, on every record store, without
+`@leyyo/delayed-records` keep theirs: `FlowRunRecords` (section 4.11), on every record store, without
 the meanings of an entity (no cache, events, outbox, history, trash, isolation). It replaces
 `entityRunStore` and `FlowRunRecord` of `@leyyo/flow-entity`, removed the same day. Its README has
 the mapping of every `RunStore` method.
@@ -650,7 +650,7 @@ the mapping of every `RunStore` method.
   entity of `@leyyo/flow-saga`. Only the engine's runs moved. They are system records: written by
   the engine alone, once per step, read by id, by a signal and by the recovery, never shown or
   edited as records. The blueprints (drafted, published and archived by people, `flowBlueprints`),
-  the human tasks (an inbox per person with pages and rights, `entityTaskStore`) and the named
+  the human tasks (an inbox per person with pages and rights, `FlowTaskEntity`) and the named
   tables (edited by people) are data of the application and stay entities; their collections keep
   their names (`flow_blueprints`, `flow_tasks`, `flow_tables`).
 - **The saga runs stay entities.** Their last write carries the end event to the outbox in the
@@ -705,6 +705,39 @@ Tests: the shared suite of a run store (flow-t243 to flow-t247) on the engine's 
 on the records on the memory record store, PostgreSQL, MySQL, MongoDB and Couchbase, with the
 schema race (flow-t250); flow-t248, flow-t249 and the engine on the records (flow-t251) on memory;
 flow-t116, flow-t236, flow-t237 and flow-t239 of `@leyyo/flow-entity` run on the records store.
+
+### 4.11 The stores by name (flow-269, 2026-12-11)
+
+The engine attaches its stores as every leyyo area does (`docs/stores.md` of leyyo/common-mono).
+The user decided on 2026-12-11: one registry per kind of store.
+
+- **Four registries.** `flowRunStores`, `flowBlueprintStores`, `flowTaskStores` and
+  `flowTableStores` of `@leyyo/flow-engine`, each `FlowStoreRegistry`: `attach(name, store)`,
+  `attachMemory(name?, { memory: { reason } })`, `get(name?)`, `find(name?)`, `main` by default.
+  The engine, `flowTasks`, the `Task` node and the table nodes read `main`. Not `flowTasks.attach`:
+  `flowTasks.find(id)` answers a task, so the registry of the tasks is its own object, and the
+  runs and blueprints, both of `flowEngine`, need one each anyway.
+- **Setups.** `FlowRunRecords` of `@leyyo/flow-records`, `FlowBlueprintEntity`, `FlowTaskEntity`
+  and `FlowTableEntity` of `@leyyo/flow-entity`: `create(name = 'main')`, `configure(options)`
+  once, `attach()`. The factories (`recordsRunStore`, `entityBlueprintStore`, `entityTaskStore`,
+  `entityTableStore`, `memoryRunStore`, `memoryBlueprintStore`, `memoryTaskStore`) left the
+  exports, and `flowEngine.use({ runs, blueprints, tables })`, `flowTasks.use(store)` and
+  `flowBlueprints.configure(storage)` went in the same change (no deprecation before npm).
+  `flowBlueprints` keeps its versions where the blueprint store `main` of `FlowBlueprintEntity`
+  keeps them.
+- **Memory.** Without an attached `main`, the first call that needs it makes a memory one: a
+  developer warning in `development` and `test`, `leyyo.flow.engine.memory-refused` elsewhere
+  without a reason (`FLOW_RUNS_MEMORY_REASON`, `FLOW_BLUEPRINTS_MEMORY_REASON`,
+  `FLOW_TASKS_MEMORY_REASON`, `FLOW_TABLES_MEMORY_REASON`). `FlowEngineHost` checks the memory
+  stores attached before the start and opens the run store `main` when one is attached;
+  `recover` makes no store, so a service that imports the engine and runs no flow never meets the
+  refusal. The memory table store (`MemoryTableStore`) is filled with `save(ref, table)`; before,
+  no table store meant no named table at all.
+- **What `use` keeps.** `flowEngine.use({ delayer, queue, secrets, isolation })`: the parts that
+  are not stores. They are one of each per process, have no name, no backend setup and no state of
+  their own, so a registry would add names nobody chooses; one call of the parts the engine runs
+  with is the smallest API that stays clear. `flowTasks.useDelayer` and `useCalendar` stay too.
+- **Not here.** The saga's `RunStore` and `sagas.configure(...)` wait for flow-270.
 
 ## 5. Sagas (`@leyyo/flow-saga`)
 

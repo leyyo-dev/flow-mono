@@ -47,15 +47,18 @@ npm install @leyyo/flow-engine @leyyo/flow-records @leyyo/record
 
 ```ts
 import { flowEngine } from '@leyyo/flow-engine';
-import { entityBlueprintStore, entityRunIsolation } from '@leyyo/flow-entity';
-import { recordsRunStore } from '@leyyo/flow-records';
+import { entityRunIsolation, FlowBlueprintEntity } from '@leyyo/flow-entity';
+import { FlowRunRecords } from '@leyyo/flow-records';
 
-flowEngine.use({
-  runs: recordsRunStore({ store: 'main' }), // the record store, by name
-  blueprints: entityBlueprintStore(), // blueprints stay entities: people draft and publish them
-  isolation: entityRunIsolation, // a run keeps the tenant of its start; its steps run in it
-});
+FlowRunRecords.create().configure({ store: 'main' }).attach(); // the record store, by name
+FlowBlueprintEntity.create().configure({ store: 'main' }).attach(); // blueprints stay entities
+flowEngine.use({ isolation: entityRunIsolation }); // a run keeps the tenant of its start
 ```
+
+- `FlowRunRecords.create(name = 'main')` names the run store; `configure({ store,
+shouldCreateCollections })` once (a second call is `leyyo.flow.records.configured`); `attach()`
+  hands it to `flowRunStores` of `@leyyo/flow-engine` and answers it (`RecordsRunStore`), and
+  without `configure` it is `leyyo.flow.records.not-configured`. The engine runs on `main`.
 
 `FlowEngineHost` of `@leyyo/flow-engine` opens the store when the application gets ready, before
 the recovery and the triggers: in development and test it makes the collections, then it checks
@@ -119,7 +122,7 @@ The two collections and their indexes are the schema step `records.flow.{store}`
   start with the developer error `leyyo.record.missing-collection` until the step has run,
   instead of failing at the first run (flow-t256). The engine opens its run store at the start:
   `FlowEngineHost` calls `open()` when the application gets ready (flow-t255).
-- `recordsRunStore({ shouldCreateCollections: true })` runs `store.applySchema()` (`ensure()` of
+- `configure({ store, shouldCreateCollections: true })` runs `store.applySchema()` (`ensure()` of
   each collection) at every `open`, before the check, in any environment.
 
 Pods that start together may all create them: on PostgreSQL the second `CREATE TABLE IF NOT EXISTS`
@@ -147,9 +150,9 @@ run }` with its revision in `_revision`; the run is its field `run`. Insert each
 
    ```ts
    import { RunChangedError, type FlowRun } from '@leyyo/flow-engine';
-   import { recordsRunStore } from '@leyyo/flow-records';
+   import { FlowRunRecords } from '@leyyo/flow-records';
 
-   const store = recordsRunStore({ store: 'main' });
+   const store = FlowRunRecords.create().configure({ store: 'main' }).attach();
    await store.open();
    // `oldRuns()`: the records of `flow_runs`, read with the driver the service has.
    for (const doc of await oldRuns()) {

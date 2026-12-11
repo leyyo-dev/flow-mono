@@ -96,7 +96,10 @@ class EntityTableStoreImpl implements EntityTableStore {
   }
 }
 
-/** The named tables on entities: `flowEngine.use({ tables: entityTableStore() })`. */
+/**
+ * The named tables on entities; `FlowTableEntity` attaches them.
+ * @internal
+ */
 export function entityTableStore(storage: EntityTableStorage = {}): EntityTableStore {
   return new EntityTableStoreImpl(storage);
 }

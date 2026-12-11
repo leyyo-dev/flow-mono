@@ -5,7 +5,11 @@ import './task-node.ts';
 
 export { blueprintIds, type BlueprintIds } from './blueprint-ids.ts';
 export { ConnectorKindItems, type ConnectorKind } from './connector-kind.ts';
+export { FlowBlueprintsMemoryConfig } from './config/flow-blueprints-memory.config.ts';
 export { FlowEngineConfig } from './config/flow-engine.config.ts';
+export { FlowRunsMemoryConfig } from './config/flow-runs-memory.config.ts';
+export { FlowTablesMemoryConfig } from './config/flow-tables-memory.config.ts';
+export { FlowTasksMemoryConfig } from './config/flow-tasks-memory.config.ts';
 export { FlowCallDepthError } from './errors/flow-call-depth.error.ts';
 export { RunCancelledError } from './errors/run-cancelled.error.ts';
 export { TaskAnsweredError } from './errors/task-answered.error.ts';
@@ -22,7 +26,18 @@ export { flowConnectors } from './flow-connectors.ts';
 export { flowEngine } from './flow-engine.ts';
 export { flowExports, type FlowExports } from './flow-exports.ts';
 export { flowTasks } from './flow-tasks.ts';
-export { memoryTaskStore } from './memory-task-store.ts';
+export {
+  FLOW_STORE_DEFAULT_NAME,
+  type FlowStoreAttachOptions,
+  type FlowStoreRegistry,
+} from './flow-store-registry.ts';
+export {
+  flowBlueprintStores,
+  flowRunStores,
+  flowTableStores,
+  flowTaskStores,
+} from './flow-stores.ts';
+export type { MemoryTableStore } from './memory-table-store.ts';
 export { TaskStatusItems, type TaskStatus } from './task-status.ts';
 export { TaskLogKindItems, type TaskLogKind } from './task-log-kind.ts';
 export { workdayCalendar, type TaskCalendar, type WorkdayOptions } from './task-calendar.ts';
@@ -41,7 +56,6 @@ export type {
 export { flowMetrics, type FlowMetrics } from './flow-metrics.ts';
 export { FlowEngineHost } from './flow-engine-host.ts';
 export { FlowTriggerHost } from './flow-triggers.ts';
-export { memoryBlueprintStore, memoryRunStore } from './memory-run-store.ts';
 export { PortKindItems, type PortKind } from './port-kind.ts';
 export { RunStatusItems, type RunStatus } from './run-status.ts';
 export type { FlowIsolation } from './run-isolation.ts';

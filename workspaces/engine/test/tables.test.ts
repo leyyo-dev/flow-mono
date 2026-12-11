@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { defineNamespace, getFqn, DeveloperError } from '@leyyo/core';
-import { flowConnectors, flowEngine } from '@leyyo/flow-engine';
+import { flowConnectors, flowEngine, flowTableStores } from '@leyyo/flow-engine';
 import type { BlueprintJson, EdgeJson, NodeJson } from '@leyyo/flow-types';
 
 // The shop prices an order: the tax rate of the country, then the discount of the customer.
@@ -95,11 +95,7 @@ describe('tables', () => {
     await flowEngine.start(pricing(discounts('first'), { default: 0.19 }), {
       input: { country: 'DE', tier: 'vip' },
     });
-    flowEngine.use({
-      tables: {
-        find: (ref) => Promise.resolve(ref === 'velo.tax.Rates@2' ? { DE: 0.19 } : undefined),
-      },
-    });
+    await flowTableStores.attachMemory().save('velo.tax.Rates@2', { DE: 0.19 });
     await flowEngine.start(pricing(discounts('first'), { table: 'velo.tax.Rates@2' }), {
       input: { country: 'DE', tier: 'vip' },
     });

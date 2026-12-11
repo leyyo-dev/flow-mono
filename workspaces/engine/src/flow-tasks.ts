@@ -8,7 +8,6 @@ import { TaskNotAssignedError } from './errors/task-not-assigned.error.ts';
 import { TaskNotFoundError } from './errors/task-not-found.error.ts';
 import { TaskRequesterError } from './errors/task-requester.error.ts';
 import { jsonSchemas } from './json-schemas.ts';
-import { memoryTaskStore } from './memory-task-store.ts';
 import { taskBook } from './task-book.ts';
 import { taskRights } from './task-rights.ts';
 import { taskTimers } from './task-timers.ts';
@@ -21,7 +20,6 @@ import type {
   TaskAnswer,
   TaskLogEntry,
   TaskPage,
-  TaskStore,
 } from './task-types.ts';
 import { waitEnds } from './wait-ends.ts';
 
@@ -43,10 +41,6 @@ class FlowTasksImpl implements FlowTasks {
         await this._close(wait.signal.key, end === 'time' ? 'expired' : 'cancelled');
       }
     });
-  }
-
-  use(store: TaskStore): void {
-    taskBook.store = store;
   }
 
   find(id: string): Promise<FlowTask | undefined> {
@@ -196,7 +190,6 @@ class FlowTasksImpl implements FlowTasks {
   }
 
   $testReset(): void {
-    taskBook.store = memoryTaskStore();
     taskTimers.$testReset();
     taskLog.$testReset();
   }

@@ -3,7 +3,6 @@ import type { FlowDelayer, FlowQueue } from '@leyyo/flow';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import type { RunStatus } from './run-status.ts';
 import type { SimulateOptions, Simulation, SimulationScenario } from './simulation-types.ts';
-import type { TableStore } from './types.ts';
 
 /** The error that ended a run or that an `error` edge carries: its class by FQN, its message. */
 export interface RunError {
@@ -195,10 +194,12 @@ export interface FlowEngineOptions {
   readonly handOffMs?: number;
 }
 
-/** The parts the application attaches; each left out keeps the one in memory. */
+/**
+ * The parts of the engine that are not stores, attached with `flowEngine.use`; each left out keeps
+ * the one it had. The stores are attached by name, one registry per kind: `flowRunStores`,
+ * `flowBlueprintStores`, `flowTaskStores` and `flowTableStores`.
+ */
 export interface FlowEngineParts {
-  readonly runs?: RunStore;
-  readonly blueprints?: BlueprintStore;
   /** Wakes waiting runs at their time (`schedule(runId, at)`); timers of this process by default. */
   readonly delayer?: FlowDelayer;
   /**
@@ -206,8 +207,6 @@ export interface FlowEngineParts {
    * without one, the process that starts, signals, wakes or recovers a run drives it.
    */
   readonly queue?: FlowQueue;
-  /** The named tables of `Lookup` and `DecisionTable`; none by default. */
-  readonly tables?: TableStore;
   /** Reads a `$config` value; a connector gets only the keys it names. Never kept in a run. */
   readonly secrets?: (key: string) => string | undefined;
   /**
@@ -221,7 +220,10 @@ export interface FlowEngineParts {
 
 /** Runs flows. */
 export interface FlowEngine {
-  /** Attaches the stores, the delayer and the reader of secrets. */
+  /**
+   * Attaches the parts that are not stores: the delayer, the queue, the reader of secrets and the
+   * isolation. The stores go through `flowRunStores` and its siblings.
+   */
   use(parts: FlowEngineParts): void;
   configure(options: FlowEngineOptions): void;
   /**
@@ -307,6 +309,6 @@ export interface FlowEngine {
    * another tenant or one without any; a call without them (a job, the system) finds any run.
    */
   find(id: string): Promise<FlowRun | undefined>;
-  /** Forgets the parts and the settings; only for tests. */
+  /** Forgets the parts, the attached stores of every kind and the settings; only for tests. */
   $testReset(): void;
 }

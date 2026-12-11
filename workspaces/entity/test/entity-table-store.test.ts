@@ -1,15 +1,15 @@
-import { afterEach, beforeAll, describe, test } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import type { DeveloperError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { entityContext } from '@leyyo/entity';
 import { MemoryRecordStore } from '@leyyo/record/testing';
-import { entityTableStore } from '@leyyo/flow-entity';
+import { FlowTableEntity, type EntityTableStore } from '@leyyo/flow-entity';
 import { flowEngine } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
 
 // Finance keeps the tax rates as a named table; the pricing flow reads them by name.
-const tables = entityTableStore();
+let tables: EntityTableStore;
 const pricing: BlueprintJson = {
   fqn: 'velo.shop.Tax',
   version: 1,
@@ -28,6 +28,10 @@ beforeAll(async () => {
   entityContext.use({ client: () => 'finance', user: () => 'ece' });
 });
 
+beforeEach(() => {
+  tables = FlowTableEntity.create().configure({ store: 'main' }).attach();
+});
+
 afterEach(() => {
   flowEngine.$testReset();
 });
@@ -37,7 +41,6 @@ describe('named tables on entities', () => {
     await tables.save('velo.tax.Rates@2', { TR: 0.2, NL: 0.21 });
     // The same table with its keys in another order is the same table (a jsonb store reorders).
     await tables.save('velo.tax.Rates@2', { NL: 0.21, TR: 0.2 });
-    flowEngine.use({ tables });
     const run = await flowEngine.start(pricing, { input: { country: 'NL' } });
     assert.deepEqual(run.outputs['tax'], { value: 0.21 });
     const changed = await testTool.rejectionOf(tables.save('velo.tax.Rates@2', { TR: 0.18 }));

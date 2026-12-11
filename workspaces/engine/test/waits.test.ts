@@ -10,8 +10,8 @@ import { testTool } from '@leyyo/core/testing';
 import {
   flowConnectors,
   flowEngine,
-  memoryBlueprintStore,
-  memoryRunStore,
+  flowBlueprintStores,
+  flowRunStores,
   type FlowRun,
 } from '@leyyo/flow-engine';
 import type { BlueprintJson, EdgeJson, NodeJson } from '@leyyo/flow-types';
@@ -163,9 +163,8 @@ describe('waits', () => {
 
 describe('recovery and retries', () => {
   test('[flow-t103] recover takes over a running run whose owner died and finishes it', async () => {
-    const runs = memoryRunStore();
-    const blueprints = memoryBlueprintStore();
-    flowEngine.use({ runs, blueprints });
+    const runs = flowRunStores.attachMemory();
+    const blueprints = flowBlueprintStores.attachMemory();
     const blueprint = flow([note('a'), note('b')], [edge('a', 'default', 'b')]);
     await blueprints.save(blueprint);
     const stuck: FlowRun = {

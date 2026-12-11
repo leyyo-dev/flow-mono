@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-engine",
-  "version": "0.1.23",
+  "version": "0.1.24",
   "description": "The flow engine of the Leyyo platform: blueprints of nodes and ports run by a runner with waits, signals, leases and retries, the logic nodes, and the pool of connectors the application attaches, described for editors with schemas from DTOs",
   "keywords": [
     "leyyo",
@@ -57,7 +57,7 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.168",
+    "@leyyo/core": "^2.0.185",
     "@leyyo/doc": "^2.0.9",
     "@leyyo/flow": "^0.1.1",
     "@leyyo/flow-types": "^0.1.3",
@@ -65,7 +65,7 @@
     "ajv": "^8.17.1"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.168",
+    "@leyyo/core": "^2.0.185",
     "@leyyo/doc": "^2.0.9",
     "@leyyo/flow": "^0.1.1",
     "@leyyo/flow-types": "^0.1.3",

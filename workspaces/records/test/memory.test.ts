@@ -8,12 +8,12 @@ import {
   FlowEngineHost,
   flowConnectors,
   flowEngine,
-  memoryRunStore,
+  flowRunStores,
   RunChangedError,
 } from '@leyyo/flow-engine';
-import { recordsRunStore, type RecordsRunStore } from '@leyyo/flow-records';
+import { FlowRunRecords, type RecordsRunStore } from '@leyyo/flow-records';
 import type { BlueprintJson } from '@leyyo/flow-types';
-import { paidWait, runStoreSuite, shopRun } from './run-store-suite.ts';
+import { paidWait, recordsRunStore, runStoreSuite, shopRun } from './run-store-suite.ts';
 import { schemaRaceTest } from './schema-race.ts';
 
 let count = 0;
@@ -27,12 +27,12 @@ async function memoryRecordStore(): Promise<RecordStore> {
 }
 
 /** A records store, its schema made and opened, on a new memory record store. */
-async function memoryStore(): Promise<{
+async function memoryStore(name?: string): Promise<{
   readonly store: RecordsRunStore;
   readonly entity: RecordStore;
 }> {
   const entity = await memoryRecordStore();
-  const store = recordsRunStore({ store: entity.name });
+  const store = recordsRunStore({ store: entity.name }, name);
   await store.applySchema();
   await store.open();
   return { store, entity };
@@ -76,7 +76,10 @@ afterEach(() => {
   visited.length = 0;
 });
 
-runStoreSuite('memory (the engine)', () => Promise.resolve(memoryRunStore()));
+runStoreSuite('memory (the engine)', () => {
+  count++;
+  return Promise.resolve(flowRunStores.attachMemory(`memory-${String(count)}`));
+});
 runStoreSuite('records on memory', async () => (await memoryStore()).store);
 
 schemaRaceTest('memory', async () => {
@@ -86,6 +89,24 @@ schemaRaceTest('memory', async () => {
       recordsRunStore({ store: name, shouldCreateCollections: true }).open(),
     ),
   );
+});
+
+describe('the setup', () => {
+  test('[flow-t280] FlowRunRecords attaches the run store by name; configure is needed once', () => {
+    const store = FlowRunRecords.create().configure({ store: 'orders' }).attach();
+    assert.equal(flowRunStores.get(), store);
+    assert.equal(store.name, 'records:orders');
+    const audit = FlowRunRecords.create('audit').configure({}).attach();
+    assert.equal(flowRunStores.get('audit'), audit);
+    const twice = FlowRunRecords.create('twice').configure({});
+    assert.throws(() => twice.configure({}), { code: 'leyyo.flow.records.configured' });
+    assert.throws(() => FlowRunRecords.create('bare').attach(), {
+      code: 'leyyo.flow.records.not-configured',
+    });
+    assert.throws(() => FlowRunRecords.create().configure({}).attach(), {
+      code: 'leyyo.flow.engine.name-taken',
+    });
+  });
 });
 
 describe('the records run store', () => {
@@ -101,7 +122,7 @@ describe('the records run store', () => {
   test('[flow-t249] keeps two collections in the namespace flow and plans them with their indexes', async () => {
     const { store, entity } = await memoryStore();
     assert.equal(store.name, `records:${entity.name}`);
-    assert.equal(recordsRunStore().name, 'records:main');
+    assert.equal(recordsRunStore({}).name, 'records:main');
     testMatch.same(
       [store.runs.table, store.signals.table],
       ['leyyo_flow_runs', 'leyyo_flow_run_signals'],
@@ -114,8 +135,7 @@ describe('the records run store', () => {
   });
 
   test('[flow-t251] the engine runs on records: a signal finds the waiting run, its signal goes when it ends, a dead driver is taken over', async () => {
-    const { store } = await memoryStore();
-    flowEngine.use({ runs: store });
+    const { store } = await memoryStore('main');
     flowConnectors.attach({
       fqn: FQN.of('Note'),
       version: 1,
@@ -153,8 +173,7 @@ describe('the records run store', () => {
   test('[flow-t256] the start opens the run store: in production a missing collection stops it, in development and test it is made', async () => {
     const entity = MemoryRecordStore.create('flow-strict').strictSchema(true).attach();
     await entity.connect();
-    const store = recordsRunStore({ store: 'flow-strict' });
-    flowEngine.use({ runs: store });
+    const store = recordsRunStore({ store: 'flow-strict' }, 'main');
     try {
       // Staging and production: the collections wait for leyyo run core.schema.
       config.$testSet(SchemaConfig, { onStart: false });
@@ -214,10 +233,9 @@ describe('the records run store', () => {
       cas: '1',
     };
     entity.docs('flow_runs').set('r-old', old);
-    const store = recordsRunStore({ store: 'flow-old' });
+    const store = recordsRunStore({ store: 'flow-old' }, 'main');
     await store.applySchema();
     await store.open();
-    flowEngine.use({ runs: store });
     flowConnectors.attach({
       fqn: FQN.of('Note'),
       version: 1,

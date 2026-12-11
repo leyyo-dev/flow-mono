@@ -3,7 +3,6 @@ import { strict as assert } from 'node:assert';
 import { defineNamespace, Field } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { delayedJobs, type DelayedJobFinished } from '@leyyo/delayed';
-import { memoryDelayedStore } from '@leyyo/delayed/testing';
 import {
   Entity,
   entityContext,
@@ -110,7 +109,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   bikes = entityMachines.bind(bikeMachine, { entity: RentalBike, field: 'state' });
-  delayedJobs.use(memoryDelayedStore());
+  delayedJobs.attachMemory();
   delayedJobs.hook({ finished: (e) => void finished.push(e) });
 });
 

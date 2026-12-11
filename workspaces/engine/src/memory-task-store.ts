@@ -43,7 +43,10 @@ class MemoryTaskStore implements TaskStore {
   }
 }
 
-/** Tasks in memory: `flowTasks.use(memoryTaskStore())`, the default. */
+/**
+ * A new store of tasks in memory (`flowTaskStores.attachMemory()`).
+ * @internal
+ */
 export function memoryTaskStore(): TaskStore {
   return new MemoryTaskStore();
 }
