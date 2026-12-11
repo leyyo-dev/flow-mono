@@ -3,7 +3,7 @@ import { DeveloperError } from '@leyyo/core';
 import { Repo, repositories } from '@leyyo/entity';
 import { SagaRun, type SagaRunRecord } from './saga-run.ts';
 
-/** Where the runs of the sagas are kept: `sagas.configure({ ... })`. */
+/** Where the runs of the sagas are kept: `SagaRunEntity.create().configure({ ... }).attach()`. */
 export interface SagaStorage {
   /** The record store, by name; `main` when missing. */
   readonly store?: string;
@@ -41,10 +41,11 @@ export interface RunStore {
   /** Where the runs are kept, as `configure` set it. */
   readonly storage: SagaStorage;
   /**
-   * Sets where the runs are kept, before the repository is made.
-   * @throws {DeveloperError} `leyyo.flow.saga.late-configure` once the repository exists.
+   * Sets where the runs are kept, before the repository is made (`SagaRunEntity`); once.
+   * @throws {DeveloperError} `leyyo.flow.saga.name-taken` for a second store,
+   * `leyyo.flow.saga.late-attach` once the repository exists.
    */
-  configure(storage: SagaStorage): void;
+  attach(storage: SagaStorage): void;
   /** The repository of the runs, made at its first use. */
   repo(): Repo<SagaRunRecord>;
   /** Forgets the storage. Only for tests. */
@@ -54,23 +55,35 @@ export interface RunStore {
 class RunStoreImpl implements RunStore {
   readonly owner: string = randomUUID();
   private _storage: SagaStorage = {};
+  private _isAttached = false;
 
   get storage(): SagaStorage {
     return this._storage;
   }
 
-  configure(storage: SagaStorage): void {
+  attach(storage: SagaStorage): void {
+    if (this._isAttached) {
+      throw new DeveloperError(
+        'leyyo.flow.saga.name-taken',
+        'The run store main of the sagas is attached already',
+        {
+          hint: 'The sagas keep their runs in one store, main; a second attach would move the runs written so far out of sight.',
+          fix: 'Attach the run store once: SagaRunEntity.create().configure({ store: ... }).attach().',
+        },
+      );
+    }
     if (repositories.find(SagaRun) !== undefined) {
       throw new DeveloperError(
-        'leyyo.flow.saga.late-configure',
-        'sagas.configure is called after the repository of the runs was made',
+        'leyyo.flow.saga.late-attach',
+        'The run store of the sagas is attached after the repository of the runs was made',
         {
-          hint: 'The repository of the runs is made once, at the bootstrap of the application (SagaHost) or at the first start of a saga, with the storage set before.',
-          fix: "Call sagas.configure({ store: 'orders' }) where the application sets up its stores, before it starts.",
+          hint: 'The repository of the runs is made once, at the bootstrap of the application (SagaHost) or at the first start of a saga, with the store attached before.',
+          fix: "Call SagaRunEntity.create().configure({ store: 'orders' }).attach() where the application sets up its stores, before it starts.",
         },
       );
     }
     this._storage = { ...storage };
+    this._isAttached = true;
   }
 
   repo(): Repo<SagaRunRecord> {
@@ -82,6 +95,7 @@ class RunStoreImpl implements RunStore {
 
   $testReset(): void {
     this._storage = {};
+    this._isAttached = false;
   }
 }
 

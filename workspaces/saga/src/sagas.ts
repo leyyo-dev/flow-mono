@@ -35,11 +35,14 @@ export interface Sagas {
   /** The FQNs of the sagas defined, in order. */
   readonly fqns: readonly string[];
   /**
-   * Sets where the runs are kept (the record store, the collection, the outbox); call it before the
-   * application starts.
-   * @throws {DeveloperError} `leyyo.flow.saga.late-configure` once the repository of the runs exists.
+   * Attaches the store of the runs (the record store, the collection, the outbox) under `name`;
+   * `SagaRunEntity.attach()` calls it, before the application starts. The sagas keep their runs in
+   * one store, `main`.
+   * @throws {DeveloperError} `leyyo.flow.saga.unknown-store` for another name,
+   * `leyyo.flow.saga.name-taken` for a second `main`, `leyyo.flow.saga.late-attach` once the
+   * repository of the runs exists.
    */
-  configure(storage: SagaStorage): void;
+  attach(name: string, storage: SagaStorage): void;
   /**
    * The repository of the runs of every saga, made at its first use: to list the `failed` runs a
    * person has to look at, for instance. The runs are no isolated entity: it reads the runs of
@@ -299,8 +302,19 @@ class SagasImpl implements Sagas {
     return this._defs.get(fqn);
   }
 
-  configure(storage: SagaStorage): void {
-    runStore.configure(storage);
+  attach(name: string, storage: SagaStorage): void {
+    if (name !== 'main') {
+      throw new DeveloperError(
+        'leyyo.flow.saga.unknown-store',
+        `The sagas keep their runs in the store main, not ${name}`,
+        {
+          name,
+          hint: 'Every saga writes its runs to one store: a run is found, taken over and recovered there by any pod.',
+          fix: "Attach it as main: SagaRunEntity.create().configure({ store: '...' }).attach(); the record store it names may have any name.",
+        },
+      );
+    }
+    runStore.attach(storage);
   }
 
   async recover(now = new Date(), signal?: AbortSignal): Promise<number> {

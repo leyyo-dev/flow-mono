@@ -737,7 +737,11 @@ The user decided on 2026-12-11: one registry per kind of store.
   are not stores. They are one of each per process, have no name, no backend setup and no state of
   their own, so a registry would add names nobody chooses; one call of the parts the engine runs
   with is the smallest API that stays clear. `flowTasks.useDelayer` and `useCalendar` stay too.
-- **Not here.** The saga's `RunStore` and `sagas.configure(...)` wait for flow-270.
+- **The saga** (flow-270, 2026-12-11): `SagaRunEntity.create().configure({ store, collection,
+outboxCollection }).attach()` of `@leyyo/flow-saga` replaced `sagas.configure(...)`. The runs
+  are entity records (one repository per class), so the sagas keep one store, `main`; another
+  name is refused. No memory store of its own: the record store it names carries the memory
+  check.
 
 ## 5. Sagas (`@leyyo/flow-saga`)
 
@@ -809,7 +813,7 @@ Decided while building (Claude, 2026-11-18; the user may change them):
   ends `failed` (`leyyo.flow.saga.steps-changed`, logged), never runs the wrong step.
 - **No hooks of the hook system.** `@leyyo/flow-saga` has no pool, so `prd.2.1` does not ask for hooks;
   its extension points are the step functions (`run`, `compensate`, `isRetryable`), the settings,
-  the storage (`sagas.configure`) and the end events.
+  the run store (`SagaRunEntity`) and the end events.
 
 ### 5.4 The run record
 

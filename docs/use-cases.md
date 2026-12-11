@@ -750,8 +750,8 @@ setup, and the mistake shows up as a process that never ran.
 the same FQN (`leyyo.flow.saga.duplicate`), an FQN that is not `{namespace}.{Name}` or that uses the
 `leyyo` namespace (`leyyo.flow.saga.invalid-fqn`), no steps (`leyyo.flow.saga.no-steps`), and steps with a
 name that is not kebab-case or repeats, without `run`, or with a `timeoutMs` of 0
-(`leyyo.flow.saga.invalid-step`). `sagas.configure` after the repository of the runs was made is
-`leyyo.flow.saga.late-configure`. A second copy of the package in one process is refused when it is
+(`leyyo.flow.saga.invalid-step`). Attaching the run store (`SagaRunEntity`) after the repository of the runs was made is
+`leyyo.flow.saga.late-attach`. A second copy of the package in one process is refused when it is
 imported.
 
 **What it brings.**

@@ -12,6 +12,7 @@ import {
   ValidationError,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
+import { runStore } from '../src/run-store.ts';
 import { Command, CommandDto, CommandHandler, commands, type CommandExecutor } from '@leyyo/cqrs';
 import { repositories, type OutboxEvent } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
@@ -21,6 +22,7 @@ import {
   SagaHost,
   SagaRunNotFailedError,
   SagaSettings,
+  SagaRunEntity,
   sagas,
   SagaStepTimeoutError,
   SagaTimeoutError,
@@ -648,14 +650,43 @@ describe('definitions', () => {
     testMatch.same(sagas.fqns, []);
   });
 
-  test('[saga-t30] the storage is set before the repository of the runs is made', () => {
-    sagas.configure({ collection: 'order_saga_runs' });
+  test('[saga-t30] the run store is attached with its setup before the repository of the runs is made', () => {
+    SagaRunEntity.create().configure({ collection: 'order_saga_runs' }).attach();
     assert.equal(sagas.runs.storage.collection, 'order_saga_runs');
+    // One store, main: a second one and another name are refused.
     assert.equal(
       testTool.codeOf(() => {
-        sagas.configure({ collection: 'other' });
+        SagaRunEntity.create().configure({ collection: 'other' }).attach();
       }),
-      'leyyo.flow.saga.late-configure',
+      'leyyo.flow.saga.name-taken',
+    );
+    assert.equal(
+      testTool.codeOf(() => {
+        SagaRunEntity.create('audit').configure({ store: 'audit' }).attach();
+      }),
+      'leyyo.flow.saga.unknown-store',
+    );
+    // Too late once the repository exists (reading sagas.runs above made it).
+    runStore.$testReset();
+    assert.equal(
+      testTool.codeOf(() => {
+        SagaRunEntity.create().configure({ collection: 'late' }).attach();
+      }),
+      'leyyo.flow.saga.late-attach',
+    );
+  });
+
+  test('[saga-t60] the setup of the run store is configured once, before it is attached', () => {
+    const setup = SagaRunEntity.create().configure({ store: 'main' });
+    assert.equal(
+      testTool.codeOf(() => setup.configure({ store: 'main' })),
+      'leyyo.flow.saga.entity.configured',
+    );
+    assert.equal(
+      testTool.codeOf(() => {
+        SagaRunEntity.create().attach();
+      }),
+      'leyyo.flow.saga.entity.not-configured',
     );
   });
 });

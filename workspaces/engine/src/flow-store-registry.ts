@@ -219,7 +219,7 @@ export class FlowStoreRegistryImpl<S, M extends S = S> implements FlowStoreRegis
           name,
           environment,
           hint: `A memory store loses ${what} when the pod dies, and every pod keeps its own, so it runs outside development and test only with a stated reason.`,
-          fix: `Attach a store (${this._setup(name)}), or state why memory is fine: attachMemory('${name}', { memory: { reason: '...' } }) or ${reasonKey}.`,
+          fix: `For an application that runs one pod, state why memory is fine; one line is enough:\n${reasonKey}='one pod'\n(or attachMemory('${name}', { memory: { reason: 'one pod' } })). With several pods, attach a shared store: ${this._setup(name)}.`,
         },
       );
     }

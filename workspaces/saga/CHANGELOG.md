@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.37 (2026-12-11)
+
+saga: the run store is attached with SagaRunEntity.create().configure({ store }).attach(), sagas.configure is gone (flow-270); the flow memory refusal leads with the one-line reason (common-1872)
+
 ## 2.0.36 (2026-12-11)
 
 flow: one store registry per kind
