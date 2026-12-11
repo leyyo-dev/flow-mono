@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.13 (2026-12-11)
+
+use backgroundWork's { isPending } instead of deferring the run by hand (common-1567)
+
 ## 0.1.12 (2026-12-10)
 
 flow: a plain stop waits without a limit, FlowRecoveryStoppedError; fsm writes x-leyyo

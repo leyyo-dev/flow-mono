@@ -15,16 +15,14 @@ class TimerDelayer implements FlowDelayer {
     backgroundWork.retryLater(
       'leyyo.flow.TimerDelayer.wake',
       Math.max(0, Date.parse(at) - Date.now()),
-      () => {
-        const wake = this._wake(target, at).then(
+      () =>
+        this._wake(target, at).then(
           () => undefined,
           (e: unknown) => {
             log.error('a wake at its time failed', e, { target });
           },
-        );
-        backgroundWork.defer(wake);
-        return wake;
-      },
+        ),
+      { isPending: true },
     );
     return Promise.resolve();
   }

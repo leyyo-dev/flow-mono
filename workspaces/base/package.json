@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "The base of the flows of the Leyyo platform: what state machines, sagas and the flow engine share, the recovery host of their runs and the delayer that wakes them",
   "keywords": [
     "leyyo",
@@ -55,9 +55,9 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.168"
+    "@leyyo/core": "^2.0.205"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.168"
+    "@leyyo/core": "^2.0.205"
   }
 }
