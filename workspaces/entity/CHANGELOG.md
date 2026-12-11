@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.27 (2026-12-11)
+
+flow-mono: raise the floors the publish asked for
+
 ## 0.1.26 (2026-12-11)
 
 flow: one store registry per kind
