@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.14 (2026-12-14)
+
+Start the flow triggers and the recovery in @OnServe, after the checks of the start (common-1774)
+
 ## 0.1.13 (2026-12-11)
 
 use backgroundWork's { isPending } instead of deferring the run by hand (common-1567)

@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { defineNamespace, ValidationError, type DeveloperError } from '@leyyo/core';
+import {
+  defineNamespace,
+  Injectable,
+  OnVerify,
+  ValidationError,
+  type DeveloperError,
+} from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { flowConnectors, flowEngine, FlowTriggerHost } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
@@ -64,7 +70,7 @@ afterEach(() => {
 });
 
 describe('triggers and JSON Schemas', () => {
-  test('[flow-t126] an activated flow listens from the ready stage; each emit starts a run', async () => {
+  test('[flow-t126] an activated flow listens from the serve stage; each emit starts a run', async () => {
     await flowEngine.activate(blueprint);
     assert.ok(emit === undefined);
     const lifecycle = testTool.lifecycle([FlowTriggerHost] as never[]);
@@ -73,6 +79,21 @@ describe('triggers and JSON Schemas', () => {
     await emitter()?.({ orderId: 'o-32' });
     await lifecycle.stop();
     assert.deepEqual([visited, stops], [['o-31', 'o-32'], 1]);
+  });
+
+  test('[flow-t283] a start that fails its checks never listens: the triggers start in @OnServe', async () => {
+    await flowEngine.activate(blueprint);
+
+    @Injectable()
+    class Refused {
+      @OnVerify()
+      check(): void {
+        throw new Error('injected verify failure');
+      }
+    }
+
+    await assert.rejects(testTool.lifecycle([FlowTriggerHost, Refused] as never[]).start());
+    assert.ok(emit === undefined);
   });
 
   test('[flow-t127] deactivate stops the triggers of a flow at once', async () => {

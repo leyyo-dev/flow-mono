@@ -3,7 +3,7 @@ import {
   Injectable,
   logger,
   OnDrain,
-  OnReady,
+  OnServe,
   settings,
   timeLimits,
 } from '@leyyo/core';
@@ -97,7 +97,7 @@ export class FlowHost {
   private readonly _loop = new RecoveryLoop();
 
   /** Starts the recovery. */
-  @OnReady()
+  @OnServe()
   start(): Promise<void> {
     this._loop.start();
     return Promise.resolve();

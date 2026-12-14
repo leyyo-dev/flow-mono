@@ -1,4 +1,4 @@
-import { Injectable, logger, OnDrain, OnReady } from '@leyyo/core';
+import { Injectable, logger, OnDrain, OnServe } from '@leyyo/core';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { blueprintCheck } from './blueprint-check.ts';
 import { flowConnectors } from './flow-connectors.ts';
@@ -126,13 +126,13 @@ class FlowTriggers {
 export const flowTriggers = new FlowTriggers();
 
 /**
- * Starts the triggers of the activated flows when the application is ready and stops them at the
- * drain. Joins the application when the package is imported.
+ * Starts the triggers of the activated flows once the checks of the start passed (`@OnServe`,
+ * common-1774) and stops them at the drain. Joins the application when the package is imported.
  */
 @Injectable()
 export class FlowTriggerHost {
   /** Starts listening. */
-  @OnReady()
+  @OnServe()
   start(): Promise<void> {
     return flowTriggers.listen();
   }
