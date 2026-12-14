@@ -55,6 +55,8 @@ await bikes.send(bike.id, { event: 'pick-up' });
 
 - `move` and `send` take the `revision` the caller read; without it, the one read for the move. A
   write in between fails with `RevisionConflictError`.
+- `create`, `move` and `send` give the record as the repository does (`StoredRecord` of
+  `@leyyo/entity`): `moved._revision` and `moved.updatedAt` are typed, with no cast.
 - Every move writes `{ id, from, to, event?, cause? }` to the outbox under the machine's topic:
   `velo.rental.BikeState` gives `velo.rental.bike-state.moved`; `bind(..., { topic })` gives another.
 - Only the fields the machine's action changed are written, with the new state.

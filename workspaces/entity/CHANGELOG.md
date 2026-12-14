@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.28 (2026-12-14)
+
+Entity machines give the stored record, its system fields typed (flow-216)
+
 ## 0.1.27 (2026-12-11)
 
 flow-mono: raise the floors the publish asked for

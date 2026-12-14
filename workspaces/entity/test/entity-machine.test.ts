@@ -143,6 +143,16 @@ describe('moves', () => {
     assert.ok(refused instanceof TransitionRefusedError);
   });
 
+  test('[flow-t284] create, move and send give the stored record, its system fields typed', async () => {
+    const created = await bikes.create({ id: 'b-typed', batteryPercent: 90 });
+    const moved = await bikes.move(created.id, { to: 'reserved', payload: { customer: 'Aiko' } });
+    // Typed as numbers and strings without a cast (StoredRecord), which `npm run x:type` checks.
+    const revisions: number[] = [created._revision, moved._revision];
+    const updatedAt: string = moved.updatedAt;
+    assert.deepEqual(revisions, [1, 2]);
+    assert.ok(Date.parse(updatedAt) > 0);
+  });
+
   test('[flow-t62] send moves by the event name, which the event carries', async () => {
     const created = await bike();
     await bikes.move(created.id, { to: 'reserved', payload: { customer: 'Aiko' } });
@@ -206,10 +216,10 @@ describe('timeouts', () => {
     entityMachines.$testReset();
     bikes = entityMachines.bind(timed, { entity: RentalBike, field: 'state' });
     const created = await bike();
-    const reserved = (await bikes.move(created.id, {
+    const reserved = await bikes.move(created.id, {
       to: 'reserved',
       payload: { customer: 'Aiko' },
-    })) as RentalBike & { _revision: number };
+    });
     await repo.update(created.id, { batteryPercent: 90 });
     const stale = await testTool.rejectionOf(
       bikes.move(created.id, { to: 'rented', revision: reserved._revision }),

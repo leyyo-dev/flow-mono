@@ -9,6 +9,7 @@ import {
   type InsertOptions,
   type RecordOutboxEvent,
   type Repo,
+  type StoredRecord,
 } from '@leyyo/entity';
 import {
   stateMachines,
@@ -65,7 +66,7 @@ class EntityMachineImpl<
     readonly topic: string,
   ) {}
 
-  async create(input: Partial<D>, options?: InsertOptions): Promise<D> {
+  async create(input: Partial<D>, options?: InsertOptions): Promise<StoredRecord<D>> {
     const given = (input as Record<string, unknown>)[this.field];
     const state = given === undefined ? this.machine.initial : (given as S);
     if (!(this.machine.states as readonly string[]).includes(state)) {
@@ -75,10 +76,10 @@ class EntityMachineImpl<
       this._repo().insert({ ...input, [this.field]: state }, options),
     );
     await this._schedule(doc as D, state, this._repo().identity(doc).isolation);
-    return doc as D;
+    return doc as StoredRecord<D>;
   }
 
-  async move(id: string, input: MoveInput<S>): Promise<D> {
+  async move(id: string, input: MoveInput<S>): Promise<StoredRecord<D>> {
     const current = await this._read(id);
     const result = await this.machine.transition({
       from: this._stateOf(current),
@@ -89,7 +90,7 @@ class EntityMachineImpl<
     return this._save(current, result, { revision: input.revision ?? this._revisionOf(current) });
   }
 
-  async send(id: string, input: SendInput<V>): Promise<D> {
+  async send(id: string, input: SendInput<V>): Promise<StoredRecord<D>> {
     const current = await this._read(id);
     const result = await this.machine.send({
       event: input.event,
@@ -153,7 +154,7 @@ class EntityMachineImpl<
     current: EntityDocument,
     result: TransitionResult<S, D>,
     options: SaveOptions,
-  ): Promise<D> {
+  ): Promise<StoredRecord<D>> {
     const id = String(current['id']);
     const { from, to } = result;
     const isMove = from !== to;
@@ -186,7 +187,7 @@ class EntityMachineImpl<
         },
       ),
     );
-    return saved as D;
+    return saved as StoredRecord<D>;
   }
 
   /**

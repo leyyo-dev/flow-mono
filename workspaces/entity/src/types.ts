@@ -1,5 +1,5 @@
 import type { AnyClass } from '@leyyo/core';
-import type { InsertOptions } from '@leyyo/entity';
+import type { InsertOptions, StoredRecord } from '@leyyo/entity';
 import type { StateMachine } from '@leyyo/flow-fsm';
 
 /** What `entityMachines.bind` takes besides the machine. */
@@ -65,19 +65,19 @@ export interface EntityMachine<S extends string, D extends object, V extends str
    * state's timeout.
    * @throws {TransitionNotAllowedError} when the record names a state the machine does not have.
    */
-  create(input: Partial<D>, options?: InsertOptions): Promise<D>;
+  create(input: Partial<D>, options?: InsertOptions): Promise<StoredRecord<D>>;
   /**
    * Moves the record to `to`: the move of the machine, saved with the record's revision and the
    * moved event; the timeout of the new state is scheduled.
    * @throws {RecordNotFoundError}, {RevisionConflictError} of `@leyyo/entity`;
    * {TransitionNotAllowedError}, {TransitionRefusedError} of `@leyyo/flow-fsm`.
    */
-  move(id: string, input: MoveInput<S>): Promise<D>;
+  move(id: string, input: MoveInput<S>): Promise<StoredRecord<D>>;
   /**
    * Moves the record by an event name, like `move`.
    * @throws {EventNotAllowedError} of `@leyyo/flow-fsm` when the event has no move from its state.
    */
-  send(id: string, input: SendInput<V>): Promise<D>;
+  send(id: string, input: SendInput<V>): Promise<StoredRecord<D>>;
   /**
    * Refuses a change of the state field that does not come from this machine; called from the
    * repository's `beforeUpdate(next, current)`.
