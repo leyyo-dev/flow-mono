@@ -18,6 +18,8 @@ import type { BlueprintJson } from '@leyyo/flow-types';
 const FQN = defineNamespace('velo.warehouse');
 const visited: string[] = [];
 let runs: RunStore;
+/** Why the signal of a hung step was aborted. */
+const aborted: unknown[] = [];
 
 const flow = (connector: string): BlueprintJson => ({
   fqn: 'velo.warehouse.PrintLabel',
@@ -82,8 +84,9 @@ beforeEach(() => {
     version: 1,
     kind: 'action',
     sideEffects: false,
-    execute: () => {
+    execute: ({ signal }) => {
       visited.push('hung');
+      signal.addEventListener('abort', () => aborted.push(signal.reason), { once: true });
       return new Promise<ConnectorResult<unknown>>(() => undefined);
     },
   });
@@ -95,6 +98,7 @@ afterEach(() => {
   flowConnectors.$testReset();
   flowEngine.$testReset();
   visited.length = 0;
+  aborted.length = 0;
 });
 
 describe('take-overs, leases and step timeouts', () => {
@@ -140,6 +144,17 @@ describe('take-overs, leases and step timeouts', () => {
       [run.status, run.error?.name, run.error?.node, visited],
       ['failed', getFqn(StepTimeoutError), 'print', ['hung']],
     );
+  });
+
+  test('[flow-t285] the signal of a step is aborted with StepTimeoutError at its time limit', async () => {
+    vi.useFakeTimers();
+    const started = flowEngine.start(flow('Hung'));
+    await vi.advanceTimersByTimeAsync(59_999);
+    assert.equal(aborted.length, 0);
+    await vi.advanceTimersByTimeAsync(1);
+    await started;
+    assert.equal(aborted.length, 1);
+    assert.ok(aborted[0] instanceof StepTimeoutError);
   });
 
   test('[flow-t267] a hung heartbeat releases the driver and its late write cannot replace recovery', async () => {

@@ -72,6 +72,7 @@ class FlowConnectorsImpl implements FlowConnectors {
       secrets,
       stepKey: call.stepKey,
       ...(call.node === undefined ? {} : { node: call.node }),
+      signal: call.signal ?? new AbortController().signal,
     });
     const port = result.port ?? 'default';
     const isPort =

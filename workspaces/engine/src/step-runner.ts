@@ -43,12 +43,19 @@ class StepRunner {
     const retry = spec?.defaults?.retry;
     const timeoutMs = spec?.defaults?.timeoutMs ?? visit.timeoutMs;
     // The step runs in the isolation (the tenant) its run keeps, never in the one of the process.
-    const once = (): Promise<StepResult> =>
-      this._within(
-        runIsolation.run(run, () => flowConnectors.execute(node.connector, call)),
+    // Each try gets a signal of its own, aborted at its time limit, so a connector's remote call
+    // stops before the next try begins.
+    const once = (): Promise<StepResult> => {
+      const controller = new AbortController();
+      return this._within(
+        runIsolation.run(run, () =>
+          flowConnectors.execute(node.connector, { ...call, signal: controller.signal }),
+        ),
         call.stepKey,
         timeoutMs,
+        controller,
       );
+    };
     try {
       return await (retry === undefined
         ? once()
@@ -108,11 +115,15 @@ class StepRunner {
     return secrets;
   }
 
-  /** The work, or `StepTimeoutError` when it does not answer within `timeoutMs` (none: no limit). */
+  /**
+   * The work, or `StepTimeoutError` when it does not answer within `timeoutMs` (none: no limit);
+   * at the limit the try's signal is aborted with the same error.
+   */
   private async _within<T>(
     work: Promise<T>,
     step: string,
     timeoutMs: number | undefined,
+    controller: AbortController,
   ): Promise<T> {
     if (timeoutMs === undefined) {
       return work;
@@ -120,7 +131,9 @@ class StepRunner {
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
-        reject(new StepTimeoutError({ step, timeoutMs }));
+        const error = new StepTimeoutError({ step, timeoutMs });
+        controller.abort(error);
+        reject(error);
       }, timeoutMs);
     });
     try {

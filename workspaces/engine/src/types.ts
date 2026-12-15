@@ -44,10 +44,20 @@ export interface ConnectorContext<I> {
   readonly input: I;
   /** The `$config` values of the connector's `secrets`, by key. */
   readonly secrets: Readonly<Record<string, string>>;
-  /** The same on every try of the step: the idempotency key of its work. */
+  /**
+   * The same on every try of the step: the idempotency key of its work. A connector that calls a
+   * remote side passes it on (an `Idempotency-Key` header), so a try after a timeout does not do
+   * the work twice.
+   */
   readonly stepKey: string;
   /** The node; missing when the step runs outside a run. */
   readonly node?: NodeContext;
+  /**
+   * Aborted with `StepTimeoutError` when the try runs past the step's time limit: a connector
+   * passes it to its remote calls (`fetch(url, { signal })`), so they stop instead of running on
+   * while the next try starts. Never aborted without a time limit.
+   */
+  readonly signal: AbortSignal;
 }
 
 /** What a step of a connector answers: the port it leaves by (`default`) and its output. */
@@ -165,6 +175,8 @@ export interface ConnectorCall {
   readonly secrets?: Readonly<Record<string, string>>;
   readonly stepKey: string;
   readonly node?: NodeContext;
+  /** Aborted when the try runs past its time limit; a signal that never aborts when missing. */
+  readonly signal?: AbortSignal;
 }
 
 /** What a step answered: the port to leave by, the output, the node's state, a hold. */

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.27 (2026-12-15)
+
+Connectors get a signal aborted at the step's time limit (flow-268)
+
 ## 0.1.26 (2026-12-14)
 
 Start the flow triggers and the recovery in @OnServe, after the checks of the start (common-1774)
