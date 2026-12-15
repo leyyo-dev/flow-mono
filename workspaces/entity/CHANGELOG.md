@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.29 (2026-12-15)
+
+Run and saga isolation from entityContext.isolationValues() (entity-713)
+
 ## 0.1.28 (2026-12-14)
 
 Entity machines give the stored record, its system fields typed (flow-216)

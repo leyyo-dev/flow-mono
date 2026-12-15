@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.38 (2026-12-15)
+
+Run and saga isolation from entityContext.isolationValues() (entity-713)
+
 ## 2.0.37 (2026-12-11)
 
 saga: the run store is attached with SagaRunEntity.create().configure({ store }).attach(), sagas.configure is gone (flow-270); the flow memory refusal leads with the one-line reason (common-1872)
