@@ -140,7 +140,7 @@ split, decided by the user on 2026-11-25:
   BullMQ directly, entity-mono for the runs and the `hub` (its repositories, isolation and
   validation), delayed jobs of leyyo/delayed-mono for delays and waits (section 3), the filter operators of `pag` or
   rule-mono for conditions, i18n-mono and template-mono for `$ref` texts, the config of app-mono for
-  `$config`, history-mono for the audit trail, `@leyyo/flow-saga` for compensations.
+  `$config`, a history consumer the application attaches for the audit trail, `@leyyo/flow-saga` for compensations.
 
 Objections to the draft:
 
