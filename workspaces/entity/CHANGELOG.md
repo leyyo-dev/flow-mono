@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.30 (2026-12-23)
+
+tests find outbox events by content, not by position among ties; lock: the new record stores
+
 ## 0.1.29 (2026-12-15)
 
 Run and saga isolation from entityContext.isolationValues() (entity-713)

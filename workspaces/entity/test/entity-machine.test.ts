@@ -158,13 +158,12 @@ describe('moves', () => {
     await bikes.move(created.id, { to: 'reserved', payload: { customer: 'Aiko' } });
     const rented = await bikes.send(created.id, { event: 'pick-up' });
     assert.equal(rented.state, 'rented');
-    const last = (await events()).at(-1);
-    assert.deepEqual(last?.data, {
-      id: created.id,
-      from: 'reserved',
-      to: 'rented',
-      event: 'pick-up',
-    });
+    // Found by its move, not by its place: the two events may share a millisecond of `createdAt`,
+    // and no order is promised among equal order values.
+    const sent = (await events())
+      .map((e) => e.data)
+      .filter((d) => (d as { to?: string }).to === 'rented');
+    assert.deepEqual(sent, [{ id: created.id, from: 'reserved', to: 'rented', event: 'pick-up' }]);
   });
 
   test('[flow-t63] a plain update of the state field is refused; other fields still change', async () => {
@@ -186,14 +185,22 @@ describe('timeouts', () => {
       [lapsed.state, lapsed.customer, lapsed.isLapsed],
       ['available', undefined, true],
     );
+    // Found by their content, not by their place: the two events of the timeout share a
+    // millisecond of `createdAt`, and no order is promised among equal order values.
     const topics = (await events()).map((e) => [e.topic, e.data]);
-    assert.deepEqual(topics.slice(-2), [
+    assert.deepEqual(
+      topics.filter(([, data]) => (data as { cause?: string }).cause === 'timeout'),
       [
-        'velo.rental.bike-state.moved',
-        { id: created.id, from: 'reserved', to: 'available', cause: 'timeout' },
+        [
+          'velo.rental.bike-state.moved',
+          { id: created.id, from: 'reserved', to: 'available', cause: 'timeout' },
+        ],
       ],
-      ['velo.rental.reservation-lapsed', { id: created.id, state: 'reserved' }],
-    ]);
+    );
+    assert.deepEqual(
+      topics.filter(([topic]) => topic === 'velo.rental.reservation-lapsed'),
+      [['velo.rental.reservation-lapsed', { id: created.id, state: 'reserved' }]],
+    );
   });
 
   test('[flow-t65] the timeout of a record that moved on is skipped and changes nothing', async () => {
