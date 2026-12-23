@@ -6,6 +6,7 @@ import { FlowStoreRegistryImpl, type FlowStoreRegistry } from './flow-store-regi
 import { memoryBlueprintStore, memoryRunStore } from './memory-run-store.ts';
 import { memoryTableStore, type MemoryTableStore } from './memory-table-store.ts';
 import { memoryTaskStore } from './memory-task-store.ts';
+import { runStoreOpening } from './run-store-opening.ts';
 import type { BlueprintStore, RunStore } from './run-types.ts';
 import type { TaskStore } from './task-types.ts';
 import type { TableStore } from './types.ts';
@@ -22,6 +23,13 @@ export const flowRunStores: FlowStoreRegistry<RunStore> = new FlowStoreRegistryI
   reasonKey: 'FLOW_RUNS_MEMORY_REASON',
   setup:
     "FlowRunRecords.create('{name}').configure({ store: 'main' }).attach() of @leyyo/flow-records",
+  // The host opens a `main` attached after its hook (record-39).
+  onAttach: (store) => {
+    runStoreOpening.watch.added(store);
+  },
+  onReset: () => {
+    runStoreOpening.watch.unwatch();
+  },
 });
 
 /**

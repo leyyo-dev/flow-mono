@@ -1,3 +1,4 @@
+import { type AttachWatch, createAttachWatch } from '@leyyo/core';
 import type { RunStore } from './run-types.ts';
 
 /**
@@ -5,6 +6,13 @@ import type { RunStore } from './run-types.ts';
  * `flowRunStores` is opened again; a failed opening is forgotten so the next call tries again.
  */
 class RunStoreOpening {
+  /**
+   * Tells `FlowEngineHost` of a run store `main` attached after it opened (`createAttachWatch` of
+   * `@leyyo/core`), and keeps the opens such an attach begins (record-39).
+   */
+  readonly watch: AttachWatch<RunStore> = createAttachWatch<RunStore>(
+    'leyyo.flow.engine.run-store-watch',
+  );
   private _store: RunStore | undefined;
   private _opening: Promise<void> | undefined;
 

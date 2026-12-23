@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.12 (2026-12-24)
+
+a store attached after the start is opened as it is attached (record-39)
+
 ## 2.0.11 (2026-12-23)
 
 loops over a changing set page by after (record-60)

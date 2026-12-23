@@ -71,7 +71,7 @@ export interface FlowStoreRegistry<S, M extends S = S> {
 }
 
 /** What a registry of one kind needs to know. */
-export interface FlowStoreKind<M> {
+export interface FlowStoreKind<M, S = M> {
   /** `runs`, `blueprints`, `tasks` or `tables`. */
   readonly kind: string;
   /** What the kind keeps, for the messages: `the runs of flows`. */
@@ -84,6 +84,13 @@ export interface FlowStoreKind<M> {
   readonly reasonKey: string;
   /** The setup that attaches a lasting store, for the messages, with `{name}` for the name. */
   readonly setup: string;
+  /**
+   * Told of a `main` once it is attached (`attach`, `attachMemory`; never the memory one a first
+   * call makes), for a kind whose host opens its store. What it throws reaches the caller.
+   */
+  readonly onAttach?: (store: S) => void;
+  /** Told when a test forgets the stores, to forget what `onAttach` began. */
+  readonly onReset?: () => void;
 }
 
 /** An attached store and how it came. */
@@ -103,7 +110,7 @@ export class FlowStoreRegistryImpl<S, M extends S = S> implements FlowStoreRegis
   /** Set once the start checked the stores: a memory store made since is checked when made. */
   private _isChecked = false;
 
-  constructor(private readonly _kind: FlowStoreKind<M>) {}
+  constructor(private readonly _kind: FlowStoreKind<M, S>) {}
 
   get kind(): string {
     return this._kind.kind;
@@ -177,6 +184,7 @@ export class FlowStoreRegistryImpl<S, M extends S = S> implements FlowStoreRegis
   $testReset(): void {
     this._stores.clear();
     this._isChecked = false;
+    this._kind.onReset?.();
   }
 
   private _add(name: string, store: S, options: FlowStoreAttachOptions, isMemory: boolean): S {
@@ -205,6 +213,9 @@ export class FlowStoreRegistryImpl<S, M extends S = S> implements FlowStoreRegis
       this._checkMemory(name, attached);
     }
     this._stores.set(name, attached);
+    if (name === FLOW_STORE_DEFAULT_NAME) {
+      this._kind.onAttach?.(store);
+    }
     return store;
   }
 

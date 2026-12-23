@@ -62,8 +62,10 @@ shouldCreateCollections })` once (a second call is `leyyo.flow.records.configure
 
 `FlowEngineHost` of `@leyyo/flow-engine` opens the store when the application gets ready, before
 the recovery and the triggers: in development and test it makes the collections, then it checks
-that they exist. The collections come from the schema, not from the code above: see
-[Schema](#schema).
+that they exist. A store attached after that hook (inside a later ready hook, or while the
+application runs) is opened the same way as it is attached: inside the start a failure stops the
+start, later it is logged as an error. The collections come from the schema, not from the code
+above: see [Schema](#schema).
 
 ## What it keeps
 

@@ -770,6 +770,23 @@ The user decided on 2026-12-11: one registry per kind of store.
   nothing. An empty option no longer hides the variable (before, `memory: { reason: '' }` was
   refused although `FLOW_<KIND>_MEMORY_REASON` was set). The memory table store (`MemoryTableStore`) is filled with `save(ref, table)`; before,
   no table store meant no named table at all.
+- **A run store attached after `FlowEngineHost.open`** (record-39, built 2026-12-23). The host is
+  the only place a run store is opened (the engine never opens one at a call), and it opened the
+  `main` attached by its ready hook and nothing else: a `main` attached inside a ready hook that
+  runs after it, or while the application runs, was neither opened nor reported, so a records
+  store never made or checked its collections and its first run met them as they were. Now the
+  registry of the runs tells the host of a `main` as it is attached (`createAttachWatch` of
+  `@leyyo/core`, kept by `runStoreOpening`), and the host opens it the same way, once per store.
+  `openLate` (`verify`) waits for an opening begun inside the start and stops the start on its
+  error, as `open` does; after the start the error is logged (`a run store attached after the
+start failed to open`) and never thrown into the caller of `attach()`, and the next start tries
+  again. The shutdown ends the watch. Unchanged: a memory `main` attached after the start was
+  checked at its attach already (prd.12); the blueprint, task and table stores have no `open`;
+  a store of another name is opened by nobody, early or late; once a first call made the memory
+  `main`, a `main` attached later is refused (`leyyo.flow.engine.name-taken`). Not closed: a call
+  that uses the run store in the same turn as its late attach does not wait for the opening (the
+  engine reads the store at each call and has no gate). The records store goes through the record
+  store of its name and keeps no connection of its own (flow-t297 to flow-t299).
 - **What `use` keeps.** `flowEngine.use({ delayer, queue, secrets, isolation })`: the parts that
   are not stores. They are one of each per process, have no name, no backend setup and no state of
   their own, so a registry would add names nobody chooses; one call of the parts the engine runs
