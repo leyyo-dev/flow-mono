@@ -38,6 +38,7 @@ import type { SimulateOptions, Simulation, SimulationScenario } from './simulati
 import { waitEnds } from './wait-ends.ts';
 import './table-nodes.ts';
 import { runIsolation } from './run-isolation.ts';
+import { runStoreOpening } from './run-store-opening.ts';
 import { stepRunner, type StepOutcome } from './step-runner.ts';
 
 const log = logger.named('leyyo.flow.engine.FlowEngine');
@@ -75,6 +76,17 @@ class FlowEngineImpl implements FlowEngine {
   /** The run store `main` (`flowRunStores`); a memory one is made when none is attached. */
   private get _runs(): RunStore {
     return flowRunStores.get();
+  }
+
+  /**
+   * The opening of a run store `main` attached after the host's hook, while it runs (record-39);
+   * `undefined` otherwise, so a call on an open store reads one number and waits for nothing. The
+   * calls that reach the run store first wait for it: the collections of a records store are made
+   * before its first run is written. It never rejects; the host logs a failed opening (or stops
+   * the start on it), and the call then meets the store as a later call would.
+   */
+  private get _opening(): Promise<void> | undefined {
+    return runStoreOpening.watch.pending();
   }
 
   /** The blueprint store `main` (`flowBlueprintStores`). */
@@ -135,6 +147,10 @@ class FlowEngineImpl implements FlowEngine {
     caller: RunCaller | undefined,
   ): Promise<FlowRun> {
     const starts = blueprintCheck.check(blueprint);
+    const opening = this._opening;
+    if (opening !== undefined) {
+      await opening;
+    }
     await blueprintCheck.keep(this._blueprints, blueprint);
     const run = runWrites.create({
       blueprint,
@@ -156,6 +172,10 @@ class FlowEngineImpl implements FlowEngine {
   async signal(name: string, key: string, data: unknown = null): Promise<number> {
     let count = 0;
     const output = runWrites.json(data);
+    const opening = this._opening;
+    if (opening !== undefined) {
+      await opening;
+    }
     for (const run of await this._runs.findWaiting({ name, key })) {
       await this._deliver(run.id, { id: randomUUID(), signal: { name, key }, output });
       count++;
@@ -165,6 +185,10 @@ class FlowEngineImpl implements FlowEngine {
 
   async recover(now = new Date(), signal?: AbortSignal): Promise<number> {
     signal?.throwIfAborted();
+    const opening = this._opening;
+    if (opening !== undefined) {
+      await opening;
+    }
     // Without an attached run store there is nothing to take over; none is made for it.
     const runs = flowRunStores.find();
     if (runs === undefined) {
@@ -205,6 +229,10 @@ class FlowEngineImpl implements FlowEngine {
   }
 
   async drive(runId: string): Promise<FlowRun | undefined> {
+    const opening = this._opening;
+    if (opening !== undefined) {
+      await opening;
+    }
     for (let attempt = 1; ; attempt++) {
       // A run of another tenant is answered as missing, never driven from its call.
       const run = runIsolation.own(await this._runs.find(runId));
@@ -252,6 +280,10 @@ class FlowEngineImpl implements FlowEngine {
   }
 
   async find(id: string): Promise<FlowRun | undefined> {
+    const opening = this._opening;
+    if (opening !== undefined) {
+      await opening;
+    }
     // Read by id in the call's isolation (finding 11b-41): a run of another tenant is missing.
     return runIsolation.own(await this._runs.find(id));
   }
@@ -277,6 +309,10 @@ class FlowEngineImpl implements FlowEngine {
    * again; the entry is taken once, under the run's revision.
    */
   private async _deliver(runId: string, entry: InboxEntry): Promise<FlowRun | undefined> {
+    const opening = this._opening;
+    if (opening !== undefined) {
+      await opening;
+    }
     for (;;) {
       const run = await this._runs.find(runId);
       if (run === undefined || (run.status !== 'running' && run.status !== 'waiting')) {

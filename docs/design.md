@@ -783,10 +783,27 @@ start failed to open`) and never thrown into the caller of `attach()`, and the n
   again. The shutdown ends the watch. Unchanged: a memory `main` attached after the start was
   checked at its attach already (prd.12); the blueprint, task and table stores have no `open`;
   a store of another name is opened by nobody, early or late; once a first call made the memory
-  `main`, a `main` attached later is refused (`leyyo.flow.engine.name-taken`). Not closed: a call
-  that uses the run store in the same turn as its late attach does not wait for the opening (the
-  engine reads the store at each call and has no gate). The records store goes through the record
+  `main`, a `main` attached later is refused (`leyyo.flow.engine.name-taken`). The records store goes through the record
   store of its name and keeps no connection of its own (flow-t297 to flow-t299).
+- **The gate of a late run store** (record-39, 2026-12-24; decided by proposal (2026-12-24)).
+  The calls of the engine that reach the run store first (`start`, `signal`, `recover`, `drive`,
+  `find`, and the delivery behind `wake`, `cancel` and the answer of a task) wait for the opening
+  of a `main` attached late while it runs, inside the start or after it: before, a call in the
+  same turn as the attach wrote its run before a records store had made its collections. The
+  gate is `pending()` of the attach watch: `undefined` unless an opening runs, so a call on an
+  open store reads one number and gives no turn back (flow-t302 holds it: the store is reached
+  before the call returns its promise). The engine has no bench; nothing was measured. A late
+  opening that failed is logged by the host (or stops the start) and never thrown into the call
+  that waited: the call goes on and meets the store as a later call would, since the engine still
+  opens no store itself (flow-t300, flow-t301). The opening the host's own hook awaits (`open`,
+  a `main` attached before it) is not gated: the lifecycle waits for it before the application
+  is ready.
+  Siblings, checked the same day: the blueprint, task and table stores have no `open`
+  (`BlueprintStore`, `TaskStore`, `TableStore`), and no records-backed one exists: beside memory
+  they are the entities of `@leyyo/flow-entity` (and the saga's runs, `SagaRunEntity`), whose
+  collections the schema host of `@leyyo/entity` makes, with its own late pass. Nothing to gate
+  there; a records-backed store of one of the three would be the same gap and takes the same
+  watch.
 - **What `use` keeps.** `flowEngine.use({ delayer, queue, secrets, isolation })`: the parts that
   are not stores. They are one of each per process, have no name, no backend setup and no state of
   their own, so a registry would add names nobody chooses; one call of the parts the engine runs

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.13 (2026-12-24)
+
+a runner started late states its drain budget; a call made while a late run store opens waits for it (record-39)
+
 ## 2.0.12 (2026-12-24)
 
 a store attached after the start is opened as it is attached (record-39)

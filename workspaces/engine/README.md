@@ -153,7 +153,8 @@ read `main`. The setups of the backends attach them:
   `FLOW_TABLES_MEMORY_REASON`. `FlowEngineHost` checks the memory stores attached before the start
   and opens the run store `main` (one attached after that hook is opened as it is attached: a
   failure stops the start when it was attached inside it, and is logged as an error while the
-  application runs); `recover` makes no store and answers `0` without one. In a
+  application runs; a call of the engine made meanwhile waits for that opening, and a call on an
+  open store waits for nothing); `recover` makes no store and answers `0` without one. In a
   process that never starts `FlowEngineHost`, the first call that asks for a memory `main`
   (`get()`) checks it instead; either way a store is checked and logged once.
 - A taken name is `leyyo.flow.engine.name-taken`, another name never attached

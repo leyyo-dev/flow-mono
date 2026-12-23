@@ -10,6 +10,7 @@ import {
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import {
+  flowEngine,
   FlowEngineHost,
   flowBlueprintStores,
   flowRunStores,
@@ -26,23 +27,39 @@ afterEach(async () => {
   await testResets.$testRun();
 });
 
-/** A run store that counts its opens and fails them while `failure` is set. */
+/**
+ * A run store that counts its opens and fails them while `failure` is set; an open waits for
+ * `gate` when one is set, and `calls` keeps the order of its opens and its reads.
+ */
 interface ColdRuns {
   readonly store: RunStore;
+  readonly calls: string[];
   opens: number;
   failure: Error | undefined;
+  gate: Promise<void> | undefined;
 }
 
 function coldRuns(): ColdRuns {
   const cold: ColdRuns = {
     store: {
-      open: () => {
+      open: async () => {
         cold.opens++;
-        return cold.failure === undefined ? Promise.resolve() : Promise.reject(cold.failure);
+        cold.calls.push('open');
+        await cold.gate;
+        if (cold.failure !== undefined) {
+          throw cold.failure;
+        }
+        cold.calls.push('opened');
       },
-    } as RunStore,
+      find: () => {
+        cold.calls.push('find');
+        return Promise.resolve(undefined);
+      },
+    } as unknown as RunStore,
+    calls: [],
     opens: 0,
     failure: undefined,
+    gate: undefined,
   };
   return cold;
 }
@@ -122,5 +139,101 @@ describe('a run store attached after the engine host opened (record-39)', () => 
     await testTool.flush();
     assert.equal(other.opens, 0);
     assert.equal(after.opens, 0);
+  });
+
+  test('[flow-t300] a call in the same turn as the late attach of its run store waits for the opening, while the application runs and inside the start', async () => {
+    steps.ready = () => undefined;
+    const lifecycle = testTool.lifecycle(HOSTS);
+    await lifecycle.start();
+    try {
+      const late = coldRuns();
+      const opened = Promise.withResolvers<undefined>();
+      late.gate = opened.promise;
+      flowRunStores.attach('main', late.store);
+      const finding = flowEngine.find('none');
+      await testTool.flush();
+      assert.deepEqual(late.calls, ['open']);
+      opened.resolve(undefined);
+      assert.equal(await finding, undefined);
+      assert.deepEqual(late.calls, ['open', 'opened', 'find']);
+    } finally {
+      await lifecycle.stop();
+    }
+    flowRunStores.$testReset();
+    // Inside the start: a ready hook attaches the store and uses the engine at once.
+    const inStart = coldRuns();
+    let found: Promise<unknown> = Promise.resolve();
+    steps.ready = () => {
+      flowRunStores.attach('main', inStart.store);
+      found = flowEngine.find('none');
+    };
+    const again = testTool.lifecycle(HOSTS);
+    await again.start();
+    try {
+      await found;
+      assert.deepEqual(inStart.calls, ['open', 'opened', 'find']);
+    } finally {
+      await again.stop();
+    }
+  });
+
+  test('[flow-t301] a call that waited for a late opening that failed goes on and meets the store as a later call would; the failure is logged once, never thrown into the call', async () => {
+    steps.ready = () => undefined;
+    const lifecycle = testTool.lifecycle(HOSTS);
+    await lifecycle.start();
+    const lines = logger.$testCapture();
+    try {
+      const down = coldRuns();
+      const opened = Promise.withResolvers<undefined>();
+      down.gate = opened.promise;
+      down.failure = new ServiceUnavailableError({ store: 'main' });
+      flowRunStores.attach('main', down.store);
+      const finding = flowEngine.find('none');
+      await testTool.flush();
+      assert.deepEqual(down.calls, ['open']);
+      opened.resolve(undefined);
+      assert.equal(await finding, undefined);
+      assert.deepEqual(down.calls, ['open', 'find']);
+      await testTool.until(() =>
+        lines.some((l) => l.message === 'a run store attached after the start failed to open'),
+      );
+      assert.equal(
+        lines.filter((l) => l.message === 'a run store attached after the start failed to open')
+          .length,
+        1,
+      );
+    } finally {
+      await lifecycle.stop();
+    }
+  });
+
+  test('[flow-t302] a call on a run store that is open waits for nothing: it reaches the store before it gives the turn back, attached early or late', async () => {
+    const early = coldRuns();
+    flowRunStores.attach('main', early.store);
+    steps.ready = () => undefined;
+    const lifecycle = testTool.lifecycle(HOSTS);
+    await lifecycle.start();
+    try {
+      const finding = flowEngine.find('none');
+      // No turn was given back in between: the gate is a check, not a promise per call.
+      assert.deepEqual(early.calls, ['open', 'opened', 'find']);
+      await finding;
+    } finally {
+      await lifecycle.stop();
+    }
+    flowRunStores.$testReset();
+    const again = testTool.lifecycle(HOSTS);
+    await again.start();
+    try {
+      const late = coldRuns();
+      flowRunStores.attach('main', late.store);
+      await testTool.until(() => late.calls.includes('opened'));
+      await testTool.flush();
+      const finding = flowEngine.find('none');
+      assert.deepEqual(late.calls, ['open', 'opened', 'find']);
+      await finding;
+    } finally {
+      await again.stop();
+    }
   });
 });
