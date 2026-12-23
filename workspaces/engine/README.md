@@ -151,7 +151,9 @@ read `main`. The setups of the backends attach them:
   reason is given, `attachMemory('main', { memory: { reason } })` or
   `FLOW_RUNS_MEMORY_REASON`, `FLOW_BLUEPRINTS_MEMORY_REASON`, `FLOW_TASKS_MEMORY_REASON`,
   `FLOW_TABLES_MEMORY_REASON`. `FlowEngineHost` checks the memory stores attached before the start
-  and opens the run store `main`; `recover` makes no store and answers `0` without one.
+  and opens the run store `main`; `recover` makes no store and answers `0` without one. In a
+  process that never starts `FlowEngineHost`, the first call that asks for a memory `main`
+  (`get()`) checks it instead; either way a store is checked and logged once.
 - A taken name is `leyyo.flow.engine.name-taken`, another name never attached
   `leyyo.flow.engine.unknown-store`, a name that is not kebab-case `leyyo.flow.engine.invalid-name`.
 - `flowTableStores.attachMemory()` answers a `MemoryTableStore`, which `save(ref, table)` fills.

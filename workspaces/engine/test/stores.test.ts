@@ -1,6 +1,6 @@
 import { afterEach, describe, onTestFinished, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { defineNamespace, type DeveloperError } from '@leyyo/core';
+import { defineNamespace, type DeveloperError, config, developerWarnings } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import {
   FlowEngineHost,
@@ -142,6 +142,77 @@ describe('the store registries', () => {
     // Another name than main is the application's own choice: attached, never made by a call.
     flowTableStores.attachMemory('archive');
     assert.deepEqual(flowTableStores.names, ['archive']);
+  });
+
+  test('[flow-t295] an empty reason of the option never hides the variable: the memory store runs and is logged once with the reason of the variable', async () => {
+    inProduction();
+    config.load({
+      sources: [testTool.source({ FLOW_TASKS_MEMORY_REASON: 'a preview deploy' })],
+    });
+    onTestFinished(() => {
+      config.$testReset();
+    });
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    onTestFinished(() => {
+      warned.mockRestore();
+    });
+    flowTaskStores.attachMemory('main', { memory: { reason: ' ' } });
+    await start();
+    assert.deepEqual(
+      warned.mock.calls
+        .filter((c) => c[0] === 'leyyo.flow.engine.memory.exception')
+        .map((c) => c[2]?.['reason']),
+      ['a preview deploy'],
+    );
+  });
+
+  test('[flow-t296] in a process that never starts FlowEngineHost the first call checks the memory main: refused without a reason and nothing kept, logged once with one', async () => {
+    inProduction();
+    attachShip();
+    const warned = vi.spyOn(developerWarnings, 'warn');
+    onTestFinished(() => {
+      warned.mockRestore();
+      config.$testReset();
+    });
+    const logged = (): (Record<string, unknown> | undefined)[] =>
+      warned.mock.calls
+        .filter((c) => c[0] === 'leyyo.flow.engine.memory.exception')
+        .map((c) => c[2]);
+    const early = flowTaskStores.attachMemory();
+    // Before the config stage the variable cannot be read: nothing is decided yet.
+    assert.equal(flowTaskStores.get(), early);
+    config.load({ sources: [testTool.source({})] });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // An attached memory main, and one the call would make: both fail the call.
+      assert.equal(
+        codeOf(() => flowTaskStores.get()),
+        'leyyo.flow.engine.memory-refused',
+      );
+      assert.equal(
+        await testTool.rejectionCodeOf(flowEngine.start(shipping)),
+        'leyyo.flow.engine.memory-refused',
+      );
+    }
+    assert.deepEqual(
+      [flowRunStores.isConfigured, flowBlueprintStores.isConfigured],
+      [false, false],
+      'a refused store is not kept',
+    );
+    assert.deepEqual(logged(), []);
+
+    const runs = flowRunStores.attachMemory('main', { memory: { reason: 'one pod' } });
+    flowBlueprintStores.attachMemory('main', { memory: { reason: 'one pod' } });
+    const first = await flowEngine.start(shipping);
+    await flowEngine.start(shipping);
+    assert.equal((await runs.find(first.id))?.status, 'completed');
+    assert.deepEqual(
+      logged().map((i) => [i?.['kind'], i?.['reason']]),
+      [
+        ['blueprints', 'one pod'],
+        ['runs', 'one pod'],
+      ],
+    );
+    assert.match(String(logged()[0]?.['hint']), /taken as given and cannot be checked/);
   });
 
   test('[flow-t279] a memory table store keeps a version as it was saved first', async () => {

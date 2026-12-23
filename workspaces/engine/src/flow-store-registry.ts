@@ -50,8 +50,9 @@ export interface FlowStoreRegistry<S, M extends S = S> {
    * The store of a name (`main` by default). Without an attached `main`, a memory one is made
    * for it (`attachMemory`).
    * @throws {DeveloperError} `leyyo.flow.engine.unknown-store` for another name never attached;
-   * `leyyo.flow.engine.memory-refused` for a memory `main` made after the start outside
-   * `development` and `test` without a reason.
+   * `leyyo.flow.engine.memory-refused` for a memory `main` outside `development` and `test`
+   * without a reason: one made by this call is not kept, and one attached before is refused here
+   * when no start checked it (a process that never starts `FlowEngineHost`).
    */
   get(name?: string): S;
   /** The store of a name (`main` by default), or `undefined`; makes none. */
@@ -59,7 +60,9 @@ export interface FlowStoreRegistry<S, M extends S = S> {
   /**
    * Checks the memory store `main` against the environment; `FlowEngineHost` calls it at the
    * start, so a memory store attached before the start is refused there, and one made later is
-   * checked when it is made.
+   * checked when it is made. Without a start, `get` checks it at the first call. Either way it is
+   * checked, and logged, once; before the config stage the variable cannot be read and the check
+   * waits.
    * @throws {DeveloperError} `leyyo.flow.engine.memory-refused`.
    */
   checkMemory(): void;
@@ -88,6 +91,8 @@ interface Attached<S> {
   readonly store: S;
   readonly options: FlowStoreAttachOptions;
   readonly isMemory: boolean;
+  /** Whether a memory store passed the check against the environment: checked, and logged, once. */
+  isChecked: boolean;
 }
 
 const NAME = /^[a-z][a-z0-9-]{0,62}$/;
@@ -125,6 +130,11 @@ export class FlowStoreRegistryImpl<S, M extends S = S> implements FlowStoreRegis
   get(name = FLOW_STORE_DEFAULT_NAME): S {
     const found = this._stores.get(name);
     if (found !== undefined) {
+      if (found.isMemory && !found.isChecked && name === FLOW_STORE_DEFAULT_NAME) {
+        // A process that never starts `FlowEngineHost` has no start to fail at: the first call
+        // that asks for the store checks it.
+        this._checkMemory(name, found);
+      }
       return found.store;
     }
     if (name !== FLOW_STORE_DEFAULT_NAME) {
@@ -139,7 +149,17 @@ export class FlowStoreRegistryImpl<S, M extends S = S> implements FlowStoreRegis
         },
       );
     }
-    return this.attachMemory(name);
+    // The memory `main` made by its first call: checked before it is kept, so a refused one
+    // fails the call that made it and keeps nothing.
+    const made: Attached<S> = {
+      store: this._kind.memory(),
+      options: {},
+      isMemory: true,
+      isChecked: false,
+    };
+    this._checkMemory(name, made);
+    this._stores.set(name, made);
+    return made.store;
   }
 
   find(name = FLOW_STORE_DEFAULT_NAME): S | undefined {
@@ -178,7 +198,7 @@ export class FlowStoreRegistryImpl<S, M extends S = S> implements FlowStoreRegis
         { kind: this._kind.kind, name, fix: 'Attach each store once, with a name of its own.' },
       );
     }
-    const attached: Attached<S> = { store, options, isMemory };
+    const attached: Attached<S> = { store, options, isMemory, isChecked: false };
     if (isMemory && this._isChecked && name === FLOW_STORE_DEFAULT_NAME) {
       // Made after the start (a memory `main` made by its first call): checked here, so a refused
       // one fails the call that made it and is never kept.
@@ -192,8 +212,14 @@ export class FlowStoreRegistryImpl<S, M extends S = S> implements FlowStoreRegis
     return this._kind.setup.replace('{name}', name);
   }
 
-  /** A warning in `development` and `test`, a reason everywhere else. */
+  /**
+   * A warning in `development` and `test`, a reason everywhere else. Each store is checked, and
+   * logged, once, whichever comes first: the start or the first call that asks for it.
+   */
   private _checkMemory(name: string, attached: Attached<S>): void {
+    if (attached.isChecked) {
+      return;
+    }
     const environment = deployment.environment;
     const { kind, what, reasonKey } = this._kind;
     if (environment === 'development' || environment === 'test') {
@@ -207,10 +233,19 @@ export class FlowStoreRegistryImpl<S, M extends S = S> implements FlowStoreRegis
           fix: `Attach a store: ${this._setup(name)}.`,
         },
       );
+      attached.isChecked = true;
       return;
     }
-    const reason = attached.options.memory?.reason ?? config.get(this._kind.config).reason;
-    if (reason === undefined || reason.trim() === '') {
+    if (!config.isLoaded) {
+      // A call before the config stage: the variable cannot be read yet, so the check waits for
+      // the start or for the first call after it.
+      return;
+    }
+    // The option first, the variable second; an empty text of one never hides the other.
+    const reason = [attached.options.memory?.reason, config.get(this._kind.config).reason].find(
+      (i) => typeof i === 'string' && i.trim() !== '',
+    );
+    if (reason === undefined) {
       throw new DeveloperError(
         'leyyo.flow.engine.memory-refused',
         `The store ${name} of ${what} would be in memory in ${environment}`,
@@ -226,7 +261,14 @@ export class FlowStoreRegistryImpl<S, M extends S = S> implements FlowStoreRegis
     developerWarnings.warn(
       'leyyo.flow.engine.memory.exception',
       `The store ${name} of ${what} is in memory in ${environment}`,
-      { kind, name, environment, reason },
+      {
+        kind,
+        name,
+        environment,
+        reason,
+        hint: `The reason is taken as given and cannot be checked. A memory store loses ${what} when the pod dies, and every pod keeps its own.`,
+      },
     );
+    attached.isChecked = true;
   }
 }

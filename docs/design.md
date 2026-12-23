@@ -760,7 +760,15 @@ The user decided on 2026-12-11: one registry per kind of store.
   `FLOW_TASKS_MEMORY_REASON`, `FLOW_TABLES_MEMORY_REASON`). `FlowEngineHost` checks the memory
   stores attached before the start and opens the run store `main` when one is attached;
   `recover` makes no store, so a service that imports the engine and runs no flow never meets the
-  refusal. The memory table store (`MemoryTableStore`) is filled with `save(ref, table)`; before,
+  refusal. A process that never starts `FlowEngineHost` has no start to fail at, so there the
+  first call that asks a registry for its `main` (`get()`, the engine's one way to a store) checks
+  it (the user, 2026-12-23): refused, the call fails and a `main` it would have made is not kept;
+  allowed, the line `leyyo.flow.engine.memory.exception` is logged then (now with a `hint`). Each
+  store is checked and logged once, whichever path comes first; a later call costs one flag beside
+  the lookup `get` does anyway. A call before the config stage is not checked yet (the variable
+  cannot be read there); the start or the next call is. `find()` checks nothing, as it makes
+  nothing. An empty option no longer hides the variable (before, `memory: { reason: '' }` was
+  refused although `FLOW_<KIND>_MEMORY_REASON` was set). The memory table store (`MemoryTableStore`) is filled with `save(ref, table)`; before,
   no table store meant no named table at all.
 - **What `use` keeps.** `flowEngine.use({ delayer, queue, secrets, isolation })`: the parts that
   are not stores. They are one of each per process, have no name, no backend setup and no state of

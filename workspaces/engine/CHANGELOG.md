@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.28 (2026-12-23)
+
+the memory reason: a blank option no longer hides the variable, and the first use checks a store that no start checked (prd.12)
+
 ## 0.1.27 (2026-12-15)
 
 Connectors get a signal aborted at the step's time limit (flow-268)
