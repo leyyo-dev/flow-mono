@@ -105,9 +105,9 @@ A signal record is `{ signal, runId }`, the signal as `[name, key]` in JSON.
 - **Races of the database.** A conflict of the database between two inserts of one key (MySQL may
   stop one as a deadlock) and pods that create the schema at once are retried by the record layer
   (`insertIfAbsent`, `ensure`). `findWaiting` and `findStale` read with the layer's `find`, on the same
-  indexes, a page after the last value read (`>=` it, the records read before dropped by their
-  keys), never by an offset of the whole set: a run whose lease is renewed or that ends while the
-  loop reads hides no other run (flow-t287, flow-t288).
+  indexes, a page after the last record read (`after` of the layer: its order value, then its
+  key), never by an offset: a run whose lease is renewed or that ends while the loop reads hides
+  no other run, however many share one lease time (flow-t287, flow-t288, flow-t289).
 
 ## Schema
 

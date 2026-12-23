@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.11 (2026-12-23)
+
+loops over a changing set page by after (record-60)
+
 ## 2.0.10 (2026-12-23)
 
 loops over a set that changes page by the order value and the keys seen, not by offset (record-60)

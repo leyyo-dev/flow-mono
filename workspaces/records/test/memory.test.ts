@@ -226,17 +226,18 @@ describe('the records run store', () => {
     );
   });
 
-  /** Runs `between` once, after the first page of `records.find` was read. */
+  /** Runs `between` once, after page `at` of `records.find` was read (the first one unless given). */
   const afterFirstPage = (
     records: RecordsRunStore['runs'],
     between: () => Promise<void>,
+    at = 1,
   ): { readonly limits: number[] } => {
     const find = records.find.bind(records);
     const limits: number[] = [];
     vi.spyOn(records, 'find').mockImplementation(async (query) => {
       const page = await find(query);
       limits.push(query.limit);
-      if (limits.length === 1) {
+      if (limits.length === at) {
         await between();
       }
       return page;
@@ -289,17 +290,26 @@ describe('the records run store', () => {
     );
   });
 
-  test('[flow-t289] stale runs with one lease time are each found once, also more of them than one read takes', async () => {
+  test('[flow-t289] stale runs of one lease time, more of them than one read takes, are each found once while runs read before leave the set', async () => {
     const { store } = await memoryStore();
-    // 1100 runs of one millisecond, then 150 later ones: the pages grow to the biggest read.
-    for (let index = 0; index < 1250; index++) {
-      await store.insert(staleRun(index, index < 1100 ? 0 : index));
+    // 1600 runs whose leases ended in one millisecond: their order is the record key alone.
+    for (let index = 0; index < 1600; index++) {
+      await store.insert(staleRun(index, 0));
     }
-    const { limits } = afterFirstPage(store.runs, () => Promise.resolve());
+    // After the third page: 501 runs of the first two are gone (ended and removed elsewhere).
+    afterFirstPage(
+      store.runs,
+      async () => {
+        for (let index = 0; index <= 500; index++) {
+          await store.runs.remove(staleRun(index).id);
+        }
+      },
+      3,
+    );
     const found = (await store.findStale('2026-12-02T11:00:00.000Z')).map((r) => r.id);
-    assert.equal(new Set(found).size, 1250);
-    assert.equal(found.length, 1250);
-    assert.deepEqual(limits, [500, 1000, 1000]);
+    assert.equal(new Set(found).size, found.length);
+    const expected = Array.from({ length: 1600 }, (_, index) => staleRun(index).id);
+    assert.deepEqual([...found].sort(), expected);
   });
 
   test('[flow-t262] the old collection of 0.x is never read or dropped; its runs simply never go on', async () => {

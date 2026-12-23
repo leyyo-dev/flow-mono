@@ -700,17 +700,21 @@ the mapping of every `RunStore` method.
   renewed, a run taken over or ended by another pod) pulls every later record forward by one, and
   the loop steps over one. For `findStale` that was a dead run left until the next recovery; for
   `findWaiting` and the saga's `signal` a waiting run that never got its signal; for the inbox a
-  task missing from one answer. Each of the three loops now goes on after the last order value it
-  read:
+  task missing from one answer. Each of the three loops now goes on after the last record it read:
   - `RecordsRunStore._all` (`findStale` by `leaseMs`, `findWaiting` and the signals of a run by
-    `runId`): the record layer takes no condition on the record key, so "(a > x) OR (a = x AND
-    key > k)" cannot be written. The next page asks `order >= last`, the records that share the
-    last value are read again and dropped by their keys, and the page grows by their count
-    (flow-t287, flow-t288). Past the layer's biggest read (`RECORD_MAX_LIMIT`, 1000) the rest of
-    one value is stepped over by an offset inside that value (flow-t289): only there, with more
-    than 500 matching records of one order value and one of them leaving meanwhile, a record may
-    still wait for the next round. A full page that brings nothing new (records whose order value
-    was raised meanwhile) widens the next read, so the loop always ends. No index changed.
+    `runId`): `find` of the record layer with `after`, the place of the last record of the page
+    (`storeMatcher.position(last, orderBy)`: its order value, then its key), which is the exact
+    keyset "(a > x) OR (a = x AND key > k)", written by the layer in the statement of the SQL
+    stores and read past by its base on the document stores. One query of 500 a page, no offset
+    anywhere; a record that leaves an earlier page moves nothing (flow-t287, flow-t288), however
+    many records share one order value (flow-t289: 1600 runs of one lease time, 501 of them
+    removed between two pages, each found once). A record whose order value was raised meanwhile
+    may come again behind the place and is kept once, by its key. No index changed; the range of
+    `@leyyo/record` in `@leyyo/flow-records` is `^0.1.17`, the version that has `after`.
+    For some hours of 2026-12-23, before the layer had `after`, the loop asked `order >= last`,
+    dropped the keys it had seen and grew the page, with an offset inside one value past the
+    layer's biggest read (1000), where more than 500 records leaving at once could still hide
+    one; that code is gone.
   - `SagaWaits._list` and `EntityTaskStore._all` (entities): the id is a field, so the keyset is
     exact: `orderBy id` and the page after the last id (flow-t291, flow-t290). Before, these
     lists had no order at all, so their offset pages were not even stable. First written as an
