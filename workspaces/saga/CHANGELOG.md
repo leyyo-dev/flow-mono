@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.40 (2026-12-23)
+
+loops over a set that changes page by keyset: reindex, updateMany, ACL moves, the mirror copy, the key list; page tokens are total across isolations (record-60)
+
 ## 2.0.39 (2026-12-23)
 
 loops over a set that changes page by the order value and the keys seen, not by offset (record-60)

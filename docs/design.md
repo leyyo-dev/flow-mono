@@ -712,9 +712,14 @@ the mapping of every `RunStore` method.
     still wait for the next round. A full page that brings nothing new (records whose order value
     was raised meanwhile) widens the next read, so the loop always ends. No index changed.
   - `SagaWaits._list` and `EntityTaskStore._all` (entities): the id is a field, so the keyset is
-    exact: `orderBy id`, `id > last` (flow-t291, flow-t290). Before, these lists had no order at
-    all, so their offset pages were not even stable. `pageToken` of `Repo.list` (the same keyset,
-    `@leyyo/entity` 2.0.127) is not used: the range of the packages still starts at 2.0.106.
+    exact: `orderBy id` and the page after the last id (flow-t291, flow-t290). Before, these
+    lists had no order at all, so their offset pages were not even stable. First written as an
+    explicit `id > last` condition, each page with a count query, because the range of
+    `@leyyo/entity` started at 2.0.106; later on 2026-12-23 (todo record-60 of
+    leyyo/common-mono; decided by proposal, by the session that works the todo, not by the user
+    yet) the range of `@leyyo/flow-entity` and `@leyyo/flow-saga` was raised to `^2.0.127`, the
+    version that has them, and the loops use `pageToken` of `Repo.list` (the same keyset) with
+    `shouldCount: false`: one query a page, `more` and the token end the loop.
 - **Moving from 0.x.** The runs of `flow_runs` are not carried over by themselves, and no table is
   ever dropped by the package: a service with runs that have not ended copies them once (the run
   is the field `run` of the old record, its revision `_revision`; `insert` keeps the id, so a

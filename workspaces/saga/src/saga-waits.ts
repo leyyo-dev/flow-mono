@@ -194,9 +194,9 @@ export class SagaWaits {
 
   /**
    * The runs of the sagas defined here that match, page by page in the order of their ids. A page
-   * goes on after the last id read (`id > last`), never at an offset: a run that leaves the set
-   * meanwhile (another pod claims it, its wait ends) pulls no later run past the loop, so a signal
-   * misses no waiting run.
+   * goes on after the last run read (the page token of the list, a keyset), never at an offset: a
+   * run that leaves the set meanwhile (another pod claims it, its wait ends) pulls no later run
+   * past the loop, so a signal misses no waiting run. No page is counted (`shouldCount: false`).
    */
   private async _list(
     where: readonly { name: string; op: string; values: unknown[] }[],
@@ -206,18 +206,23 @@ export class SagaWaits {
       return [];
     }
     const runs: SagaRunRecord<object>[] = [];
+    let pageToken: string | undefined;
     for (;;) {
-      const last = runs.at(-1)?.id;
-      const after = last === undefined ? [] : [{ name: 'id', op: 'gt', values: [last] }];
       const page = await runStore.repo().list(
         {
-          where: [{ name: 'saga', op: 'in', values: [...fqns] }, ...where, ...after],
+          where: [{ name: 'saga', op: 'in', values: [...fqns] }, ...where],
           orderBy: [{ name: 'id', direction: 'asc' }],
         } as never,
-        { limit: PAGE, isConsistent: true },
+        {
+          limit: PAGE,
+          isConsistent: true,
+          shouldCount: false,
+          ...(pageToken === undefined ? {} : { pageToken }),
+        },
       );
       runs.push(...(page.items as SagaRunRecord<object>[]));
-      if (page.items.length < PAGE) {
+      pageToken = page.pagination.nextPageToken;
+      if (page.pagination.more !== true || pageToken === undefined) {
         return runs;
       }
     }
