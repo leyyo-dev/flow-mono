@@ -21,6 +21,7 @@ import {
 } from '@leyyo/flow-saga-temporal';
 import { Client, Connection } from '@temporalio/client';
 import { NativeConnection, type Worker } from '@temporalio/worker';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // The shop runs its order sagas on Temporal: the same steps as on the record store.
 const address = process.env['FLOW_TEMPORAL_ADDRESS'];
@@ -197,6 +198,11 @@ const reset = (): void => {
 };
 
 describe.skipIf(address === undefined)('sagas on Temporal (FLOW_TEMPORAL_ADDRESS)', () => {
+  vitestKit.useRealRun({
+    package: '@leyyo/flow-saga-temporal',
+    target: 'Temporal development server (temporalio/temporal:latest)',
+    kind: 'container',
+  });
   beforeAll(async () => {
     await lifecycle.start();
     connection = await Connection.connect({ address: address ?? '' });

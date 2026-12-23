@@ -18,6 +18,7 @@ import { SqlPostgres } from '@leyyo/sql-postgres';
 import type { RecordsRunStore } from '@leyyo/flow-records';
 import { recordsRunStore, runStoreSuite } from './run-store-suite.ts';
 import { schemaRaceTest } from './schema-race.ts';
+import { vitestKit } from '@leyyo/test/vitest';
 
 // The records store on real servers, each when its keys are set (the keys of the drivers'
 // configs); skipped otherwise. Each run makes a place of its own (a schema, a database, a scope)
@@ -94,6 +95,11 @@ function serverSuite(name: string, create: (place: string) => Promise<ServerTarg
 describe.skipIf(testTool.envOf('SQL_POSTGRES')['host'] === undefined)(
   'postgres',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/flow-records',
+      target: 'PostgreSQL 16 (postgres:16-alpine)',
+      kind: 'container',
+    });
     serverSuite('postgres', async (place) => {
       const prefix = place.replaceAll('_', '-');
       const database = SqlPostgres.create(`${prefix}-db`).configure(sql('SQL_POSTGRES')).attach();
@@ -116,6 +122,11 @@ describe.skipIf(testTool.envOf('SQL_POSTGRES')['host'] === undefined)(
 describe.skipIf(testTool.envOf('SQL_MYSQL')['host'] === undefined)(
   'mysql',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/flow-records',
+      target: 'MySQL 8.4 (mysql:8.4)',
+      kind: 'container',
+    });
     serverSuite('mysql', async (place) => {
       const prefix = place.replaceAll('_', '-');
       const database = SqlMysql.create(`${prefix}-db`).configure(sql('SQL_MYSQL')).attach();
@@ -138,6 +149,11 @@ describe.skipIf(testTool.envOf('SQL_MYSQL')['host'] === undefined)(
 describe.skipIf(testTool.envOf('SQL_MSSQL')['host'] === undefined)(
   'mssql',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/flow-records',
+      target: 'SQL Server 2025 (mcr.microsoft.com/mssql/server:2025-latest)',
+      kind: 'container',
+    });
     serverSuite('mssql', async (place) => {
       const prefix = place.replaceAll('_', '-');
       const database = SqlMssql.create(`${prefix}-db`)
@@ -170,6 +186,11 @@ describe.skipIf(testTool.envOf('SQL_MSSQL')['host'] === undefined)(
 describe.skipIf(testTool.envOf('SQL_ORACLE')['host'] === undefined)(
   'oracle',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/flow-records',
+      target: 'Oracle Database 23ai Free (gvenzl/oracle-free:23-slim)',
+      kind: 'container',
+    });
     serverSuite('oracle', async (place) => {
       const prefix = place.replaceAll('_', '-');
       const database = SqlOracle.create(`${prefix}-db`).configure(sql('SQL_ORACLE')).attach();
@@ -194,6 +215,11 @@ const mongo = testTool.envOf('DOCUMENT_MONGODB');
 describe.skipIf(mongo['url'] === undefined)(
   'mongodb',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/flow-records',
+      target: 'MongoDB 8 (mongo:8)',
+      kind: 'container',
+    });
     serverSuite('mongodb', async (place) => {
       const prefix = place.replaceAll('_', '-');
       const document = DocumentMongodb.create(`${prefix}-doc`)
@@ -221,6 +247,11 @@ const couchbase = testTool.envOf('DOCUMENT_COUCHBASE');
 describe.skipIf(couchbase['url'] === undefined)(
   'couchbase',
   () => {
+    vitestKit.useRealRun({
+      package: '@leyyo/flow-records',
+      target: 'Couchbase Server 8.0.3 (couchbase/server:8.0.3)',
+      kind: 'container',
+    });
     serverSuite('couchbase', async (place) => {
       const prefix = place.replaceAll('_', '-');
       const document = DocumentCouchbase.create(`${prefix}-doc`)
