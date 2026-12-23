@@ -104,8 +104,10 @@ A signal record is `{ signal, runId }`, the signal as `[name, key]` in JSON.
   another tenant as missing (`flowEngine.find`, `cancel`, `wake`, `drive`; flow-t238, flow-t239).
 - **Races of the database.** A conflict of the database between two inserts of one key (MySQL may
   stop one as a deadlock) and pods that create the schema at once are retried by the record layer
-  (`insertIfAbsent`, `ensure`). `findWaiting` and `findStale` page with the layer's `find` and its
-  `offset`, on the same indexes.
+  (`insertIfAbsent`, `ensure`). `findWaiting` and `findStale` read with the layer's `find`, on the same
+  indexes, a page after the last value read (`>=` it, the records read before dropped by their
+  keys), never by an offset of the whole set: a run whose lease is renewed or that ends while the
+  loop reads hides no other run (flow-t287, flow-t288).
 
 ## Schema
 

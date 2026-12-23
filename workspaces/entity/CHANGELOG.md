@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.31 (2026-12-23)
+
+loops over a set that changes page by the order value and the keys seen, not by offset (record-60)
+
 ## 0.1.30 (2026-12-23)
 
 tests find outbox events by content, not by position among ties; lock: the new record stores

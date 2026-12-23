@@ -1,10 +1,10 @@
-import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
-import { entityContext } from '@leyyo/entity';
+import { entityContext, repositories } from '@leyyo/entity';
 import { MemoryRecordStore } from '@leyyo/record/testing';
-import { FlowTaskEntity } from '@leyyo/flow-entity';
+import { FlowTaskEntity, FlowTaskRecord } from '@leyyo/flow-entity';
 import { flowEngine, flowTasks, TaskChangedError, type TaskStore } from '@leyyo/flow-engine';
 import { FlowRunRecords } from '@leyyo/flow-records';
 import type { BlueprintJson } from '@leyyo/flow-types';
@@ -68,5 +68,36 @@ describe('human tasks on entities', () => {
       [(await flowEngine.find(run.id))?.status, (await flowTasks.inbox({ user: 'umut' })).items],
       ['completed', []],
     );
+  });
+
+  test('[flow-t290] a task answered between two pages of the inbox hides no other open task', async () => {
+    const ids: string[] = [];
+    for (let index = 0; index < 120; index++) {
+      const run = await flowEngine.start(inspection, { input: { mechanic: 'umut' } });
+      ids.push(`${run.id}:check:1`);
+    }
+    const repo = repositories.find(FlowTaskRecord);
+    assert.ok(repo !== undefined);
+    const list = repo.list.bind(repo);
+    let answered = '';
+    const spy = vi.spyOn(repo, 'list').mockImplementation(async (...args) => {
+      const page = await list(...args);
+      if (answered === '') {
+        // A mechanic answers a task of the first page while the second one is read.
+        answered = String(page.items[3]?.['id']);
+        await flowTasks.complete(answered, { user: 'umut' }, 'fit');
+      }
+      return page;
+    });
+    try {
+      const inbox = await tasks.findOpen({ user: 'umut' }, { limit: 200, offset: 0 });
+      const found = new Set(inbox.items.map((t) => t.id));
+      assert.deepEqual(
+        ids.filter((id) => id !== answered && !found.has(id)),
+        [],
+      );
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

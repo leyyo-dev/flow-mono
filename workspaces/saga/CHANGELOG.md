@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.39 (2026-12-23)
+
+loops over a set that changes page by the order value and the keys seen, not by offset (record-60)
+
 ## 2.0.38 (2026-12-15)
 
 Run and saga isolation from entityContext.isolationValues() (entity-713)

@@ -752,6 +752,45 @@ describe('waits and deadlines', () => {
     });
   });
 
+  test('[flow-t291] a run whose wait ends between two pages of a signal hides no other waiting run from it', async () => {
+    const saga = definePayByTransfer();
+    await withHandlers(async () => {
+      // A company pays 120 orders with one transfer: every run waits for the same key.
+      const ids = Array.from(
+        { length: 120 },
+        (_, index) => `bulk-${String(index).padStart(3, '0')}`,
+      );
+      for (const id of ids) {
+        await saga.start({ orderId: 'o-bulk', amount: 900 }, { id });
+      }
+      const repo = runStore.repo();
+      const list = repo.list.bind(repo);
+      let pages = 0;
+      const spy = vi.spyOn(repo, 'list').mockImplementation(async (...args) => {
+        const page = await list(...args);
+        pages++;
+        if (pages === 1) {
+          // The wait of a run of the first page times out on another pod meanwhile.
+          await sagas.wake('bulk-003', later(4 * DAY));
+        }
+        return page;
+      });
+      try {
+        assert.equal(await sagas.signal('velo.payments.transfer-received', 'o-bulk', {}), 119);
+      } finally {
+        spy.mockRestore();
+      }
+      const waiting = [];
+      for (const id of ids) {
+        const status = (await saga.find(id))?.status;
+        if (status !== 'completed') {
+          waiting.push([id, status]);
+        }
+      }
+      assert.deepEqual(waiting, [['bulk-003', 'compensated']]);
+    });
+  });
+
   test('[saga-t39] a wait that times out undoes the completed steps', async () => {
     const saga = definePayByTransfer();
     await withHandlers(async () => {

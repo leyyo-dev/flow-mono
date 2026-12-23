@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ConflictError, logger } from '@leyyo/core';
 import {
+  RECORD_MAX_LIMIT,
   RecordCollection,
   type StoreCondition,
   type StoreValue,
@@ -246,7 +247,17 @@ class RecordsRunStoreImpl implements RecordsRunStore {
     );
   }
 
-  /** Every record that matches, a page at a time, with the offset of the record layer. */
+  /**
+   * Every record that matches, a page at a time, each once. A page goes on after the last order
+   * value read (a keyset: `order >= last`), never at an offset of the whole set, so a record that
+   * leaves the set while the loop reads (another pod renews a lease, takes a run over or removes a
+   * signal) pulls no later record past the loop. The record layer takes no condition on the key,
+   * so the records that share the last value are read again and dropped by their keys; the page
+   * grows by their count, and past the layer's biggest read (`RECORD_MAX_LIMIT`) the rest of them
+   * is stepped over by an offset inside that one value. Only there the old gap is left: more than
+   * `RECORD_MAX_LIMIT - PAGE` matching records with one order value, one of them leaving meanwhile.
+   * The order field holds a text or a number in every record that matches.
+   */
   private async _all<T>(
     records: RecordCollection,
     where: readonly StoreCondition[],
@@ -254,16 +265,37 @@ class RecordsRunStoreImpl implements RecordsRunStore {
     map: (found: SystemRecord) => T,
   ): Promise<T[]> {
     const items: T[] = [];
-    for (let offset = 0; ; offset += PAGE) {
+    const keys = new Set<string>();
+    let last: string | number | undefined;
+    // How many of the records read hold the last order value: the next page starts with them.
+    let ties = 0;
+    for (;;) {
+      const limit = Math.min(PAGE + ties, RECORD_MAX_LIMIT);
+      const offset = PAGE + ties - limit;
       const page = await records.find({
-        where,
+        where: last === undefined ? where : [...where, { path: order, op: 'gte', values: [last] }],
         orderBy: [{ path: order, direction: 'asc' }],
-        limit: PAGE,
-        offset,
+        limit,
+        ...(offset === 0 ? {} : { offset }),
       });
-      items.push(...page.map((r) => map(r)));
-      if (page.length < PAGE) {
+      const before = items.length;
+      for (const record of page) {
+        if (keys.has(record.key)) {
+          continue;
+        }
+        keys.add(record.key);
+        items.push(map(record));
+        const value = record.value[order] as string | number;
+        ties = value === last ? ties + 1 : 1;
+        last = value;
+      }
+      if (page.length < limit) {
         return items;
+      }
+      if (items.length === before) {
+        // A full page of records read before: some got a later order value meanwhile and stand
+        // in the way. The next page reads past them, so the loop always ends.
+        ties += PAGE;
       }
     }
   }

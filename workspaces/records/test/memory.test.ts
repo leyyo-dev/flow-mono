@@ -12,6 +12,7 @@ import {
   RunChangedError,
 } from '@leyyo/flow-engine';
 import { FlowRunRecords, type RecordsRunStore } from '@leyyo/flow-records';
+import type { FlowRun } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { paidWait, recordsRunStore, runStoreSuite, shopRun } from './run-store-suite.ts';
 import { schemaRaceTest } from './schema-race.ts';
@@ -223,6 +224,82 @@ describe('the records run store', () => {
       (await store.findWaiting({ name: 'order-paid', key: 'o-41' })).map((r) => r.id),
       ['r-40'],
     );
+  });
+
+  /** Runs `between` once, after the first page of `records.find` was read. */
+  const afterFirstPage = (
+    records: RecordsRunStore['runs'],
+    between: () => Promise<void>,
+  ): { readonly limits: number[] } => {
+    const find = records.find.bind(records);
+    const limits: number[] = [];
+    vi.spyOn(records, 'find').mockImplementation(async (query) => {
+      const page = await find(query);
+      limits.push(query.limit);
+      if (limits.length === 1) {
+        await between();
+      }
+      return page;
+    });
+    return { limits };
+  };
+  /** A label run of a dead pod whose lease ended `index` milliseconds after ten. */
+  const staleRun = (index: number, leaseMs = index): FlowRun =>
+    shopRun(`r-${String(index).padStart(4, '0')}`, {
+      status: 'running',
+      owner: 'dead-pod',
+      leaseUntil: new Date(Date.parse('2026-12-02T10:00:00.000Z') + leaseMs).toISOString(),
+    });
+
+  test('[flow-t287] a lease renewed between two pages of the stale runs skips no other stale run', async () => {
+    const { store } = await memoryStore();
+    for (let index = 0; index < 620; index++) {
+      await store.insert(staleRun(index));
+    }
+    // Another pod renews the lease of a run of the first page while the second one is read.
+    const { limits } = afterFirstPage(store.runs, async () => {
+      await store.update({ ...staleRun(3), leaseUntil: '2026-12-03T10:00:00.000Z' });
+    });
+    const found = (await store.findStale('2026-12-02T11:00:00.000Z')).map((r) => r.id);
+    assert.equal(limits.length, 2);
+    assert.equal(new Set(found).size, found.length);
+    const expected = Array.from({ length: 620 }, (_, index) => staleRun(index).id);
+    assert.deepEqual([...found].sort(), expected);
+  });
+
+  test('[flow-t288] a run that ends between two pages of a signal hides no other waiting run', async () => {
+    const { store } = await memoryStore();
+    for (let index = 0; index < 620; index++) {
+      await store.insert(
+        shopRun(`r-${String(index).padStart(4, '0')}`, { waits: [paidWait('o-50')] }),
+      );
+    }
+    // The wait of a run of the first page timed out on another pod: its signal is removed.
+    afterFirstPage(store.signals, async () => {
+      await store.update(shopRun('r-0003', { status: 'failed', waits: [] }));
+    });
+    const found = (await store.findWaiting({ name: 'order-paid', key: 'o-50' })).map((r) => r.id);
+    const expected = Array.from(
+      { length: 620 },
+      (_, index) => `r-${String(index).padStart(4, '0')}`,
+    );
+    assert.deepEqual(
+      [...found].sort(),
+      expected.filter((id) => id !== 'r-0003'),
+    );
+  });
+
+  test('[flow-t289] stale runs with one lease time are each found once, also more of them than one read takes', async () => {
+    const { store } = await memoryStore();
+    // 1100 runs of one millisecond, then 150 later ones: the pages grow to the biggest read.
+    for (let index = 0; index < 1250; index++) {
+      await store.insert(staleRun(index, index < 1100 ? 0 : index));
+    }
+    const { limits } = afterFirstPage(store.runs, () => Promise.resolve());
+    const found = (await store.findStale('2026-12-02T11:00:00.000Z')).map((r) => r.id);
+    assert.equal(new Set(found).size, 1250);
+    assert.equal(found.length, 1250);
+    assert.deepEqual(limits, [500, 1000, 1000]);
   });
 
   test('[flow-t262] the old collection of 0.x is never read or dropped; its runs simply never go on', async () => {

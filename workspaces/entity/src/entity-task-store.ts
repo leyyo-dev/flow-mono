@@ -153,17 +153,22 @@ class EntityTaskStore implements TaskStore {
     };
   }
 
-  /** Every record that matches, page by page. */
+  /**
+   * Every record that matches, page by page in the order of the ids. A page goes on after the
+   * last id read (`id > last`), never at an offset: a task answered meanwhile pulls no later task
+   * past the loop.
+   */
   private async _all(
     where: readonly { name: string; op: string; values: unknown[] }[],
   ): Promise<FlowTask[]> {
     const tasks: FlowTask[] = [];
-    for (let offset = 0; ; offset += PAGE) {
-      const page = await this._repo().list({ where } as never, {
-        limit: PAGE,
-        offset,
-        isConsistent: true,
-      });
+    for (;;) {
+      const last = tasks.at(-1)?.id;
+      const after = last === undefined ? [] : [{ name: 'id', op: 'gt', values: [last] }];
+      const page = await this._repo().list(
+        { where: [...where, ...after], orderBy: [{ name: 'id', direction: 'asc' }] } as never,
+        { limit: PAGE, isConsistent: true },
+      );
       tasks.push(...page.items.map((doc) => this._taskOf(doc)));
       if (page.items.length < PAGE) {
         return tasks;

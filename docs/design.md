@@ -692,9 +692,29 @@ the mapping of every `RunStore` method.
   left until a skew is seen.
 - **Races of the database,** as scheduler-records found them: two pods creating the schema at once
   on PostgreSQL (flow-t250), and an insert that MySQL stops as a deadlock. The record layer retries
-  both itself since todo entity-711 of leyyo/common-mono (2026-12-02), and gives `find` an offset,
-  with which `findWaiting` and `findStale` page; the store reads the record store's collection
-  nowhere.
+  both itself since todo entity-711 of leyyo/common-mono (2026-12-02); the store reads the record
+  store's collection nowhere.
+- **Loops over a set that changes page by a keyset, never by an offset** (record-60, 2026-12-23;
+  decided by proposal, by the session that works the todo, not by the user yet). An offset counts
+  from the start of the set: a record that leaves an earlier page while the loop reads (a lease
+  renewed, a run taken over or ended by another pod) pulls every later record forward by one, and
+  the loop steps over one. For `findStale` that was a dead run left until the next recovery; for
+  `findWaiting` and the saga's `signal` a waiting run that never got its signal; for the inbox a
+  task missing from one answer. Each of the three loops now goes on after the last order value it
+  read:
+  - `RecordsRunStore._all` (`findStale` by `leaseMs`, `findWaiting` and the signals of a run by
+    `runId`): the record layer takes no condition on the record key, so "(a > x) OR (a = x AND
+    key > k)" cannot be written. The next page asks `order >= last`, the records that share the
+    last value are read again and dropped by their keys, and the page grows by their count
+    (flow-t287, flow-t288). Past the layer's biggest read (`RECORD_MAX_LIMIT`, 1000) the rest of
+    one value is stepped over by an offset inside that value (flow-t289): only there, with more
+    than 500 matching records of one order value and one of them leaving meanwhile, a record may
+    still wait for the next round. A full page that brings nothing new (records whose order value
+    was raised meanwhile) widens the next read, so the loop always ends. No index changed.
+  - `SagaWaits._list` and `EntityTaskStore._all` (entities): the id is a field, so the keyset is
+    exact: `orderBy id`, `id > last` (flow-t291, flow-t290). Before, these lists had no order at
+    all, so their offset pages were not even stable. `pageToken` of `Repo.list` (the same keyset,
+    `@leyyo/entity` 2.0.127) is not used: the range of the packages still starts at 2.0.106.
 - **Moving from 0.x.** The runs of `flow_runs` are not carried over by themselves, and no table is
   ever dropped by the package: a service with runs that have not ended copies them once (the run
   is the field `run` of the old record, its revision `_revision`; `insert` keeps the id, so a

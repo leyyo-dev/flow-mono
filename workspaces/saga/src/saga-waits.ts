@@ -192,7 +192,12 @@ export class SagaWaits {
     return sagaDriver.resume(plan, run);
   }
 
-  /** The runs of the sagas defined here that match, page by page. */
+  /**
+   * The runs of the sagas defined here that match, page by page in the order of their ids. A page
+   * goes on after the last id read (`id > last`), never at an offset: a run that leaves the set
+   * meanwhile (another pod claims it, its wait ends) pulls no later run past the loop, so a signal
+   * misses no waiting run.
+   */
   private async _list(
     where: readonly { name: string; op: string; values: unknown[] }[],
   ): Promise<SagaRunRecord<object>[]> {
@@ -201,14 +206,16 @@ export class SagaWaits {
       return [];
     }
     const runs: SagaRunRecord<object>[] = [];
-    for (let offset = 0; ; offset += PAGE) {
-      const page = await runStore
-        .repo()
-        .list({ where: [{ name: 'saga', op: 'in', values: [...fqns] }, ...where] } as never, {
-          limit: PAGE,
-          offset,
-          isConsistent: true,
-        });
+    for (;;) {
+      const last = runs.at(-1)?.id;
+      const after = last === undefined ? [] : [{ name: 'id', op: 'gt', values: [last] }];
+      const page = await runStore.repo().list(
+        {
+          where: [{ name: 'saga', op: 'in', values: [...fqns] }, ...where, ...after],
+          orderBy: [{ name: 'id', direction: 'asc' }],
+        } as never,
+        { limit: PAGE, isConsistent: true },
+      );
       runs.push(...(page.items as SagaRunRecord<object>[]));
       if (page.items.length < PAGE) {
         return runs;
