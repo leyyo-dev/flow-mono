@@ -37,6 +37,16 @@ typed by hand: `@Fqn(FQN)`, `@ErrorDef(FQN, { ... })` and `@Config(FQN, ...)` ad
 - `describe`/`test` are imported from `vitest` (never `it`); assertions use `node:assert`
   (`import { strict as assert } from 'node:assert'`), never Vitest's `expect`.
 - Test runs are quiet: test workers write nothing to stdout (`vitest.setup.ts`).
+- `npm run test:dist` runs the tests on the built packages (after `npm run build`);
+  `LEYYO_TEST_MODE` is `dist` then, `source` otherwise (`vitest.shared.ts`). What a package exports
+  is imported by its name, never from `../src/...`; a test reaches an internal through the public
+  API where it can (the repository of the runs through `repositories.find(SagaRun)`, the run store's
+  reset through `sagas.$testReset()`, never `../src/run-store.ts`). A test that needs an internal
+  module itself is a test of the sources only: it is skipped under `dist` (`test.skipIf(IS_DIST)` /
+  `describe.skipIf(IS_DIST)`, `IS_DIST = process.env['LEYYO_TEST_MODE'] === 'dist'`) and loads the
+  module with `await import(...)` in a `beforeAll` or in the test, never with a static import,
+  which would register the package's classes a second time beside the built copy (`FQN "…" is
+already used`) (2026-12-23).
 - A run against the real servers is recorded in `docs/real-runs.json`: every suite gated on a
   server's keys says what it runs against (`vitestKit.useRealRun(...)` of `@leyyo/test/vitest`,
   first in its `describe`). Record with a full run, the server keys set and `LEYYO_REAL_RUNS=1`

@@ -12,9 +12,8 @@ import {
   ValidationError,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { runStore } from '../src/run-store.ts';
 import { Command, CommandDto, CommandHandler, commands, type CommandExecutor } from '@leyyo/cqrs';
-import { repositories, type OutboxEvent } from '@leyyo/entity';
+import { repositories, type OutboxEvent, type Repo } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import { FlowHost, FlowSettings } from '@leyyo/flow';
@@ -22,12 +21,14 @@ import {
   SagaHost,
   SagaRunNotFailedError,
   SagaSettings,
+  SagaRun,
   SagaRunEntity,
   sagas,
   SagaStepTimeoutError,
   SagaTimeoutError,
   SagaWaitTimeoutError,
   type Saga,
+  type SagaRunRecord,
 } from '@leyyo/flow-saga';
 
 // The commands of the services a placed order goes through.
@@ -666,8 +667,9 @@ describe('definitions', () => {
       }),
       'leyyo.flow.saga.unknown-store',
     );
-    // Too late once the repository exists (reading sagas.runs above made it).
-    runStore.$testReset();
+    // Too late once the repository exists (reading sagas.runs above made it); the reset of the
+    // sagas forgets the attached store and leaves the repository.
+    sagas.$testReset();
     assert.equal(
       testTool.codeOf(() => {
         SagaRunEntity.create().configure({ collection: 'late' }).attach();
@@ -763,7 +765,9 @@ describe('waits and deadlines', () => {
       for (const id of ids) {
         await saga.start({ orderId: 'o-bulk', amount: 900 }, { id });
       }
-      const repo = runStore.repo();
+      // The repository of the runs, which the starts above made; the store of the runs reads it.
+      const repo = repositories.find(SagaRun) as unknown as Repo<SagaRunRecord> | undefined;
+      assert.ok(repo !== undefined);
       const list = repo.list.bind(repo);
       let pages = 0;
       const spy = vi.spyOn(repo, 'list').mockImplementation(async (...args) => {
