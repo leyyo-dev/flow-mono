@@ -47,6 +47,14 @@
       "date": "2026-12-23",
       "result": "pass",
       "tests": 6
+    },
+    {
+      "package": "@leyyo/flow-saga-temporal",
+      "target": "Temporal development server (temporalio/temporal:latest)",
+      "kind": "container",
+      "date": "2026-12-23",
+      "result": "pass",
+      "tests": 12
     }
   ]
 }
