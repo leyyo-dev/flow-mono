@@ -28,7 +28,7 @@ export const flowRunStores: FlowStoreRegistry<RunStore> = new FlowStoreRegistryI
     runStoreOpening.watch.added(store);
   },
   onReset: () => {
-    runStoreOpening.watch.unwatch();
+    runStoreOpening.close();
   },
 });
 

@@ -15,6 +15,7 @@ import { FlowRunRecords, type RecordsRunStore } from '@leyyo/flow-records';
 import type { FlowRun } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { paidWait, recordsRunStore, runStoreSuite, shopRun } from './run-store-suite.ts';
+import { lateAttachTest } from './late-attach.ts';
 import { schemaRaceTest } from './schema-race.ts';
 
 let count = 0;
@@ -339,4 +340,11 @@ describe('the records run store', () => {
     testMatch.like(await flowEngine.find(run.id), { status: 'completed' });
     assert.deepEqual([...entity.docs('flow_runs').entries()], [['r-old', old]]);
   });
+});
+
+lateAttachTest('memory', async () => {
+  // Strict, so a collection nobody made fails as on a database.
+  const store = MemoryRecordStore.create('flow-late').strictSchema(true).attach();
+  await store.connect();
+  return { store, dispose: () => store.close() };
 });

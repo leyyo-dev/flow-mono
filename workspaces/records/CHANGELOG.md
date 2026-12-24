@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.14 (2026-12-24)
+
+flow-engine: a call that waited for a store that did not open fails with its error, and the next one opens it again (record-39)
+
 ## 2.0.13 (2026-12-24)
 
 a runner started late states its drain budget; a call made while a late run store opens waits for it (record-39)

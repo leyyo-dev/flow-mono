@@ -779,8 +779,8 @@ The user decided on 2026-12-11: one registry per kind of store.
   `@leyyo/core`, kept by `runStoreOpening`), and the host opens it the same way, once per store.
   `openLate` (`verify`) waits for an opening begun inside the start and stops the start on its
   error, as `open` does; after the start the error is logged (`a run store attached after the
-start failed to open`) and never thrown into the caller of `attach()`, and the next start tries
-  again. The shutdown ends the watch. Unchanged: a memory `main` attached after the start was
+start failed to open`) and never thrown into the caller of `attach()`, and the next call of the
+  engine tries again. The shutdown ends the watch. Unchanged: a memory `main` attached after the start was
   checked at its attach already (prd.12); the blueprint, task and table stores have no `open`;
   a store of another name is opened by nobody, early or late; once a first call made the memory
   `main`, a `main` attached later is refused (`leyyo.flow.engine.name-taken`). The records store goes through the record
@@ -790,12 +790,16 @@ start failed to open`) and never thrown into the caller of `attach()`, and the n
   `find`, and the delivery behind `wake`, `cancel` and the answer of a task) wait for the opening
   of a `main` attached late while it runs, inside the start or after it: before, a call in the
   same turn as the attach wrote its run before a records store had made its collections. The
-  gate is `pending()` of the attach watch: `undefined` unless an opening runs, so a call on an
-  open store reads one number and gives no turn back (flow-t302 holds it: the store is reached
-  before the call returns its promise). The engine has no bench; nothing was measured. A late
-  opening that failed is logged by the host (or stops the start) and never thrown into the call
-  that waited: the call goes on and meets the store as a later call would, since the engine still
-  opens no store itself (flow-t300, flow-t301). The opening the host's own hook awaits (`open`,
+  gate is `runStoreOpening.gate`: `undefined` unless a late store is not open yet, so a call on an
+  open store reads one field and gives no turn back (flow-t302 holds it: the store is reached
+  before the call returns its promise). The engine has no bench; nothing was measured (flow-t300).
+  _A late opening that failed_ is logged by the host (or stops the start) and, changed the same day
+  (decided by proposal (2026-12-24)), fails the calls that waited with its error (503 when the
+  database is unavailable). Before, they went on and met a store that was not open: a run could be
+  written before its collections were checked, and nothing opened the store until the next start.
+  The next call opens it again, once for the calls of one moment; the engine still opens no other
+  store, and nothing once the application stopped (flow-t301, flow-t303, on the records store
+  flow-t304). The opening the host's own hook awaits (`open`,
   a `main` attached before it) is not gated: the lifecycle waits for it before the application
   is ready.
   Siblings, checked the same day: the blueprint, task and table stores have no `open`

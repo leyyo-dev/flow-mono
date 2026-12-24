@@ -39,7 +39,7 @@ export class FlowEngineHost {
     }
     const runs = flowRunStores.find();
     // From here on a run store `main` is opened as it is attached (record-39); one host watches.
-    watch.unwatch();
+    runStoreOpening.close();
     watch.begin();
     watch.watch(this._openLate);
     if (runs !== undefined) {
@@ -50,7 +50,8 @@ export class FlowEngineHost {
   /**
    * Waits for a run store `main` attached after `open` inside the start, whose opening began as
    * it was attached: one that cannot open stops the start here, as in `open`. One attached while
-   * the application runs is opened at once and its failure logged as an error.
+   * the application runs is opened at once and its failure logged as an error; a call that waited
+   * for it fails with that error, and the next call opens it again.
    * @throws {unknown} what the open of the store threw.
    */
   @OnVerify()
@@ -61,7 +62,7 @@ export class FlowEngineHost {
   /** Ends the watch: a run store attached from here on is not opened. */
   @OnShutdown()
   close(): void {
-    watch.unwatch();
+    runStoreOpening.close();
   }
 
   /**
@@ -69,7 +70,7 @@ export class FlowEngineHost {
    * is watched however often the host starts.
    */
   private readonly _openLate = (store: RunStore): void => {
-    watch.late(runStoreOpening.open(store), (e) => {
+    watch.late(runStoreOpening.openLate(store), (e) => {
       log.error('a run store attached after the start failed to open', e);
     });
   };

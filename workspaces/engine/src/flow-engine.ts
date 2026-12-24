@@ -80,13 +80,13 @@ class FlowEngineImpl implements FlowEngine {
 
   /**
    * The opening of a run store `main` attached after the host's hook, while it runs (record-39);
-   * `undefined` otherwise, so a call on an open store reads one number and waits for nothing. The
+   * `undefined` otherwise, so a call on an open store reads one field and waits for nothing. The
    * calls that reach the run store first wait for it: the collections of a records store are made
-   * before its first run is written. It never rejects; the host logs a failed opening (or stops
-   * the start on it), and the call then meets the store as a later call would.
+   * before its first run is written. A failed opening fails the calls that waited with its error,
+   * so nothing meets a store that is not open; the next call opens it again.
    */
   private get _opening(): Promise<void> | undefined {
-    return runStoreOpening.watch.pending();
+    return runStoreOpening.gate;
   }
 
   /** The blueprint store `main` (`flowBlueprintStores`). */

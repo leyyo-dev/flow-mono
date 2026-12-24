@@ -15,6 +15,32 @@ class RunStoreOpening {
   );
   private _store: RunStore | undefined;
   private _opening: Promise<void> | undefined;
+  /** The store attached late whose opening has not succeeded yet. */
+  private _late: RunStore | undefined;
+
+  /**
+   * What a call of the engine waits for: the opening of a store attached late, begun again when
+   * it failed; it rejects with the error of the opening. `undefined` for a store that is open, and
+   * for one the host did not open, so a call on an open store gives no turn back.
+   */
+  get gate(): Promise<void> | undefined {
+    return this._late === undefined ? undefined : this.openLate(this._late);
+  }
+
+  /** Opens a store attached after the host opened; until that succeeds the calls wait (`gate`). */
+  async openLate(store: RunStore): Promise<void> {
+    this._late = store;
+    await this.open(store);
+    if (this._late === store) {
+      this._late = undefined;
+    }
+  }
+
+  /** Ends the watch: no store attached from here on is opened, and no failed one again. */
+  close(): void {
+    this.watch.unwatch();
+    this._late = undefined;
+  }
 
   /** Opens `store` (its `open`, when it has one) unless it was opened already. */
   open(store: RunStore): Promise<void> {

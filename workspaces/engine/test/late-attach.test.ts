@@ -177,7 +177,7 @@ describe('a run store attached after the engine host opened (record-39)', () => 
     }
   });
 
-  test('[flow-t301] a call that waited for a late opening that failed goes on and meets the store as a later call would; the failure is logged once, never thrown into the call', async () => {
+  test('[flow-t301] a call that waited for a late opening that failed fails with its error and never reaches the store; the failure is logged once', async () => {
     steps.ready = () => undefined;
     const lifecycle = testTool.lifecycle(HOSTS);
     await lifecycle.start();
@@ -192,8 +192,8 @@ describe('a run store attached after the engine host opened (record-39)', () => 
       await testTool.flush();
       assert.deepEqual(down.calls, ['open']);
       opened.resolve(undefined);
-      assert.equal(await finding, undefined);
-      assert.deepEqual(down.calls, ['open', 'find']);
+      assert.equal(await testTool.rejectionOf(finding), down.failure);
+      assert.deepEqual(down.calls, ['open']);
       await testTool.until(() =>
         lines.some((l) => l.message === 'a run store attached after the start failed to open'),
       );
@@ -235,5 +235,37 @@ describe('a run store attached after the engine host opened (record-39)', () => 
     } finally {
       await again.stop();
     }
+  });
+
+  test('[flow-t303] a call after a late opening that failed opens the store again, once for the calls of one moment; once the application stopped nothing opens it', async () => {
+    steps.ready = () => undefined;
+    const lifecycle = testTool.lifecycle(HOSTS);
+    await lifecycle.start();
+    const down = coldRuns();
+    try {
+      down.failure = new ServiceUnavailableError({ store: 'main' });
+      flowRunStores.attach('main', down.store);
+      assert.equal(await testTool.rejectionOf(flowEngine.find('none')), down.failure);
+      // Still down: the next call tries again and fails with the error of its own opening.
+      down.failure = new ServiceUnavailableError({ store: 'main', again: true });
+      assert.equal(await testTool.rejectionOf(flowEngine.find('none')), down.failure);
+      assert.equal(down.opens, 2);
+      down.failure = undefined;
+      await Promise.all([flowEngine.find('none'), flowEngine.find('other')]);
+      assert.equal(down.opens, 3);
+      assert.deepEqual(down.calls, ['open', 'open', 'open', 'opened', 'find', 'find']);
+    } finally {
+      await lifecycle.stop();
+    }
+    flowRunStores.$testReset();
+    const again = testTool.lifecycle(HOSTS);
+    await again.start();
+    const gone = coldRuns();
+    gone.failure = new ServiceUnavailableError({ store: 'main' });
+    flowRunStores.attach('main', gone.store);
+    await testTool.rejectionOf(flowEngine.find('none'));
+    await again.stop();
+    await flowEngine.find('none');
+    assert.equal(gone.opens, 1);
   });
 });

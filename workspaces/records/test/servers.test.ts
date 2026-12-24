@@ -17,6 +17,7 @@ import { SqlOracle } from '@leyyo/sql-oracle';
 import { SqlPostgres } from '@leyyo/sql-postgres';
 import type { RecordsRunStore } from '@leyyo/flow-records';
 import { recordsRunStore, runStoreSuite } from './run-store-suite.ts';
+import { lateAttachTest } from './late-attach.ts';
 import { schemaRaceTest } from './schema-race.ts';
 import { vitestKit } from '@leyyo/test/vitest';
 
@@ -86,6 +87,10 @@ function serverSuite(name: string, create: (place: string) => Promise<ServerTarg
     return store;
   };
   schemaRaceTest(name, () => Promise.resolve(schemaRace));
+  // A place of its own, without the collections.
+  lateAttachTest(name, () =>
+    create(`flow_late_${String(process.pid)}_${String(Date.now() % 1_000_000)}`),
+  );
 
   describe(`records on ${name}`, () => {
     runStoreSuite(`records on ${name}`, opened);
