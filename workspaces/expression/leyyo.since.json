@@ -1,3 +1,4 @@
 {
-  "leyyo.flow.expression.ExpressionFailedError": "2.0.0"
+  "leyyo.flow.expression.ExpressionFailedError": "2.0.0",
+  "leyyo.flow.expression.ExpressionLimitError": "2.0.0"
 }

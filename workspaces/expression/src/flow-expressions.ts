@@ -1,7 +1,8 @@
 import { DeveloperError } from '@leyyo/core';
 import { flowConnectors, type ConnectorContext } from '@leyyo/flow-engine';
 import jsonata from 'jsonata';
-import { ExpressionFailedError } from './errors/expression-failed.error.ts';
+import { expressionProcesses } from './expression-processes.ts';
+import type { JsonataFailure } from './messages.ts';
 import { FQN } from './namespace.ts';
 import type { FlowExpressions } from './types.ts';
 
@@ -14,30 +15,14 @@ interface ExpressionInput {
   readonly values?: unknown;
 }
 
-/** An error of JSONata: its code, its position in the expression, its message. */
-interface JsonataFailure {
-  readonly code?: string;
-  readonly position?: number;
-  readonly message?: string;
-}
-
 class FlowExpressionsImpl implements FlowExpressions {
-  private readonly _compiled = new Map<string, jsonata.Expression>();
+  /** The expressions known to compile. */
+  private readonly _compiled = new Set<string>();
 
   async evaluate(expression: string, values: unknown = {}): Promise<unknown> {
-    const compiled = this._compile(expression);
-    try {
-      const value: unknown = await compiled.evaluate(values);
-      // JSONata marks its sequences with extra fields; JSON keeps the plain value.
-      return value === undefined ? null : (JSON.parse(JSON.stringify(value)) as unknown);
-    } catch (e) {
-      const failure = (typeof e === 'object' && e !== null ? e : {}) as JsonataFailure;
-      throw new ExpressionFailedError({
-        position: failure.position ?? 0,
-        reason: failure.message ?? 'unknown',
-        ...(failure.code === undefined ? {} : { jsonata: failure.code }),
-      });
-    }
+    // Checked here, so a mistake of the developer never reaches a process.
+    this._compile(expression);
+    return expressionProcesses.run({ expression, values });
   }
 
   check(expression: string): string | undefined {
@@ -73,18 +58,16 @@ class FlowExpressionsImpl implements FlowExpressions {
     });
   }
 
-  /** The compiled expression, kept for the next calls (the oldest dropped past 500). */
-  private _compile(expression: string): jsonata.Expression {
-    const cached = this._compiled.get(expression);
-    if (cached !== undefined) {
-      return cached;
+  /** Checks that an expression compiles, once (the oldest forgotten past 500). */
+  private _compile(expression: string): void {
+    if (this._compiled.has(expression)) {
+      return;
     }
     if (expression.length > MAX_LENGTH) {
       throw this._invalid(`is longer than ${String(MAX_LENGTH)} characters`);
     }
-    let compiled: jsonata.Expression;
     try {
-      compiled = jsonata(expression);
+      jsonata(expression);
     } catch (e) {
       const failure = (typeof e === 'object' && e !== null ? e : {}) as JsonataFailure;
       throw this._invalid(
@@ -92,13 +75,12 @@ class FlowExpressionsImpl implements FlowExpressions {
       );
     }
     if (this._compiled.size >= MAX_CACHED) {
-      const oldest = this._compiled.keys().next().value;
+      const oldest = this._compiled.values().next().value;
       if (oldest !== undefined) {
         this._compiled.delete(oldest);
       }
     }
-    this._compiled.set(expression, compiled);
-    return compiled;
+    this._compiled.add(expression);
   }
 
   private _invalid(problem: string): DeveloperError {

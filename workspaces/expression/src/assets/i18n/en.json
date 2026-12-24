@@ -1,5 +1,6 @@
 {
   "leyyo.flow.expression.error": {
-    "ExpressionFailedError": "The expression failed at {{position}}: {{reason}}"
+    "ExpressionFailedError": "The expression failed at {{position}}: {{reason}}",
+    "ExpressionLimitError": "The expression was stopped at its {{limit}} limit"
   }
 }
