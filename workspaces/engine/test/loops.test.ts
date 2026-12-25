@@ -141,4 +141,122 @@ describe('loops', () => {
       ['completed', ['start', 'fast-courier', 'book'], []],
     );
   });
+
+  /** Goes through the lists of `$input.lists`; leaves the inner loop at an item of `$input.stop`. */
+  const nested = (inner: NodeJson, body: string): BlueprintJson =>
+    flow(
+      [
+        note('start'),
+        node('lists', 'leyyo.flow.engine.Foreach@1', { items: '{{$input.lists}}' }),
+        inner,
+        note('look', body),
+        {
+          ...node('found', 'leyyo.flow.engine.If@1', {
+            branches: [{ port: 'stop', all: [{ value: '{{$input.isFound}}', op: 'true' }] }],
+          }),
+          ports: [{ name: 'stop', kind: 'neutral' }],
+        },
+      ],
+      [
+        edge('start', 'default', 'lists'),
+        edge('lists', 'each', 'inner'),
+        edge('inner', inner.connector.includes('While') ? 'loop' : 'each', 'look'),
+        edge('look', 'default', 'found'),
+        edge('found', 'stop', 'lists'),
+        edge('found', 'default', 'inner'),
+        edge('inner', 'done', 'lists'),
+        ...(inner.connector.includes('While') ? [edge('inner', 'limit', 'lists')] : []),
+      ],
+    );
+
+  test('[flow-t356] a Foreach left early starts with its new list when the flow comes back to it', async () => {
+    const inner = node('inner', 'leyyo.flow.engine.Foreach@1', { items: '{{lists.item}}' });
+    const blueprint = nested(inner, '{{inner.item}}#{{inner.index}}');
+    const lists = [
+      ['a1', 'a2'],
+      ['b1', 'b2'],
+    ];
+    const found = await flowEngine.start(blueprint, { input: { lists, isFound: true } });
+    assert.deepEqual([found.status, visited], ['completed', ['start', 'a1#0', 'b1#0']]);
+    visited.length = 0;
+    await flowEngine.start(blueprint, { input: { lists, isFound: false } });
+    assert.deepEqual(visited, ['start', 'a1#0', 'a2#1', 'b1#0', 'b2#1']);
+  });
+
+  test('[flow-t357] a While left early counts its loops from the start when the flow comes back to it', async () => {
+    const inner = node('inner', 'leyyo.flow.engine.While@1', {
+      all: [{ value: 1, op: 'eq', values: [1] }],
+      maxIterations: 2,
+    });
+    await flowEngine.start(nested(inner, '{{lists.item}}/{{inner.iteration}}'), {
+      input: { lists: ['a', 'b', 'c'], isFound: true },
+    });
+    assert.deepEqual(visited, ['start', 'a/1', 'b/1', 'c/1']);
+  });
+
+  test('[flow-t358] a body that comes back by a node reached from outside too goes on with its round', async () => {
+    const run = await flowEngine.start(
+      flow(
+        [
+          note('start'),
+          {
+            ...node('way', 'leyyo.flow.engine.If@1', {
+              branches: [{ port: 'direct', all: [{ value: '{{$input.isDirect}}', op: 'true' }] }],
+            }),
+            ports: [{ name: 'direct', kind: 'neutral' }],
+          },
+          node('parts', 'leyyo.flow.engine.Foreach@1', { items: ['chain', 'brake'] }),
+          note('shared', 'part {{parts.index}}'),
+          note('pack'),
+        ],
+        [
+          edge('start', 'default', 'way'),
+          edge('way', 'direct', 'shared'),
+          edge('way', 'default', 'parts'),
+          edge('parts', 'each', 'shared'),
+          edge('shared', 'default', 'parts'),
+          edge('parts', 'done', 'pack'),
+        ],
+      ),
+    );
+    assert.deepEqual([run.status, visited], ['completed', ['start', 'part 0', 'part 1', 'pack']]);
+  });
+
+  test('[flow-t359] in a loop, an arrival of an earlier round at Merge any never begins the next one', async () => {
+    // The second courier of the first parcel answers while the second parcel is under way.
+    const wait = (id: string, signal: string): NodeJson =>
+      node(id, 'leyyo.flow.engine.Wait@1', { signal, key: '{{parcels.item}}' });
+    const blueprint = flow(
+      [
+        note('start'),
+        node('parcels', 'leyyo.flow.engine.Foreach@1', { items: ['p1', 'p2'] }),
+        wait('ada', 'ada'),
+        wait('bo', 'bo'),
+        node('first', 'leyyo.flow.engine.Merge@1', { mode: 'any' }),
+        note('won', 'won {{parcels.item}}'),
+        wait('book', 'booked'),
+      ],
+      [
+        edge('start', 'default', 'parcels'),
+        edge('parcels', 'each', 'ada'),
+        edge('parcels', 'each', 'bo'),
+        edge('ada', 'default', 'first'),
+        edge('bo', 'default', 'first'),
+        edge('first', 'default', 'won'),
+        edge('won', 'default', 'book'),
+        edge('book', 'default', 'parcels'),
+      ],
+    );
+    const run = await flowEngine.start(blueprint);
+    await flowEngine.signal('ada', 'p1');
+    await flowEngine.signal('booked', 'p1');
+    // Bo wins the second parcel, though his answer for the first one is still owed.
+    await flowEngine.signal('bo', 'p2');
+    assert.deepEqual(visited, ['start', 'won p1', 'won p2']);
+    await flowEngine.signal('bo', 'p1');
+    await flowEngine.signal('ada', 'p2');
+    await flowEngine.signal('booked', 'p2');
+    assert.deepEqual(visited, ['start', 'won p1', 'won p2']);
+    assert.equal((await flowEngine.find(run.id))?.status, 'completed');
+  });
 });

@@ -127,7 +127,7 @@ describe('flows that call flows', () => {
       [
         'completed',
         'completed',
-        { run: run.id, node: 'pay', depth: 1, isWaiting: true },
+        { run: run.id, node: 'pay', root: run.id, depth: 1, isWaiting: true },
         ['charged 90 for velo', 'ship after charged 90 for velo'],
       ],
     );
@@ -259,6 +259,8 @@ describe('flows that call flows', () => {
       [cancelled?.status, (await calleeOf(first))?.status, await flowEngine.signal('bank', 'o-1')],
       ['cancelled', 'cancelled', 0],
     );
+    // The signal above is of the run before: one that starts later does not take it.
+    await new Promise((resolve) => setTimeout(resolve, 10));
     const second = await flowEngine.start(order({ isSlow: true }), { input: {} });
     await flowEngine.cancel(calleeId(second.id));
     assert.deepEqual(
@@ -325,5 +327,49 @@ describe('flows that call flows', () => {
     assert.match(problems[1] ?? '', /kept here with other contents/);
     const refused = await testTool.rejectionOf(flowExports.import(changed));
     assert.equal((refused as DeveloperError).code, 'leyyo.flow.engine.import-refused');
+  });
+
+  /**
+   * A flow that calls itself twice, 25 runs allowed below its root; every start takes `startMs`.
+   * Answers the runs started, the count of the root, and whether a call was refused.
+   */
+  const forkToTheLimit = async (leaseMs: number, startMs: number): Promise<unknown[]> => {
+    const runs = flowRunStores.attachMemory();
+    const inserted: string[] = [];
+    const insert = runs.insert.bind(runs);
+    runs.insert = async (run) => {
+      inserted.push(run.id);
+      await new Promise((resolve) => setTimeout(resolve, startMs));
+      return insert(run);
+    };
+    const call = (id: string): NodeJson =>
+      node(id, 'leyyo.flow.engine.FlowCall@1', {
+        flow: '{{$input.flow}}',
+        mode: 'start',
+        input: '{{$input}}',
+      });
+    const fork = flow(
+      'Fork',
+      [note('start', 'fork'), call('left'), call('right')],
+      [edge('start', 'default', 'left'), edge('start', 'default', 'right')],
+    );
+    flowEngine.configure({ maxCallDepth: 8, maxCalledRuns: 25, leaseMs });
+    const root = await flowEngine.start(fork, { input: { flow: 'velo.shop.Fork@1' } });
+    const failed = (await Promise.all(inserted.map((id) => runs.find(id)))).filter(
+      (r) => r?.status === 'failed',
+    );
+    return [
+      inserted.length,
+      (await runs.find(root.id))?.called,
+      failed.some((r) => r?.error?.name === 'leyyo.flow.engine.FlowCallLimitError'),
+    ];
+  };
+
+  test('[flow-t360] a flow that calls itself twice starts no more than maxCalledRuns runs below its root', async () => {
+    assert.deepEqual(await forkToTheLimit(60_000, 0), [26, 25, true]);
+  });
+
+  test('[flow-t408] the runs below a root stay counted while the root renews its lease', async () => {
+    assert.deepEqual(await forkToTheLimit(30, 15), [26, 25, true]);
   });
 });

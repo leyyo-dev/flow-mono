@@ -250,9 +250,10 @@ with the first). Their ports are the node's own, so one `If` has two branches an
 **What it brings.**
 
 - Routing is part of the drawn flow, with the same operators as the filters of every list.
-- A join that waits for parallel checks, without code that counts them.
+- A join that waits for parallel checks, without code that counts them; when a check can no longer
+  come, the run fails and names it instead of ending as if the order was packed.
 
-**flow-u98** flow-t91, flow-t92, flow-t94, flow-t95, flow-t96, flow-t97, flow-t184
+**flow-u98** flow-t91, flow-t92, flow-t94, flow-t95, flow-t96, flow-t97, flow-t184, flow-t308, flow-t309, flow-t310, flow-t311, flow-t312, flow-t313
 
 ## Waiting for a bank transfer: waits, signals and recovery (2026-11-26)
 

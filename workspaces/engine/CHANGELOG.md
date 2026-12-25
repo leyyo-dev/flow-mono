@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.32 (2026-12-25)
+
+flow: runs, timers and compensations hold on lost leases, restarts and parallel workers
+
 ## 0.1.31 (2026-12-24)
 
 flow-engine: a call that waited for a store that did not open fails with its error, and the next one opens it again (record-39)

@@ -8,12 +8,18 @@ import { FQN } from './namespace.ts';
 @Settings(FQN)
 export class SagaSettings {
   /**
-   * How long a driver holds a run, in milliseconds; renewed before every try of a step. Longer than
-   * any step takes (its `timeoutMs`): a run whose lease ran out is taken over by another pod, which
-   * runs the step again.
+   * How long a driver holds a run, in milliseconds; renewed before every try of a step and every
+   * third of it while the step runs. A run whose lease ran out (its pod died) is taken over by
+   * another pod, which runs the step again.
    */
   @Field('leyyo.core.Integer')
   leaseMs = 60_000;
+  /**
+   * How often a run may be taken over from a dead driver without a step written meanwhile; past it
+   * the run is undone with `SagaTakeOverLimitError`, a run being undone ends `failed`.
+   */
+  @Field('leyyo.core.Integer')
+  maxTakeOvers = 3;
   /** The runs a recovery round takes at most; 1 to 100. */
   @Field('leyyo.core.Integer')
   batchSize = 50;

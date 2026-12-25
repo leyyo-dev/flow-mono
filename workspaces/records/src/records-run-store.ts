@@ -8,9 +8,16 @@ import {
   type StoreValue,
   type SystemRecord,
 } from '@leyyo/record';
-import { RunChangedError, type FlowRun, type RunStatus, type RunStore } from '@leyyo/flow-engine';
+import {
+  RunChangedError,
+  runWaits,
+  type FlowRun,
+  type KeptSignal,
+  type RunStatus,
+  type RunStore,
+} from '@leyyo/flow-engine';
 
-/** The namespace of the collections: the tables are `{prefix}flow_runs` and `_run_signals`. */
+/** The namespace of the collections: the tables are `{prefix}flow_runs`, ... */
 export const FLOW_RECORDS_NAMESPACE = 'flow';
 
 /** Options of the records run store (`FlowRunRecords.configure`). */
@@ -29,7 +36,7 @@ export interface RecordsRunStoreOptions {
 
 /**
  * The runs of the flow engine on the system records of `@leyyo/record`: the collections
- * `flow.runs` and `flow.run_signals` (`leyyo_flow_runs`, `leyyo_flow_run_signals`) on any entity
+ * `flow.runs`, `flow.run_signals` and `flow.early_signals` (`leyyo_flow_runs`, ...) on any record
  * store.
  */
 export interface RecordsRunStore extends RunStore {
@@ -39,6 +46,8 @@ export interface RecordsRunStore extends RunStore {
   readonly runs: RecordCollection;
   /** The collection of the signals the runs wait for (`findWaiting`), one record per pair. */
   readonly signals: RecordCollection;
+  /** The collection of the signals that came before a run waited for them, one record per id. */
+  readonly earlySignals: RecordCollection;
   /**
    * Finds the record store; with `shouldCreateCollections`, creates the collections first. Then
    * `start()` of each collection makes it where `schemaSteps.isOnStart()` of `@leyyo/core` says so
@@ -50,7 +59,7 @@ export interface RecordsRunStore extends RunStore {
    * `leyyo.record.store.not-found`.
    */
   open(): Promise<void>;
-  /** What the schema step makes: the two collections and their indexes. */
+  /** What the schema step makes: the three collections and their indexes. */
   planSchema(): Promise<readonly string[]>;
   /**
    * Creates the collections and their indexes unless they exist (`ensure()` of the record layer),
@@ -60,13 +69,22 @@ export interface RecordsRunStore extends RunStore {
   applySchema(): Promise<void>;
 }
 
-/** The index of the stale runs: `running` with the lease (in milliseconds) before a time. */
-const RUN_INDEXES = [{ name: 'stale', fields: ['status', 'leaseMs'] }] as const;
+/**
+ * The indexes of the runs: the stale ones (`running` with the lease, in milliseconds, before a
+ * time) and the due ones (`waiting` with their earliest wait, in milliseconds, up).
+ */
+const RUN_INDEXES = [
+  { name: 'stale', fields: ['status', 'leaseMs'] },
+  { name: 'due', fields: ['status', 'dueMs'] },
+] as const;
 /** The indexes of the signals: the runs of a signal, the signals of a run. */
 const SIGNAL_INDEXES = [
   { name: 'signal', fields: ['signal', 'runId'] },
   { name: 'run', fields: ['runId'] },
 ] as const;
+
+/** The index of the kept signals: those kept before a time. */
+const EARLY_INDEXES = [{ name: 'kept', fields: ['keptMs'] }] as const;
 
 /** A run in one of these never waits again: its signals are removed. */
 const ENDED: ReadonlySet<RunStatus> = new Set<RunStatus>(['completed', 'failed', 'cancelled']);
@@ -74,6 +92,11 @@ const ENDED: ReadonlySet<RunStatus> = new Set<RunStatus>(['completed', 'failed',
 const TRIES = 5;
 /** How many records a query reads at once. */
 const PAGE = 500;
+/** The due time of a waiting run no time ends: it tells it from a run written before 2.0.15. */
+const NEVER_MS = Number.MAX_SAFE_INTEGER;
+
+/** How often a process looks for waiting runs without a due time (`_addDueTimes`). */
+const DUE_TIMES_EVERY_MS = 10 * 60_000;
 
 const log = logger.named('leyyo.flow.records.RecordsRunStore');
 
@@ -93,20 +116,25 @@ const signalKey = (runId: string, signal: string): string =>
 /**
  * A run as a record: the run as the engine writes it (its `revision` too, the engine's counter),
  * without `undefined` fields, with `leaseMs`, the end of its lease in milliseconds, for the
- * query of the stale runs.
+ * query of the stale runs, and `dueMs`, the time of its earliest wait, for the due ones.
  */
 const runBody = (run: FlowRun): StoreValue => {
   const body = JSON.parse(JSON.stringify(run)) as StoreValue;
   if (run.leaseUntil !== undefined) {
     body['leaseMs'] = Date.parse(run.leaseUntil);
   }
+  if (run.status === 'waiting') {
+    const at = runWaits.dueAt(run);
+    body['dueMs'] = at === undefined ? NEVER_MS : Date.parse(at);
+  }
   return body;
 };
 
-/** The run of a record, without the field of the query. */
+/** The run of a record, without the fields of the queries. */
 const runOf = (value: StoreValue): FlowRun => {
   const copy: StoreValue = { ...value };
   delete copy['leaseMs'];
+  delete copy['dueMs'];
   return copy as unknown as FlowRun;
 };
 
@@ -121,7 +149,10 @@ class RecordsRunStoreImpl implements RecordsRunStore {
   readonly name: string;
   readonly runs: RecordCollection;
   readonly signals: RecordCollection;
+  readonly earlySignals: RecordCollection;
   private readonly _shouldCreateCollections: boolean;
+  /** When the waiting runs without a due time were looked for last, in milliseconds. */
+  private _dueTimesMs = 0;
 
   constructor(options: RecordsRunStoreOptions) {
     const store = options.store ?? 'main';
@@ -134,6 +165,11 @@ class RecordsRunStoreImpl implements RecordsRunStore {
       name: 'run_signals',
       indexes: SIGNAL_INDEXES,
     });
+    this.earlySignals = RecordCollection.define({
+      ...base,
+      name: 'early_signals',
+      indexes: EARLY_INDEXES,
+    });
   }
 
   async open(): Promise<void> {
@@ -143,6 +179,7 @@ class RecordsRunStoreImpl implements RecordsRunStore {
     }
     await this.runs.start();
     await this.signals.start();
+    await this.earlySignals.start();
   }
 
   planSchema(): Promise<readonly string[]> {
@@ -154,12 +191,16 @@ class RecordsRunStoreImpl implements RecordsRunStore {
         `collection ${records.table}`,
         ...indexes.map((i) => `index ix_${records.table}_${i.name} (${i.fields.join(', ')})`),
       ].join(', ');
-    return Promise.resolve([plan(this.runs, RUN_INDEXES), plan(this.signals, SIGNAL_INDEXES)]);
+    return Promise.resolve([
+      plan(this.runs, RUN_INDEXES),
+      plan(this.signals, SIGNAL_INDEXES),
+      plan(this.earlySignals, EARLY_INDEXES),
+    ]);
   }
 
   /** Runs `ensure` of each collection; the record layer runs it again after a race of pods. */
   async applySchema(): Promise<void> {
-    for (const records of [this.runs, this.signals]) {
+    for (const records of [this.runs, this.signals, this.earlySignals]) {
       await records.ensure();
     }
   }
@@ -248,6 +289,119 @@ class RecordsRunStoreImpl implements RecordsRunStore {
     );
   }
 
+  /** The waiting runs whose earliest wait is up at `now`. */
+  async findDue(now: string): Promise<FlowRun[]> {
+    await this._addDueTimes();
+    return this._all(
+      this.runs,
+      [
+        { path: 'status', op: 'eq', values: ['waiting'] },
+        { path: 'dueMs', op: 'lte', values: [Date.parse(now)] },
+      ],
+      'dueMs',
+      (r) => runOf(r.value),
+    );
+  }
+
+  /** Keeps the signal; one another pod writes at the same moment is written over. */
+  async keepSignal(signal: KeptSignal): Promise<void> {
+    const body = JSON.parse(
+      JSON.stringify({ ...signal, keptMs: Date.parse(signal.keptAt) }),
+    ) as StoreValue;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const kept = await this.earlySignals.insertIfAbsent(signal.id, body);
+        if (kept.isInserted) {
+          return;
+        }
+        const found = await this.earlySignals.get(signal.id);
+        if (found !== undefined) {
+          await this.earlySignals.update(signal.id, body, found.revision);
+          return;
+        }
+      } catch (e) {
+        if (!(e instanceof ConflictError) || attempt >= TRIES) {
+          throw e;
+        }
+      }
+    }
+  }
+
+  async findSignal(id: string): Promise<KeptSignal | undefined> {
+    const found = await this.earlySignals.get(id);
+    return found === undefined
+      ? undefined
+      : {
+          id,
+          output: found.value['output'] ?? null,
+          keptAt: found.value['keptAt'] as string,
+        };
+  }
+
+  /** Removes the record at the revision it was read at, so of two pods one takes the signal. */
+  async dropSignal(id: string): Promise<boolean> {
+    const found = await this.earlySignals.get(id);
+    return found !== undefined && this._remove(this.earlySignals, found);
+  }
+
+  async dropSignals(before: string): Promise<void> {
+    const found = await this._all(
+      this.earlySignals,
+      [{ path: 'keptMs', op: 'lt', values: [Date.parse(before)] }],
+      'keptMs',
+      (r) => r,
+    );
+    for (const record of found) {
+      await this._remove(this.earlySignals, record);
+    }
+  }
+
+  /** Removes a record; `false` when another write changed or removed it first. */
+  private async _remove(records: RecordCollection, record: SystemRecord): Promise<boolean> {
+    try {
+      await records.remove(record.key, record.revision);
+      return true;
+    } catch (e) {
+      if (!(e instanceof ConflictError)) {
+        throw e;
+      }
+      return false;
+    }
+  }
+
+  /**
+   * Gives the waiting runs an earlier version wrote their due time. Looked for again every ten
+   * minutes: during a rolling deploy the old pods still park runs.
+   */
+  private async _addDueTimes(): Promise<void> {
+    const nowMs = Date.now();
+    if (nowMs - this._dueTimesMs < DUE_TIMES_EVERY_MS) {
+      return;
+    }
+    const where: StoreCondition[] = [
+      { path: 'status', op: 'eq', values: ['waiting'] },
+      { path: 'dueMs', op: 'undefined' },
+    ];
+    // A record written leaves the set, so the first page is always the next one.
+    for (;;) {
+      const page = await this.runs.find({ where, limit: PAGE });
+      for (const record of page) {
+        try {
+          await this.runs.update(record.key, runBody(runOf(record.value)), record.revision);
+        } catch (e) {
+          // Written meanwhile: that write gave it the time.
+          if (!(e instanceof ConflictError)) {
+            throw e;
+          }
+        }
+      }
+      if (page.length < PAGE) {
+        break;
+      }
+    }
+    this._dueTimesMs = nowMs;
+  }
+
   /**
    * Every record that matches, a page at a time, each once. A page goes on after the place of the
    * last record read (`after` of the record layer: its order value, then its key), never at an
@@ -303,12 +457,7 @@ class RecordsRunStoreImpl implements RecordsRunStore {
       (r) => r,
     );
     for (const record of found) {
-      try {
-        await this.signals.remove(record.key, record.revision);
-      } catch (e) {
-        if (!(e instanceof ConflictError)) {
-          throw e;
-        }
+      if (!(await this._remove(this.signals, record))) {
         log.debug('a signal of an ended run changed meanwhile and is left', {
           key: record.key,
           runId,

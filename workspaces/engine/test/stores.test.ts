@@ -117,6 +117,11 @@ describe('the store registries', () => {
       update: (run) => memory.update(run),
       findWaiting: (signal) => memory.findWaiting(signal),
       findStale: (now) => memory.findStale(now),
+      findDue: (now) => memory.findDue(now),
+      keepSignal: (signal) => memory.keepSignal(signal),
+      findSignal: (id) => memory.findSignal(id),
+      dropSignal: (id) => memory.dropSignal(id),
+      dropSignals: (before) => memory.dropSignals(before),
     };
     flowRunStores.attach('main', runs);
     const blueprints = flowBlueprintStores.attachMemory();

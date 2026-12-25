@@ -8,6 +8,7 @@ import { TaskNotAssignedError } from './errors/task-not-assigned.error.ts';
 import { TaskNotFoundError } from './errors/task-not-found.error.ts';
 import { TaskRequesterError } from './errors/task-requester.error.ts';
 import { jsonSchemas } from './json-schemas.ts';
+import type { InboxEntry } from './run-types.ts';
 import { taskBook } from './task-book.ts';
 import { taskRights } from './task-rights.ts';
 import { taskTimers } from './task-timers.ts';
@@ -36,10 +37,17 @@ class FlowTasksImpl implements FlowTasks {
   constructor() {
     // A deadline that passed expires the task (its node goes on by `timeout`); a run that is over
     // cancels it.
-    waitEnds.on(TASK_SIGNAL, async (wait, end) => {
-      if (wait.signal !== undefined) {
-        await this._close(wait.signal.key, end === 'time' ? 'expired' : 'cancelled');
-      }
+    waitEnds.on(TASK_SIGNAL, {
+      ended: async (wait, end) => {
+        if (wait.signal !== undefined) {
+          await this._close(wait.signal.key, end === 'time' ? 'expired' : 'cancelled');
+        }
+      },
+      missed: async (wait) => {
+        const task = await taskBook.store.find(wait.signal?.key ?? '');
+        return task === undefined ? undefined : this._endOf(task);
+      },
+      catchUp: (wait, now) => taskTimers.catchUp(wait.signal?.key ?? '', now),
     });
   }
 
@@ -66,35 +74,34 @@ class FlowTasksImpl implements FlowTasks {
     button: string,
     data: Readonly<Record<string, unknown>> = {},
   ): Promise<FlowTask> {
-    let port: string | undefined;
-    let answer: TaskAnswer | undefined;
-    const done = await this._change(id, async (task) => {
-      this._mayAct(task, actor);
-      if (task.answers.some((a) => a.user === actor.user)) {
-        throw new TaskAnsweredError({ id, user: actor.user });
-      }
-      await this._checkData(task, button, data);
-      answer = { user: actor.user, button, data, at: new Date().toISOString() };
-      const answers = [...task.answers, answer];
-      port = this._decide(task, answer, answers);
-      const answered = taskLog.add({ ...task, answers }, 'answered', actor.user, button);
-      return port === undefined
-        ? answered
-        : taskLog.add(
-            { ...answered, status: 'done', result: port, closedAt: answer.at },
-            'done',
-            undefined,
-            port,
-          );
-    });
-    if (port !== undefined && answer !== undefined) {
-      await engineHost.answer(
-        done.run,
-        { name: TASK_SIGNAL, key: id },
-        { ...answer, answers: done.answers },
-        port,
-      );
+    let done: FlowTask;
+    try {
+      done = await this._change(id, async (task) => {
+        this._mayAct(task, actor);
+        if (task.answers.some((a) => a.user === actor.user)) {
+          throw new TaskAnsweredError({ id, user: actor.user });
+        }
+        await this._checkData(task, button, data);
+        const answer = { user: actor.user, button, data, at: new Date().toISOString() };
+        const answers = [...task.answers, answer];
+        const port = this._decide(task, answer, answers);
+        const answered = taskLog.add({ ...task, answers }, 'answered', actor.user, button);
+        return port === undefined
+          ? answered
+          : taskLog.add(
+              { ...answered, status: 'done', result: port, closedAt: answer.at },
+              'done',
+              undefined,
+              port,
+            );
+      });
+    } catch (e) {
+      const last = (task: FlowTask) => task.answers.at(-1);
+      const isSame = (task: FlowTask): boolean =>
+        task.status === 'done' && last(task)?.user === actor.user && last(task)?.button === button;
+      return this._again(id, e, isSame);
     }
+    await this._tell(done);
     return done;
   }
 
@@ -128,15 +135,17 @@ class FlowTasksImpl implements FlowTasks {
   }
 
   async cancel(id: string): Promise<FlowTask> {
-    const cancelled = await this._change(id, (task) =>
-      Promise.resolve(this._closed(task, 'cancelled')),
-    );
-    await engineHost.answer(
-      cancelled.run,
-      { name: TASK_SIGNAL, key: id },
-      { cancelledAt: cancelled.closedAt },
-      'cancelled',
-    );
+    let cancelled: FlowTask;
+    try {
+      cancelled = await this._change(
+        id,
+        (task) => Promise.resolve(this._closed(task, 'cancelled')),
+        false,
+      );
+    } catch (e) {
+      return this._again(id, e, (task) => task.status === 'cancelled');
+    }
+    await this._tell(cancelled);
     return cancelled;
   }
 
@@ -173,7 +182,7 @@ class FlowTasksImpl implements FlowTasks {
         }),
       ]);
     }
-    const task = await this.find(id);
+    const task = await taskBook.store.find(id, { isActor: true });
     if (task === undefined) {
       throw new TaskNotFoundError({ id });
     }
@@ -194,6 +203,47 @@ class FlowTasksImpl implements FlowTasks {
     taskLog.$testReset();
   }
 
+  /**
+   * The answer of a task that was given before by the same call, whose run was never told (the
+   * run store was down): the run is told now. Any other error stays.
+   */
+  private async _again(
+    id: string,
+    error: unknown,
+    isSame: (task: FlowTask) => boolean,
+  ): Promise<FlowTask> {
+    const task = error instanceof TaskClosedError ? await taskBook.store.find(id) : undefined;
+    if (
+      task === undefined ||
+      !isSame(task) ||
+      !(await engineHost.isWaiting(task.run, { name: TASK_SIGNAL, key: id }))
+    ) {
+      throw error;
+    }
+    await this._tell(task);
+    return task;
+  }
+
+  /** Tells the run of a task that is done or cancelled; an open one is left. */
+  private async _tell(task: FlowTask): Promise<void> {
+    const end = this._endOf(task);
+    if (end !== undefined) {
+      await engineHost.get().deliver(task.run, end);
+    }
+  }
+
+  /** What the run of a closed task gets; `undefined` for an open one or one whose time ran out. */
+  private _endOf(task: FlowTask): Omit<InboxEntry, 'id'> | undefined {
+    const signal = { name: TASK_SIGNAL, key: task.id };
+    if (task.status === 'done' && task.result !== undefined) {
+      const output = { ...task.answers.at(-1), answers: task.answers };
+      return { signal, output, port: task.result };
+    }
+    return task.status === 'cancelled'
+      ? { signal, output: { cancelledAt: task.closedAt }, port: 'cancelled' }
+      : undefined;
+  }
+
   /** The task without its claim. */
   private _unclaimed(task: FlowTask): FlowTask {
     return Object.fromEntries(
@@ -201,11 +251,21 @@ class FlowTasksImpl implements FlowTasks {
     ) as unknown as FlowTask;
   }
 
-  /** Closes an open task without moving its run (the engine moves it); a closed one stays. */
+  /**
+   * Closes an open task without moving its run (the engine moves it); a closed one stays, also one
+   * that a person answered since it was read.
+   */
   private async _close(id: string, status: 'expired' | 'cancelled'): Promise<void> {
     const task = await taskBook.store.find(id);
-    if (task?.status === 'open') {
-      await this._change(id, (t) => Promise.resolve(this._closed(t, status)));
+    if (task?.status !== 'open') {
+      return;
+    }
+    try {
+      await this._change(id, (t) => Promise.resolve(this._closed(t, status)), false);
+    } catch (e) {
+      if (!(e instanceof TaskClosedError)) {
+        throw e;
+      }
     }
   }
 
@@ -214,13 +274,17 @@ class FlowTasksImpl implements FlowTasks {
     return taskLog.add({ ...task, status, result, closedAt: new Date().toISOString() }, status);
   }
 
-  /** Reads the open task, changes it and writes it; another write first means another try. */
+  /**
+   * Reads the open task, changes it and writes it; another write first means another try. Without
+   * `isActor` the system acts, which reaches the tasks of every tenant.
+   */
   private async _change(
     id: string,
     next: (task: FlowTask) => Promise<FlowTask>,
+    isActor = true,
   ): Promise<FlowTask> {
     for (let attempt = 1; ; attempt++) {
-      const task = await taskBook.store.find(id);
+      const task = await taskBook.store.find(id, { isActor });
       if (task === undefined) {
         throw new TaskNotFoundError({ id });
       }

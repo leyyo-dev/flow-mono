@@ -1,11 +1,11 @@
-import { logger, settings } from '@leyyo/core';
+import { logger } from '@leyyo/core';
 import { RecordNotFoundError } from '@leyyo/entity';
 import { sagaDriver, type SagaPlan } from './driver.ts';
 import { SagaRunNotFailedError } from './errors/saga-run-not-failed.error.ts';
 import { runStore } from './run-store.ts';
+import { runWrites } from './run-writes.ts';
 import { sagaIsolation } from './saga-isolation.ts';
 import type { SagaRunRecord } from './saga-run.ts';
-import { SagaSettings } from './saga.settings.ts';
 
 const log = logger.named('leyyo.flow.saga.SagaOperations');
 
@@ -29,10 +29,8 @@ export class SagaOperations {
       {
         status: 'compensating',
         attempts: 0,
-        owner: runStore.owner,
-        leaseUntil: new Date(
-          Date.now() + Math.max(1, settings.get(SagaSettings).leaseMs),
-        ).toISOString(),
+        takeOvers: 0,
+        ...runWrites.lease(),
       },
       { revision: run._revision, unset: ['compensationError', 'finishedAt'] },
     )) as SagaRunRecord<object>;

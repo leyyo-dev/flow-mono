@@ -1,6 +1,9 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "workspaces": {
+    "workspaces/code": {
+      "entry": ["src/sandbox-main.ts"]
+    },
     "workspaces/expression": {
       "entry": ["src/evaluator-main.ts"]
     }

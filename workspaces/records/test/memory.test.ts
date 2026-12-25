@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { config, defineNamespace, SchemaConfig } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { recordStores, type RecordStore } from '@leyyo/record';
+import { recordStores, type RecordStore, type StoreValue } from '@leyyo/record';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
   FlowEngineHost,
@@ -121,18 +121,52 @@ describe('the records run store', () => {
     testMatch.same(await store.find('r-20'), first);
   });
 
-  test('[flow-t249] keeps two collections in the namespace flow and plans them with their indexes', async () => {
+  test('[flow-t378] a waiting run written before the due time was kept is found due too', async () => {
+    const { store } = await memoryStore();
+    for (const id of ['r-51', 'r-52']) {
+      const run = shopRun(id, { waits: id === 'r-51' ? [paidWait('o-51')] : [] });
+      // As 2.0.14 wrote it: the run alone.
+      await store.runs.insertIfAbsent(id, JSON.parse(JSON.stringify(run)) as StoreValue);
+    }
+    assert.deepEqual(await store.findDue('2026-12-04T10:00:00.000Z'), []);
+    const due = await store.findDue('2026-12-06T10:00:00.000Z');
+    testMatch.same(due, [shopRun('r-51', { waits: [paidWait('o-51')] })]);
+  });
+
+  test('[flow-t405] a run an old pod parks during a deploy is found due by the pods that already run', async () => {
+    const { store } = await memoryStore();
+    const find = vi.spyOn(store.runs, 'find');
+    try {
+      assert.deepEqual(await store.findDue('2026-12-06T10:00:00.000Z'), []);
+      const run = shopRun('r-53', { waits: [paidWait('o-53')] });
+      // As 2.0.14 wrote it: the run alone.
+      await store.runs.insertIfAbsent('r-53', JSON.parse(JSON.stringify(run)) as StoreValue);
+      find.mockClear();
+      assert.deepEqual(await store.findDue('2026-12-06T10:00:00.000Z'), []);
+      // The look for such runs is no part of every round.
+      assert.equal(find.mock.calls.length, 1);
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 10 * 60_000 });
+      testMatch.same(await store.findDue('2026-12-06T10:00:00.000Z'), [run]);
+    } finally {
+      vi.useRealTimers();
+      find.mockRestore();
+    }
+  });
+
+  test('[flow-t249] keeps three collections in the namespace flow and plans them with their indexes', async () => {
     const { store, entity } = await memoryStore();
     assert.equal(store.name, `records:${entity.name}`);
     assert.equal(recordsRunStore({}).name, 'records:main');
     testMatch.same(
-      [store.runs.table, store.signals.table],
-      ['leyyo_flow_runs', 'leyyo_flow_run_signals'],
+      [store.runs.table, store.signals.table, store.earlySignals.table],
+      ['leyyo_flow_runs', 'leyyo_flow_run_signals', 'leyyo_flow_early_signals'],
     );
     testMatch.same(await store.planSchema(), [
-      'collection leyyo_flow_runs, index ix_leyyo_flow_runs_stale (status, leaseMs)',
+      'collection leyyo_flow_runs, index ix_leyyo_flow_runs_stale (status, leaseMs), ' +
+        'index ix_leyyo_flow_runs_due (status, dueMs)',
       'collection leyyo_flow_run_signals, index ix_leyyo_flow_run_signals_signal (signal, runId), ' +
         'index ix_leyyo_flow_run_signals_run (runId)',
+      'collection leyyo_flow_early_signals, index ix_leyyo_flow_early_signals_kept (keptMs)',
     ]);
   });
 
@@ -311,6 +345,39 @@ describe('the records run store', () => {
     assert.equal(new Set(found).size, found.length);
     const expected = Array.from({ length: 1600 }, (_, index) => staleRun(index).id);
     assert.deepEqual([...found].sort(), expected);
+  });
+
+  test('[flow-t319] a run let go at the drain is taken by the next pod at once and goes on with its next step', async () => {
+    const { store } = await memoryStore('main');
+    const gate = Promise.withResolvers<undefined>();
+    flowConnectors.attach({
+      fqn: FQN.of('Note'),
+      version: 1,
+      kind: 'action',
+      sideEffects: false,
+      execute: async ({ input }) => {
+        visited.push((input as { text: string }).text);
+        await gate.promise;
+        return {};
+      },
+    });
+    const host = new FlowEngineHost();
+    const started = flowEngine.start(awaitPayment, { input: { orderId: 'o-60' } });
+    await testTool.until(() => visited.length === 1);
+    const draining = host.drain();
+    gate.resolve(undefined);
+    await draining;
+    const { id } = await started;
+    testMatch.like(await store.find(id), { status: 'running', steps: 1 });
+    assert.equal((await store.find(id))?.owner, undefined);
+    await host.open();
+    try {
+      assert.equal(await flowEngine.recover(), 1);
+      testMatch.like(await store.find(id), { status: 'waiting', steps: 2 });
+      assert.deepEqual(visited, ['placed']);
+    } finally {
+      host.close();
+    }
   });
 
   test('[flow-t262] the old collection of 0.x is never read or dropped; its runs simply never go on', async () => {

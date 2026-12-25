@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
-import { config, defineNamespace, getFqn } from '@leyyo/core';
+import { config, defineNamespace, getFqn, ServiceUnavailableError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import {
   flowConnectors,
@@ -138,7 +138,8 @@ describe('take-overs, leases and step timeouts', () => {
     await vi.advanceTimersByTimeAsync(59_999);
     const [running] = await runs.findStale('9999');
     assert.equal(running?.status, 'running');
-    await vi.advanceTimersByTimeAsync(1);
+    // It ignores its signal, so it is waited for as long again before it is given up.
+    await vi.advanceTimersByTimeAsync(1 + 60_000);
     const run = await started;
     assert.deepEqual(
       [run.status, run.error?.name, run.error?.node, visited],
@@ -152,6 +153,8 @@ describe('take-overs, leases and step timeouts', () => {
     await vi.advanceTimersByTimeAsync(59_999);
     assert.equal(aborted.length, 0);
     await vi.advanceTimersByTimeAsync(1);
+    assert.equal(aborted.length, 1);
+    await vi.advanceTimersByTimeAsync(60_000);
     await started;
     assert.equal(aborted.length, 1);
     assert.ok(aborted[0] instanceof StepTimeoutError);
@@ -169,7 +172,7 @@ describe('take-overs, leases and step timeouts', () => {
 
     try {
       const started = flowEngine.start(flow('Hung'));
-      await vi.advanceTimersByTimeAsync(1900);
+      await vi.advanceTimersByTimeAsync(3400);
       const abandoned = await started;
       assert.equal(writes.mock.calls.length, 1);
       assert.equal(abandoned.status, 'running');
@@ -185,7 +188,7 @@ describe('take-overs, leases and step timeouts', () => {
       await vi.advanceTimersByTimeAsync(0);
       assert.equal((await runs.find(abandoned.id))?.revision, taken.revision);
 
-      await vi.advanceTimersByTimeAsync(1500);
+      await vi.advanceTimersByTimeAsync(3000);
       assert.equal(await recovered, 1);
       const finished = await runs.find(abandoned.id);
       assert.equal(finished?.status, 'failed');
@@ -195,6 +198,41 @@ describe('take-overs, leases and step timeouts', () => {
       resumeRenewal.resolve(undefined);
       writes.mockRestore();
     }
+  });
+
+  test('[flow-t402] a step whose run was taken over is not tried again beside the new owner', async () => {
+    flowEngine.configure({ leaseMs: 30 });
+    let tries = 0;
+    flowConnectors.attach({
+      fqn: FQN.of('Busy'),
+      version: 1,
+      kind: 'action',
+      sideEffects: true,
+      defaults: { retry: { times: 3, delayMs: 5, maxDelayMs: 5 } },
+      execute: async ({ stepKey, signal }) => {
+        tries++;
+        const lost = new Promise((resolve) => {
+          signal.addEventListener('abort', resolve, { once: true });
+        });
+        // Another pod takes the run over between two beats of its lease.
+        const isTaken = async (): Promise<boolean> => {
+          const run = await runs.find(stepKey.split(':')[0] ?? '');
+          assert.ok(run !== undefined);
+          const leaseUntil = new Date(Date.now() + 60_000).toISOString();
+          return runs.update({ ...run, owner: 'other-pod', leaseUntil }).then(
+            () => true,
+            () => false,
+          );
+        };
+        while (tries === 1 && !(await isTaken()));
+        if (tries === 1) {
+          await lost;
+        }
+        throw new ServiceUnavailableError('The printer is busy');
+      },
+    });
+    const run = await flowEngine.start(flow('Busy'));
+    assert.deepEqual([tries, run.owner, run.status], [1, 'other-pod', 'running']);
   });
 
   test('[flow-t233] FLOW_ENGINE_MAX_TAKE_OVERS wins over configure', async () => {

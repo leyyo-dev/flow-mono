@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.42 (2026-12-25)
+
+flow: runs, timers and compensations hold on lost leases, restarts and parallel workers
+
 ## 2.0.41 (2026-12-23)
 
 tests: the suite passes against the built packages (test:dist); internals read from the source only

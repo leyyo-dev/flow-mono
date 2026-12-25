@@ -26,6 +26,8 @@ export interface SagaInput {
   readonly timeoutMs?: number;
   /** Whether the waits are kept in the search attribute `LeyyoSagaWait` (`temporalSagas.prepare`). */
   readonly isSearchable?: boolean;
+  /** The isolation values (the tenant) of the call that started the run; missing for none. */
+  readonly isolation?: Readonly<Record<string, string>>;
 }
 
 /** An error as a run keeps it: the FQN of its class, its message, the step. */
@@ -67,4 +69,10 @@ export interface StepCall {
   readonly runId: string;
   readonly data: unknown;
   readonly results: Readonly<Record<string, unknown>>;
+  /** How long one try may take; no limit when missing. */
+  readonly timeoutMs?: number;
+  /** What was left of the saga's `timeoutMs` when the step was scheduled. */
+  readonly leftMs?: number;
+  /** The isolation values the call runs in; see `SagaInput`. */
+  readonly isolation?: Readonly<Record<string, string>>;
 }

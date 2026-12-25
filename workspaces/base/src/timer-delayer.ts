@@ -1,6 +1,9 @@
 import { backgroundWork, logger } from '@leyyo/core';
 import type { FlowDelayer } from './types.ts';
 
+/** The longest timer of Node.js. */
+const MAX_TIMER_MS = 2_147_483_647;
+
 const log = logger.named('leyyo.flow.TimerDelayer');
 
 /**
@@ -12,9 +15,17 @@ class TimerDelayer implements FlowDelayer {
   constructor(private readonly _wake: (target: string, at: string) => Promise<unknown>) {}
 
   schedule(target: string, at: string): Promise<void> {
+    const leftMs = Math.max(0, Date.parse(at) - Date.now());
+    if (leftMs > MAX_TIMER_MS) {
+      // A longer timer fires at its longest time (24.8 days), and the wake judges by `at`.
+      backgroundWork.retryLater('leyyo.flow.TimerDelayer.wait', MAX_TIMER_MS, () =>
+        this.schedule(target, at),
+      );
+      return Promise.resolve();
+    }
     backgroundWork.retryLater(
       'leyyo.flow.TimerDelayer.wake',
-      Math.max(0, Date.parse(at) - Date.now()),
+      leftMs,
       () =>
         this._wake(target, at).then(
           () => undefined,

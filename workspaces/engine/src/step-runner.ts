@@ -1,12 +1,18 @@
 import { runIsolation } from './run-isolation.ts';
-import { BaseError, DeveloperError, getFqn, logger } from '@leyyo/core';
+import { BaseError, DeveloperError, getFqn, logger, timeLimits } from '@leyyo/core';
 import type { NodeJson } from '@leyyo/flow-types';
 import { retryTool } from '@leyyo/util-retry';
 import { StepTimeoutError } from './errors/step-timeout.error.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { references } from './references.ts';
-import type { FlowRun, RunError } from './run-types.ts';
-import type { NodeContext, StepResult } from './types.ts';
+import type { FlowRun, QueueEntry, RunError } from './run-types.ts';
+import type { EnteringEdge, NodeContext, StepResult } from './types.ts';
+
+/** The longest timer of Node; a longer limit is none for one try. */
+const MAX_TIMER_MS = 2_147_483_647;
+/** How long a try past its limit is still waited for: as long as its limit, within these. */
+const MIN_SETTLE_MS = 1_000;
+const MAX_SETTLE_MS = 60_000;
 
 const log = logger.named('leyyo.flow.engine.StepRunner');
 
@@ -17,11 +23,15 @@ export type StepOutcome = StepResult | { readonly error: RunError; readonly isDe
 interface Visit {
   readonly node: NodeJson;
   readonly visit: number;
-  readonly incoming: number;
-  readonly from: string | undefined;
+  /** The edges that enter the node. */
+  readonly entering: readonly EnteringEdge[];
+  /** The queue's entry of the visit: the node and the edge that led here. */
+  readonly entry: QueueEntry;
   readonly secrets: (key: string) => string | undefined;
   /** The time a step may take when its connector gives no `defaults.timeoutMs`; none when missing. */
   readonly timeoutMs?: number;
+  /** Aborted when another driver took the run over: the running try stops, no other begins. */
+  readonly lost?: AbortSignal;
 }
 
 /** Runs one step of a node: its references, its secrets, its tries; errors become an outcome. */
@@ -49,7 +59,13 @@ class StepRunner {
       const controller = new AbortController();
       return this._within(
         runIsolation.run(run, () =>
-          flowConnectors.execute(node.connector, { ...call, signal: controller.signal }),
+          flowConnectors.execute(node.connector, {
+            ...call,
+            signal:
+              visit.lost === undefined
+                ? controller.signal
+                : AbortSignal.any([controller.signal, visit.lost]),
+          }),
         ),
         call.stepKey,
         timeoutMs,
@@ -59,7 +75,12 @@ class StepRunner {
     try {
       return await (retry === undefined
         ? once()
-        : retryTool.run(once, { ...retry, isRetryable: (e) => this._isRetryable(e) }));
+        : retryTool.run(once, {
+            ...retry,
+            isRetryable: (e) => this._isRetryable(e),
+            // The tries that are left belong to the driver that took the run over.
+            signal: visit.lost,
+          }));
     } catch (e) {
       const isDeveloper = e instanceof DeveloperError;
       log.warn('a step of a flow failed', { run: run.id, node: node.id, isDeveloper });
@@ -87,7 +108,7 @@ class StepRunner {
 
   /** The node as its connector sees it: its ports, its state, its run. */
   private _nodeOf(run: FlowRun, visit: Visit): NodeContext {
-    const { node } = visit;
+    const { node, entering, entry } = visit;
     const ownPorts = node.ports ?? [];
     return {
       id: node.id,
@@ -95,8 +116,11 @@ class StepRunner {
       ownPorts,
       run: { id: run.id, flow: run.flow },
       state: run.states[node.id] ?? null,
-      incoming: visit.incoming,
-      ...(visit.from === undefined ? {} : { from: visit.from }),
+      incoming: entering.length,
+      entering,
+      ...(entry.from === undefined ? {} : { from: entry.from }),
+      ...(entry.edge === undefined ? {} : { edge: entry.edge }),
+      ...(entry.rounds === undefined ? {} : { rounds: entry.rounds }),
     };
   }
 
@@ -116,8 +140,10 @@ class StepRunner {
   }
 
   /**
-   * The work, or `StepTimeoutError` when it does not answer within `timeoutMs` (none: no limit);
-   * at the limit the try's signal is aborted with the same error.
+   * The work, or `StepTimeoutError` when it does not answer within `timeoutMs` (none: no limit). At
+   * the limit the try's signal is aborted with the same error, and the try fails once its work
+   * ended, so neither the next try nor what follows overtakes it; work that ignores the signal as
+   * long again (1 to 60 s) is given up.
    */
   private async _within<T>(
     work: Promise<T>,
@@ -125,22 +151,23 @@ class StepRunner {
     timeoutMs: number | undefined,
     controller: AbortController,
   ): Promise<T> {
-    if (timeoutMs === undefined) {
+    if (
+      timeoutMs === undefined ||
+      timeoutMs > MAX_TIMER_MS ||
+      !(await timeLimits.outlasts(work, timeoutMs))
+    ) {
       return work;
     }
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        const error = new StepTimeoutError({ step, timeoutMs });
-        controller.abort(error);
-        reject(error);
-      }, timeoutMs);
-    });
-    try {
-      return await Promise.race([work, timeout]);
-    } finally {
-      clearTimeout(timer);
+    const error = new StepTimeoutError({ step, timeoutMs });
+    controller.abort(error);
+    const settleMs = Math.min(MAX_SETTLE_MS, Math.max(MIN_SETTLE_MS, timeoutMs));
+    if (await timeLimits.outlasts(work, settleMs)) {
+      log.error('a try of a step is given up while it still runs; it may end after the next one', {
+        step,
+        waitedMs: timeoutMs + settleMs,
+      });
     }
+    throw error;
   }
 
   /** A runtime failure is worth another try; a developer error or a refusal (4xx) is not. */

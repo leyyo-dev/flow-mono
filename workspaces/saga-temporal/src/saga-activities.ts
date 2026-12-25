@@ -1,8 +1,17 @@
 import { BaseError, getFqn, logger } from '@leyyo/core';
 import { commands } from '@leyyo/cqrs';
-import { sagaMetrics, sagas, type SagaStep, type SagaStepContext } from '@leyyo/flow-saga';
+import {
+  sagaIsolation,
+  sagaMetrics,
+  SagaResultError,
+  sagas,
+  SagaStepTimeoutError,
+  type SagaStep,
+  type SagaStepContext,
+} from '@leyyo/flow-saga';
 import { Context } from '@temporalio/activity';
 import { ApplicationFailure } from '@temporalio/common';
+import { stepTries } from './step-tries.ts';
 import type { StepCall, TemporalSagaRun } from './workflow-types.ts';
 
 const log = logger.named('leyyo.flow.temporal.SagaActivities');
@@ -15,8 +24,8 @@ export interface SagaActivities {
   compensateStep(call: StepCall): Promise<unknown>;
   /** The correlation key of a waiting step. */
   waitKey(call: StepCall): Promise<string>;
-  /** The end of a run: its metrics and its end event. */
-  finished(run: TemporalSagaRun): Promise<void>;
+  /** The end of a run: its metrics and its end event, in the run's isolation. */
+  finished(run: TemporalSagaRun, isolation?: StepCall['isolation']): Promise<void>;
 }
 
 /** What the application does with the end of a run: publishes `{saga}.{status}`, for instance. */
@@ -40,10 +49,12 @@ export class SagaActivitiesImpl implements SagaActivities {
 
   waitKey(call: StepCall): Promise<string> {
     const step = this._stepOf(call);
-    return Promise.resolve(step.waitFor?.key(call.data as object, call.results) ?? '');
+    return sagaIsolation.run(call, () =>
+      Promise.resolve(step.waitFor?.key(call.data as object, call.results) ?? ''),
+    );
   }
 
-  async finished(run: TemporalSagaRun): Promise<void> {
+  async finished(run: TemporalSagaRun, isolation?: StepCall['isolation']): Promise<void> {
     const saga = sagas.find(run.saga);
     const topics = saga?.topics as Readonly<Record<string, string>> | undefined;
     const topic = topics?.[run.status] ?? `${run.saga}.${run.status}`;
@@ -51,7 +62,12 @@ export class SagaActivitiesImpl implements SagaActivities {
     if (Context.current().info.attempt === 1) {
       this._record(run);
     }
-    await this._onEnd?.(topic, run);
+    const onEnd = this._onEnd;
+    if (onEnd !== undefined) {
+      await sagaIsolation.run(isolation === undefined ? {} : { isolation }, () =>
+        onEnd(topic, run),
+      );
+    }
   }
 
   /** The metrics and the log line of the end of a run. */
@@ -81,17 +97,48 @@ export class SagaActivitiesImpl implements SagaActivities {
       attempt: Context.current().info.attempt,
       results: call.results,
     };
-    const data = call.data as object;
+    let result: unknown;
     try {
-      const command =
-        kind === 'run' ? step.run?.(data, ctx) : step.compensate?.(data, call.results, ctx);
-      if (command === undefined) {
-        return null;
-      }
-      const result = await commands.send(command);
-      return result === undefined ? null : (JSON.parse(JSON.stringify(result)) as unknown);
+      result = await stepTries.run(call, () =>
+        sagaIsolation.run(call, () => this._command(step, call, ctx, kind)),
+      );
     } catch (e) {
       throw this._failureOf(e, step);
+    }
+    // Nothing reads the result of a compensation.
+    return kind === 'run' ? this._resultOf(result, call) : null;
+  }
+
+  /** Builds the command with the step's function and sends it. */
+  private async _command(
+    step: SagaStep<object>,
+    call: StepCall,
+    ctx: SagaStepContext,
+    kind: 'run' | 'compensate',
+  ): Promise<unknown> {
+    const data = call.data as object;
+    const command =
+      kind === 'run' ? step.run?.(data, ctx) : step.compensate?.(data, call.results, ctx);
+    return command === undefined ? null : commands.send(command);
+  }
+
+  /** The result as the run keeps it; one that is no JSON ends the step without another try. */
+  private _resultOf(result: unknown, call: StepCall): unknown {
+    try {
+      // A function or a symbol has no JSON text; `undefined` is no result.
+      const text = JSON.stringify(result) as string | undefined;
+      return text === undefined ? null : (JSON.parse(text) as unknown);
+    } catch (e) {
+      const error = new SagaResultError({
+        saga: call.saga,
+        step: call.step,
+        reason: BaseError.cast(e).message,
+      });
+      throw ApplicationFailure.create({
+        type: getFqn(SagaResultError) ?? SagaResultError.name,
+        message: error.message,
+        nonRetryable: true,
+      });
     }
   }
 
@@ -99,7 +146,10 @@ export class SagaActivitiesImpl implements SagaActivities {
   private _failureOf(error: unknown, step: SagaStep<object>): ApplicationFailure {
     let isRetryable: boolean;
     try {
-      isRetryable = (step.isRetryable ?? ((e: unknown) => sagas.isRetryable(e)))(error);
+      // A try out of time may have done its work: never a refusal, whatever the step says.
+      isRetryable =
+        error instanceof SagaStepTimeoutError ||
+        (step.isRetryable ?? ((e: unknown) => sagas.isRetryable(e)))(error);
     } catch {
       isRetryable = false;
     }

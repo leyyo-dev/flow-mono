@@ -9,10 +9,14 @@ import type { FlowRun } from './run-types.ts';
 export interface FlowIsolation {
   /**
    * The isolation values of the active call (`{ tenant: 'acme' }`), kept in the run when it starts;
-   * `undefined` or `{}` for none.
+   * `undefined` or `{}` for none; an empty value is none too.
    */
   capture(): Readonly<Record<string, string>> | undefined;
-  /** Runs `work` with the isolation values of a run: the values its steps read and write in. */
+  /**
+   * Runs `work` with the isolation values of a run: the values its steps read and write in. A name
+   * the active call has and the run lacks comes as `''`: no value, so the work of a run without a
+   * tenant never runs in the tenant of the call that goes on with it.
+   */
   runIn<T>(isolation: Readonly<Record<string, string>>, work: () => Promise<T>): Promise<T>;
 }
 
@@ -28,16 +32,19 @@ class RunIsolation {
   /** The isolation values a new run keeps; `undefined` without any. */
   capture(): Readonly<Record<string, string>> | undefined {
     const values = this._isolation?.capture();
-    return values === undefined || Object.keys(values).length === 0 ? undefined : { ...values };
+    const given = Object.entries(values ?? {}).filter(([, value]) => value !== '');
+    return given.length === 0 ? undefined : Object.fromEntries(given);
   }
 
   /**
    * Runs a step's work in the isolation its run keeps. Never in another one: a run of tenant A
-   * runs as A wherever it goes on, also when the process that goes on with it serves tenant B.
+   * runs as A wherever it goes on, also when the process that goes on with it serves tenant B, and
+   * a run without a tenant as none.
    */
   run<T>(run: FlowRun, work: () => Promise<T>): Promise<T> {
-    const values = run.isolation;
-    return values === undefined || this._isolation === undefined
+    const none = Object.keys(this.capture() ?? {}).map((name) => [name, ''] as const);
+    const values = { ...Object.fromEntries(none), ...run.isolation };
+    return this._isolation === undefined || Object.keys(values).length === 0
       ? work()
       : this._isolation.runIn(values, work);
   }
@@ -49,7 +56,7 @@ class RunIsolation {
    */
   isOwn(run: FlowRun): boolean {
     const own = this.capture();
-    return own === undefined || this._keyOf(own) === this._keyOf(run.isolation);
+    return own === undefined || this.keyOf(own) === this.keyOf(run.isolation);
   }
 
   /** The run when the active call may see it (`isOwn`); `undefined` otherwise or without one. */
@@ -57,8 +64,8 @@ class RunIsolation {
     return run !== undefined && this.isOwn(run) ? run : undefined;
   }
 
-  /** The isolation values as one text, the names sorted; `''` for none. */
-  private _keyOf(values: Readonly<Record<string, string>> | undefined): string {
+  /** The isolation values as one text, the names sorted; the same text for equal values. */
+  keyOf(values: Readonly<Record<string, string>> | undefined): string {
     return JSON.stringify(
       Object.entries(values ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
     );

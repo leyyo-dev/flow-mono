@@ -2,10 +2,12 @@ import { DeveloperError, parseInput, ValidationError, type DtoClass } from '@ley
 import { schemaOf } from '@leyyo/doc';
 import type { ConnectorDescriptorJson, JsonSchemaObject, PortJson } from '@leyyo/flow-types';
 import { ConnectorKindItems } from './connector-kind.ts';
+import { connectorSecrets } from './connector-secrets.ts';
 import { jsonSchemas } from './json-schemas.ts';
 import { PortKindItems } from './port-kind.ts';
 import type {
   ConnectorCall,
+  ConnectorResult,
   ConnectorSpec,
   FlowConnectors,
   PortSpec,
@@ -65,7 +67,7 @@ class FlowConnectorsImpl implements FlowConnectors {
         this._params(ref, problem),
       );
     }
-    const secrets = this._secretsOf(ref, spec, call);
+    const secrets = connectorSecrets.of(ref, spec.secrets ?? [], (key) => call.secrets?.[key]);
     const input = await this._inputOf(ref, spec, call);
     const result = await spec.execute({
       input,
@@ -86,37 +88,20 @@ class FlowConnectorsImpl implements FlowConnectors {
         this._params(ref, problem),
       );
     }
-    return {
-      port,
-      output: result.isHeld === true ? null : await this._checkOutput(ref, spec, result.output),
-      ...(result.state === undefined ? {} : { state: result.state }),
-      isHeld: result.isHeld === true,
-      ...(result.wait === undefined ? {} : { wait: result.wait }),
-      ...(result.cancelUpstream === true ? { cancelUpstream: true } : {}),
-      ...(result.call === undefined ? {} : { call: result.call }),
-    };
+    const isHeld = result.isHeld === true;
+    const output = isHeld ? null : await this._checkOutput(ref, spec, result.output);
+    return { ...this._moveOf(result), port, output, isHeld };
   }
 
-  /** The secrets a connector names, from the call; a missing one is a developer error. */
-  private _secretsOf(
-    ref: string,
-    spec: ConnectorSpec,
-    call: ConnectorCall,
-  ): Record<string, string> {
-    const secrets: Record<string, string> = {};
-    for (const key of spec.secrets ?? []) {
-      const value = call.secrets?.[key];
-      if (value === undefined) {
-        const problem = `${ref} needs the secret ${key}, which the flow lacks`;
-        throw new DeveloperError(
-          'leyyo.flow.engine.missing-secret',
-          problem,
-          this._params(ref, problem),
-        );
-      }
-      secrets[key] = value;
-    }
-    return secrets;
+  /** What a result says of the run besides its output: only the fields it gives. */
+  private _moveOf(result: ConnectorResult<unknown>): Partial<StepResult> {
+    return {
+      ...(result.state === undefined ? {} : { state: result.state }),
+      ...(result.wait === undefined ? {} : { wait: result.wait }),
+      ...(result.cancelUpstream === true ? { cancelUpstream: true } : {}),
+      ...(result.rounds === undefined ? {} : { rounds: result.rounds }),
+      ...(result.call === undefined ? {} : { call: result.call }),
+    };
   }
 
   portKindOf(

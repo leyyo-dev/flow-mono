@@ -114,7 +114,12 @@ export interface TaskPage {
  */
 export interface TaskStore {
   insert(task: FlowTask): Promise<void>;
-  find(id: string): Promise<FlowTask | undefined>;
+  /**
+   * The task of the id; `undefined` for one of another isolation (tenant) than the call's. A call
+   * without isolation values finds any task, but with `isActor` (someone answers, claims or hands
+   * off a task) only one that was opened without them.
+   */
+  find(id: string, options?: { readonly isActor?: boolean }): Promise<FlowTask | undefined>;
   /**
    * Replaces the task when the stored one has `task.revision`; the stored copy gets the next one.
    * @throws {TaskChangedError} when another write came first.
@@ -123,7 +128,8 @@ export interface TaskStore {
   /**
    * The open tasks the actor may answer, oldest first: an assignee by user, role or group, but
    * not the requester, one who handed it off, or while another one holds it
-   * (`flowTasks.mayAnswer`).
+   * (`flowTasks.mayAnswer`). Only tasks of the call's isolation; without isolation values only
+   * those opened without them.
    */
   findOpen(
     actor: TaskActor,
@@ -137,14 +143,21 @@ export interface TaskStore {
  * `@leyyo/flow-entity`).
  */
 export interface FlowTasks {
-  /** A task, or `undefined`. */
+  /**
+   * A task, or `undefined`; a call with a tenant finds only its own. A call without one is the
+   * system and finds any: check the user before answering what it gives.
+   */
   find(id: string): Promise<FlowTask | undefined>;
   /**
    * Whether the actor may answer the task now: an assignee, not the requester, not one who
    * handed it off, and nobody else holds it. What a task store's inbox filters by.
    */
   mayAnswer(task: FlowTask, actor: TaskActor): boolean;
-  /** The open tasks the actor may answer, oldest first; `limit` 1–100 (20), `offset` from 0. */
+  /**
+   * The open tasks the actor may answer, oldest first; `limit` 1–100 (20), `offset` from 0. An
+   * actor sees and answers the tasks of the call's tenant; in a call without a tenant only those
+   * opened without one (the same for `complete`, `claim`, `release`, `delegate` and `snooze`).
+   */
   inbox(
     actor: TaskActor,
     page?: { readonly limit?: number; readonly offset?: number },

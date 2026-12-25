@@ -51,6 +51,11 @@ export interface SagaRunRecord<D = unknown> extends EntityDocument {
   readonly compensationError?: SagaRunError;
   /** The tries of the current step (or compensation) so far. */
   readonly attempts: number;
+  /**
+   * How often the recovery took the run over from a driver that died, since its last step was
+   * written; past `SagaSettings.maxTakeOvers` the run is given up. Missing before the first one.
+   */
+  readonly takeOvers?: number;
   /** The driver that holds the run (a process); removed when the run ends. */
   readonly owner?: string;
   /**
@@ -122,6 +127,9 @@ export class SagaRun {
   /** The tries of the current step so far. */
   @Field('leyyo.core.Integer')
   attempts!: number;
+  /** The take-overs since the last step was written. */
+  @Field('leyyo.core.Integer | undefined')
+  takeOvers?: number;
   /** The driver that holds the run. */
   @Field('string | undefined')
   owner?: string;

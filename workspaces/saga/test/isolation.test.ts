@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, test } from 'vitest';
+import { afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { DeveloperError, Field, ForbiddenError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
@@ -65,7 +65,8 @@ class Charge extends CommandDto {
 
 @CommandHandler(Charge)
 class ChargeHandler implements CommandExecutor<Charge> {
-  execute(c: Charge): void {
+  async execute(c: Charge): Promise<void> {
+    await onCharge?.();
     if (user === undefined) {
       throw new ChargeNotAllowedError();
     }
@@ -86,6 +87,8 @@ class ReleaseHandler implements CommandExecutor<Release> {
   }
 }
 
+/** What happens while a card is charged. */
+let onCharge: (() => Promise<void>) | undefined;
 /** The commands the handlers took, in order. */
 const calls: string[] = [];
 /** The signed-in user of the call; missing in a job, a wake, an event. */
@@ -160,6 +163,7 @@ afterEach(() => {
   calls.length = 0;
   tenant = undefined;
   user = undefined;
+  onCharge = undefined;
 });
 
 describe('the isolation of a saga run', () => {
@@ -261,6 +265,42 @@ describe('the isolation of a saga run', () => {
     });
   });
 
+  test('[flow-t399] a start that ends while an event drives its run leaves that drive a resumed one', async () => {
+    const saga = defineCharge(true);
+    await withHandlers(async () => {
+      tenant = 'velo';
+      const [gate, charging] = [
+        Promise.withResolvers<undefined>(),
+        Promise.withResolvers<undefined>(),
+      ];
+      onCharge = async () => {
+        charging.resolve(undefined);
+        await gate.promise;
+      };
+      const repo = sagas.runs;
+      const update = repo.update.bind(repo);
+      let signalled: Promise<number> | undefined;
+      const spy = vi.spyOn(repo, 'update').mockImplementation(async (id, changes, options) => {
+        const next = await update(id, changes, options);
+        if ((changes as { status?: string }).status === 'waiting') {
+          // The event comes before the start has its answer of the write.
+          signalled = sagas.signal('velo.isolated.packed', 'o8');
+          await charging.promise;
+        }
+        return next;
+      });
+      try {
+        await saga.start({ orderId: 'o8' }, { id: 'charge-o8' });
+      } finally {
+        spy.mockRestore();
+        gate.resolve(undefined);
+      }
+      assert.equal(await signalled, 1);
+      assert.equal((await saga.find('charge-o8'))?.status, 'failed');
+      testMatch.same(calls, []);
+    });
+  });
+
   test('[saga-t59] a step refused as not authorized in the call that started the run is undone as before', async () => {
     const saga = defineCharge(false);
     await withHandlers(async () => {
@@ -268,6 +308,55 @@ describe('the isolation of a saga run', () => {
       const run = await saga.start({ orderId: 'o6' });
       assert.equal(run.status, 'compensated');
       testMatch.same(calls, ['release o6']);
+    });
+  });
+
+  test('[flow-t341] an event sent in a call of a tenant moves only the runs of that tenant; a job moves those of every one', async () => {
+    const saga = defineCharge(true);
+    await withHandlers(async () => {
+      user = 'mina';
+      for (const of of ['velo', 'bike-co']) {
+        tenant = of;
+        await saga.start({ orderId: 'o7' }, { id: `run-${of}` });
+      }
+      tenant = 'velo';
+      const event = 'velo.isolated.packed';
+      assert.equal(await sagas.signal(event, 'o7', { by: 'velo' }), 1);
+      tenant = undefined;
+      const statusOf = async (id: string) => (await sagas.runs.get(id)).status;
+      assert.deepEqual(
+        [await statusOf('run-velo'), await statusOf('run-bike-co')],
+        ['completed', 'waiting'],
+      );
+      // The webhook of the packing service carries no tenant: the run goes on in its own.
+      assert.equal(await sagas.signal(event, 'o7'), 1);
+      assert.equal(await statusOf('run-bike-co'), 'completed');
+    });
+  });
+
+  test('[flow-t342] a run without a tenant never goes on in the tenant of the call that moves it', async () => {
+    const saga = sagas.define<{ orderId: string }>({
+      fqn: 'velo.isolated.System',
+      steps: [
+        { name: 'note', run: (data) => Object.assign(new NoteTenant(), { orderId: data.orderId }) },
+      ],
+    });
+    await withHandlers(async () => {
+      await sagas.runs.insert({
+        id: 'system-1',
+        saga: saga.fqn,
+        status: 'running',
+        step: 0,
+        steps: ['note'],
+        data: { orderId: 'o8' },
+        results: {},
+        attempts: 0,
+        leaseUntil: new Date(0).toISOString(),
+      });
+      tenant = 'velo';
+      assert.equal(await sagas.recover(), 1);
+      // An empty value is no tenant: the repositories refuse it as a missing one.
+      testMatch.same(bookedAs, ['']);
     });
   });
 });

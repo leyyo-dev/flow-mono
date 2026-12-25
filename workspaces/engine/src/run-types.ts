@@ -17,12 +17,32 @@ export interface RunError {
 export interface QueueEntry {
   readonly node: string;
   readonly from?: string;
+  /** The place of that edge in the blueprint's `edges`; missing in a run of an earlier version. */
+  readonly edge?: number;
+  /** How many rounds of each `Merge` `any` lie behind this branch, by node id. */
+  readonly rounds?: Readonly<Record<string, number>>;
+}
+
+/** A flow a step called and that is still to be started. */
+export interface PendingCall {
+  readonly node: string;
+  readonly flow: string;
+  readonly input: unknown;
+  readonly mode: 'wait' | 'start';
+  /** The id of the called run. */
+  readonly id: string;
 }
 
 /** A node that waits for a time, a signal or both. */
 export interface WaitEntry {
   readonly node: string;
   readonly from?: string;
+  /** The rounds of the branch that waits (`QueueEntry.rounds`). */
+  readonly rounds?: Readonly<Record<string, number>>;
+  /** When the recovery looks whether what the wait stands for (a task, a called run) ended. */
+  readonly checkAt?: string;
+  /** How often it looked. */
+  readonly checks?: number;
   /** When the time is up (ISO 8601, UTC). */
   readonly until?: string;
   /** The signal that ends the wait. */
@@ -58,6 +78,11 @@ export interface FlowRun {
   readonly id: string;
   /** The flow, `fqn@version`; a run keeps the version it started with. */
   readonly flow: string;
+  /**
+   * The copy of the blueprint the run goes on with (`BlueprintStore.pin`), when it was started from
+   * a version that may still change (a draft); missing otherwise, `flow` names it then.
+   */
+  readonly blueprint?: string;
   readonly status: RunStatus;
   /** What the run started with, `$input` of the references. */
   readonly input: unknown;
@@ -103,6 +128,10 @@ export interface FlowRun {
   readonly takeOvers?: number;
   /** The run and node that called this run (`FlowCall`), how deep, and whether they wait for it. */
   readonly caller?: RunCaller;
+  /** Of a run nothing called: how many runs were called below it (`maxCalledRuns`). */
+  readonly called?: number;
+  /** The calls of its steps whose runs are still to be started, written with the step. */
+  readonly calls?: readonly PendingCall[];
   readonly startedAt: string;
   readonly finishedAt?: string;
   /** Moves on with every write; a write of another revision fails. */
@@ -113,6 +142,8 @@ export interface FlowRun {
 export interface RunCaller {
   readonly run: string;
   readonly node: string;
+  /** The first run of the chain, which nothing called; missing in a run of an earlier version. */
+  readonly root?: string;
   /** 1 for a run called by a run that nothing called. */
   readonly depth: number;
   /** Whether the caller waits for the end of this run. */
@@ -132,6 +163,10 @@ export interface RunStore {
    * the next start.
    */
   open?(): Promise<void>;
+  /**
+   * Keeps a new run.
+   * @throws {RunChangedError} when a run of the id is there: another start of it came first.
+   */
   insert(run: FlowRun): Promise<void>;
   find(id: string): Promise<FlowRun | undefined>;
   /**
@@ -143,11 +178,40 @@ export interface RunStore {
   findWaiting(signal: { readonly name: string; readonly key: string }): Promise<FlowRun[]>;
   /** The `running` runs whose lease ended before `now` (ISO 8601): their owner died. */
   findStale(now: string): Promise<FlowRun[]>;
+  /**
+   * The `waiting` runs the recovery has to look at: `runWaits.dueAt(run)` is `now` (ISO 8601) or
+   * before. Their timer may be lost: it lives in another process or system than the run.
+   */
+  findDue(now: string): Promise<FlowRun[]>;
+  /** Keeps a signal that came before its wait; one with the id is replaced. */
+  keepSignal(signal: KeptSignal): Promise<void>;
+  /** A kept signal by its id. */
+  findSignal(id: string): Promise<KeptSignal | undefined>;
+  /** Drops a kept signal; whether it was there, so of two calls one takes it. */
+  dropSignal(id: string): Promise<boolean>;
+  /** Drops the signals kept before a time (ISO 8601). */
+  dropSignals(before: string): Promise<void>;
+}
+
+/** A signal that came before a run waited for it. */
+export interface KeptSignal {
+  /** Made from the signal's name, its key and the tenant of its call. */
+  readonly id: string;
+  /** The data of the signal, as JSON keeps it. */
+  readonly output: unknown;
+  /** When it was kept (ISO 8601). */
+  readonly keptAt: string;
 }
 
 /** Where blueprints are kept, so a waiting or a taken-over run finds the version it started with. */
 export interface BlueprintStore {
   save(blueprint: BlueprintJson): Promise<void>;
+  /**
+   * Keeps these very contents apart when the version may still change (a draft an editor saves
+   * again) and answers the reference `find` takes for them, for the run that starts from them;
+   * `undefined` when the version is kept as it is. A store whose versions never change has none.
+   */
+  pin?(blueprint: BlueprintJson): Promise<string | undefined>;
   /** The blueprint of a reference (`velo.shop.ConfirmOrder@3`), or `undefined`. */
   find(ref: string): Promise<BlueprintJson | undefined>;
   /**
@@ -159,6 +223,12 @@ export interface BlueprintStore {
 
 /** What `flowEngine.start` takes besides the blueprint. */
 export interface StartOptions {
+  /**
+   * The id of the run; a UUID by default. A start with an id used before answers that run as it is
+   * and starts nothing, so a caller that tries again, or an event delivered twice, starts one run:
+   * `{ id: `charge-${orderId}` }`.
+   */
+  readonly id?: string;
   readonly input?: unknown;
   readonly ctx?: Readonly<Record<string, unknown>>;
   readonly settings?: Readonly<Record<string, unknown>>;
@@ -176,6 +246,11 @@ export interface FlowEngineOptions {
   /** How deep flows may call flows (`FlowCall`); 20 by default. */
   readonly maxCallDepth?: number;
   /**
+   * How many runs may be called below one root run, at every depth together; past it a call fails
+   * with `FlowCallLimitError`; 10000 by default. `FLOW_ENGINE_MAX_CALLED_RUNS` wins over it.
+   */
+  readonly maxCalledRuns?: number;
+  /**
    * How many times `recover` may take a run over from a driver that died on the same step; the
    * next time the run fails with `RunTakeOverLimitError`. 3 by default; `FLOW_ENGINE_MAX_TAKE_OVERS`
    * wins over it.
@@ -192,6 +267,11 @@ export interface FlowEngineOptions {
    * does not hand a run twice. `FLOW_ENGINE_HAND_OFF_MS` wins over it.
    */
   readonly handOffMs?: number;
+  /**
+   * How long a signal no run waits for yet is kept for a run that is on its way to the wait;
+   * 604800000 (7 days) by default, `0` keeps none. `FLOW_ENGINE_SIGNAL_KEEP_MS` wins over it.
+   */
+  readonly signalKeepMs?: number;
 }
 
 /**
@@ -235,8 +315,11 @@ export interface FlowEngine {
   /**
    * Keeps the blueprint and runs it from its start nodes until no step is left, every step left
    * waits, or a step fails; the run is written after every step. With a queue attached the run is
-   * handed to it and answered `running`.
-   * @throws {DeveloperError} `leyyo.flow.engine.invalid-blueprint`.
+   * handed to it and answered `running`; so is a run the stopping application lets go before its
+   * end, which another pod takes over. A push the queue refuses fails no start: the next recovery
+   * round hands the run again.
+   * @throws {DeveloperError} `leyyo.flow.engine.invalid-blueprint`; `leyyo.flow.engine.id-taken`
+   * for an `id` that names a run of another flow or another isolation (tenant).
    */
   start(blueprint: BlueprintJson, options?: StartOptions): Promise<FlowRun>;
   /**
@@ -244,7 +327,13 @@ export interface FlowEngine {
    * isolation values wakes only a run of the same (`find`).
    */
   wake(runId: string, now?: Date): Promise<FlowRun | undefined>;
-  /** Ends the waits for a signal with its data; answers how many runs went on. */
+  /**
+   * Ends the waits for a signal with its data; answers how many runs went on. A call with isolation
+   * values (a tenant) moves only the runs of the same values; a call without them (a webhook, a
+   * job) those of every tenant, each going on in its own. A signal no run waits for yet is kept
+   * (answering 0) for `signalKeepMs`: a run that started before it takes it at its wait. When a run
+   * fails to take it, the others still get it, then the first error is thrown: send it again.
+   */
   signal(name: string, key: string, data?: unknown): Promise<number>;
   /**
    * Takes over and drives the `running` runs whose owner died, and hands again the runs whose
@@ -255,7 +344,7 @@ export interface FlowEngine {
   /**
    * Drives a `running` run that no live process holds: what a queue's worker calls. A run held
    * by another process, or not running, is answered as it is; a run of another isolation than the
-   * call's as missing (`find`).
+   * call's as missing (`find`). While the application stops the run is left to the other pods.
    */
   drive(runId: string): Promise<FlowRun | undefined>;
   /**
@@ -267,6 +356,8 @@ export interface FlowEngine {
   activate(blueprint: BlueprintJson): Promise<void>;
   /** Stops the triggers of a flow (`fqn@version`). */
   deactivate(ref: string): Promise<void>;
+  /** Whether a flow (`fqn@version`) is active in this process: its triggers listen, or will. */
+  isActive(ref: string): boolean;
   /**
    * Checks the flows a blueprint calls (`FlowCall` with a fixed `flow`), and theirs: each is kept,
    * and none calls back into the chain; what to run before publishing a flow.

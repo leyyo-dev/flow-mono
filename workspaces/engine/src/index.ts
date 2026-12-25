@@ -11,6 +11,8 @@ export { FlowRunsMemoryConfig } from './config/flow-runs-memory.config.ts';
 export { FlowTablesMemoryConfig } from './config/flow-tables-memory.config.ts';
 export { FlowTasksMemoryConfig } from './config/flow-tasks-memory.config.ts';
 export { FlowCallDepthError } from './errors/flow-call-depth.error.ts';
+export { FlowCallLimitError } from './errors/flow-call-limit.error.ts';
+export { MergeIncompleteError } from './errors/merge-incomplete.error.ts';
 export { RunCancelledError } from './errors/run-cancelled.error.ts';
 export { TaskAnsweredError } from './errors/task-answered.error.ts';
 export { TaskChangedError } from './errors/task-changed.error.ts';
@@ -21,6 +23,8 @@ export { TaskRequesterError } from './errors/task-requester.error.ts';
 export { RunChangedError } from './errors/run-changed.error.ts';
 export { RunStepLimitError } from './errors/run-step-limit.error.ts';
 export { RunTakeOverLimitError } from './errors/run-take-over-limit.error.ts';
+export { StepOutputError } from './errors/step-output.error.ts';
+export { runWaits, type RunWaits } from './run-waits.ts';
 export { StepTimeoutError } from './errors/step-timeout.error.ts';
 export { flowConnectors } from './flow-connectors.ts';
 export { flowEngine } from './flow-engine.ts';
@@ -70,6 +74,7 @@ export type {
   RunCaller,
   RunError,
   RunStore,
+  KeptSignal,
   StartOptions,
   WaitEntry,
 } from './run-types.ts';
@@ -87,6 +92,7 @@ export type {
   ConnectorSpec,
   FlowConnectors,
   ListenContext,
+  EnteringEdge,
   NodeContext,
   PortSpec,
   StepCall,

@@ -188,6 +188,25 @@ describe('recoveries', () => {
     assert.deepEqual(woken, ['run-1']);
   });
 
+  test('[flow-t368] a wake later than the longest timer of Node.js comes at its time, not at the end of that timer', async () => {
+    vi.useFakeTimers();
+    try {
+      const day = 86_400_000;
+      const woken: string[] = [];
+      const delayer = timerDelayer((target) => {
+        woken.push(target);
+        return Promise.resolve();
+      });
+      await delayer.schedule('refund', new Date(Date.now() + 60 * day).toISOString());
+      await vi.advanceTimersByTimeAsync(59 * day);
+      assert.deepEqual(woken, []);
+      await vi.advanceTimersByTimeAsync(day);
+      assert.deepEqual(woken, ['refund']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test('[flow-t223] a wake of timerDelayer is pending work of backgroundWork until it ends', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {

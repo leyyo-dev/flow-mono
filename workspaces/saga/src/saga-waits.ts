@@ -1,12 +1,12 @@
-import { BaseError, getFqn, logger, settings } from '@leyyo/core';
-import { RecordNotFoundError, RevisionConflictError } from '@leyyo/entity';
+import { BaseError, getFqn, logger } from '@leyyo/core';
 import { sagaDriver, type SagaPlan } from './driver.ts';
 import { SagaWaitTimeoutError } from './errors/saga-wait-timeout.error.ts';
 import { runStore } from './run-store.ts';
+import { runWrites } from './run-writes.ts';
 import type { SagaRunRecord } from './saga-run.ts';
 import type { SagaReply, SagaStep } from './saga.ts';
-import { sagaReplies } from './saga-reply.ts';
-import { SagaSettings } from './saga.settings.ts';
+import { sagaIsolation } from './saga-isolation.ts';
+import { REPLY_EVENT, sagaReplies } from './saga-reply.ts';
 
 const log = logger.named('leyyo.flow.saga.SagaWaits');
 const PAGE = 100;
@@ -23,27 +23,49 @@ export class SagaWaits {
     private readonly _fqns: () => readonly string[],
   ) {}
 
-  /** Goes on with the runs waiting for the event with the key; answers how many; see `Sagas`. */
+  /**
+   * Goes on with the runs waiting for the event with the key; answers how many; see `Sagas`. One
+   * that fails keeps no other from the event, its error comes last.
+   */
   async signal(event: string, key: string, data: unknown): Promise<number> {
     let count = 0;
+    const errors: unknown[] = [];
     const runs = await this._list([
       { name: 'status', op: 'eq', values: ['waiting'] },
       { name: 'waitKey', op: 'eq', values: [JSON.stringify([event, key])] },
     ]);
     for (const run of runs) {
-      const plan = this._planOf(run.saga);
-      const step = plan?.steps[run.step];
-      if (plan === undefined || step === undefined) {
+      // The reply of a job names one run by the job's id; an event's key may repeat in each tenant.
+      if (event !== REPLY_EVENT && !sagaIsolation.isOwn(run)) {
         continue;
       }
-      const claimed = await this._claim(run, this._resumed(run, step, data));
-      if (claimed !== undefined) {
-        count++;
-        log.info('saga event came; the run goes on', { saga: run.saga, id: run.id, event });
-        await this._drive(plan, claimed);
+      try {
+        count += (await this._hand(run, event, data)) ? 1 : 0;
+      } catch (e) {
+        log.warn('a saga run did not go on with its event', e, { id: run.id, event });
+        errors.push(e);
       }
     }
+    if (errors.length > 0) {
+      throw errors[0];
+    }
     return count;
+  }
+
+  /** Goes on with a waiting run and the event's data; `false` when another pod took the run. */
+  private async _hand(run: SagaRunRecord<object>, event: string, data: unknown): Promise<boolean> {
+    const plan = this._planOf(run.saga);
+    const step = plan?.steps[run.step];
+    if (plan === undefined || step === undefined) {
+      return false;
+    }
+    const claimed = await this._claim(run, this._resumed(run, step, data));
+    if (claimed === undefined) {
+      return false;
+    }
+    log.info('saga event came; the run goes on', { saga: run.saga, id: run.id, event });
+    await this._drive(plan, claimed);
+    return true;
   }
 
   /**
@@ -55,14 +77,8 @@ export class SagaWaits {
     step: SagaStep<object>,
     data: unknown,
   ): Partial<SagaRunRecord<object>> {
-    if (step.awaitReply === undefined) {
-      return {
-        status: 'running',
-        step: run.step + 1,
-        results: { ...run.results, [step.name]: data === undefined ? null : structuredClone(data) },
-      };
-    }
-    return sagaReplies.changesOf(run, step, (data ?? {}) as SagaReply);
+    const answer = step.awaitReply === undefined ? { result: data } : ((data ?? {}) as SagaReply);
+    return sagaReplies.changesOf(run, step, answer);
   }
 
   /** Ends a run's wait and deadline when due at `at`; what the delayer calls; see `Sagas`. */
@@ -74,14 +90,43 @@ export class SagaWaits {
     }
     const isWaitOver =
       run.status === 'waiting' && run.waitUntil !== undefined && run.waitUntil <= at;
+    // A driver that holds the run ends it at the deadline itself, once the command it runs ended;
+    // a run whose driver died is the recovery's.
     const isDeadlineOver =
-      (run.status === 'waiting' || run.status === 'running') &&
-      run.deadline !== undefined &&
-      run.deadline <= at;
-    if (isDeadlineOver) {
-      return this._endDeadline(plan, run);
+      run.status === 'waiting' && run.deadline !== undefined && run.deadline <= at;
+    if (!isDeadlineOver && !isWaitOver) {
+      return run;
     }
-    return isWaitOver ? this._endWait(plan, run) : run;
+    return (
+      (await this._takeKept(plan, run)) ??
+      (isDeadlineOver ? this._endDeadline(plan, run) : this._endWait(plan, run))
+    );
+  }
+
+  /**
+   * Goes on with a run whose event or reply was kept but never taken: its driver stopped, or its
+   * store failed, right after the wait was written. `undefined` when nothing was kept. A run past
+   * its deadline is undone by its drive then, with the answer among its results.
+   */
+  private async _takeKept(
+    plan: SagaPlan<object>,
+    run: SagaRunRecord<object>,
+  ): Promise<SagaRunRecord<object> | undefined> {
+    const step = plan.steps[run.step];
+    const kept =
+      step === undefined || run.waitKey === undefined
+        ? undefined
+        : await sagaReplies.findFor(run, step, run.waitKey);
+    if (kept === undefined) {
+      return undefined;
+    }
+    const claimed = await this._claim(run, kept.changes);
+    if (claimed === undefined) {
+      return run;
+    }
+    await sagaReplies.drop(kept.id);
+    log.info('a saga run takes the answer kept for it', { saga: run.saga, id: run.id });
+    return this._drive(plan, claimed);
   }
 
   /** The wait timed out: the steps before it are undone with `SagaWaitTimeoutError`. */
@@ -117,8 +162,9 @@ export class SagaWaits {
     if (claimed === undefined) {
       return run;
     }
-    // A waiting step did nothing; a running step may have done its work, so it is undone too.
-    const index = run.status === 'waiting' ? run.step - 1 : run.step;
+    // A step that waits for an event did nothing; a queued command may have done its work.
+    const isQueued = plan.steps[run.step]?.awaitReply !== undefined;
+    const index = isQueued ? run.step : run.step - 1;
     return this._drive(plan, await sagaDriver.timeOut(plan, claimed, index));
   }
 
@@ -169,15 +215,12 @@ export class SagaWaits {
         {
           ...changes,
           attempts: 0,
-          owner: runStore.owner,
-          leaseUntil: new Date(
-            Date.now() + Math.max(1, settings.get(SagaSettings).leaseMs),
-          ).toISOString(),
+          ...runWrites.lease(),
         },
         { revision: run._revision, unset: ['waitKey', 'waitUntil'] },
       )) as SagaRunRecord<object>;
     } catch (e) {
-      if (e instanceof RevisionConflictError || e instanceof RecordNotFoundError) {
+      if (runWrites.isTakenOver(e)) {
         return undefined;
       }
       throw e;

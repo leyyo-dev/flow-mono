@@ -48,7 +48,10 @@ const inspect: BlueprintJson = {
     },
     { id: 'write', connector: 'velo.checks.Write@1', inputs: { id: '{{$input.bike}}' } },
   ],
-  edges: [{ id: 'e1', source: 'check', sourcePort: 'fit', target: 'write' }],
+  edges: [
+    { id: 'e1', source: 'check', sourcePort: 'fit', target: 'write' },
+    { id: 'e2', source: 'check', sourcePort: 'cancelled', target: 'write' },
+  ],
 };
 
 /** The tenant of the call: set in a call of a company, missing in a job or a system call. */
@@ -116,15 +119,16 @@ describe('the isolation of runs on records and tasks on entities', () => {
     );
   });
 
-  test('[flow-t237] a run goes on in its tenant when a call without one (a job, the system) moves it', async () => {
+  test('[flow-t237] a run goes on in its tenant when a call without one (a webhook, a job) moves it', async () => {
     tenant = 'velo';
     const run = await flowEngine.start(inspect, { input: { bike: 'b-2' } });
     tenant = undefined;
-    await flowTasks.complete(`${run.id}:check:1`, { user: 'mina', roles: ['mechanic'] }, 'fit');
+    // Only the system reaches the task without the tenant; an actor does not (flow-t364).
+    await flowTasks.cancel(`${run.id}:check:1`);
     assert.equal((await flowEngine.find(run.id))?.status, 'completed');
     // The step wrote the record of its run's tenant, never a record of no tenant.
     tenant = 'velo';
-    testMatch.like(await checks.find('b-2'), { id: 'b-2', verdict: 'fit' });
+    testMatch.like(await checks.find('b-2'), { id: 'b-2' });
     tenant = 'bike-co';
     assert.equal(await checks.find('b-2'), undefined);
   });
@@ -139,5 +143,32 @@ describe('the isolation of runs on records and tasks on entities', () => {
     assert.equal(await flowEngine.cancel(run.id), undefined);
     tenant = undefined;
     assert.equal((await flowEngine.find(run.id))?.status, 'waiting');
+  });
+
+  test('[flow-t364] an actor in a call without a tenant sees and answers no task of a tenant', async () => {
+    const mina = { user: 'mina', roles: ['mechanic'] };
+    const before = (await flowTasks.inbox(mina)).pagination.total;
+    tenant = 'velo';
+    const run = await flowEngine.start(inspect, { input: { bike: 'b-4' } });
+    const id = `${run.id}:check:1`;
+    // A route without the tenant middleware: the same role exists in every tenant.
+    tenant = undefined;
+    assert.equal((await flowTasks.inbox(mina)).pagination.total, before);
+    for (const act of [
+      () => flowTasks.complete(id, mina, 'fit'),
+      () => flowTasks.claim(id, mina),
+      () => flowTasks.release(id, mina),
+      () => flowTasks.delegate(id, mina, 'deniz'),
+      () => flowTasks.snooze(id, mina, 1000),
+    ]) {
+      assert.ok((await testTool.rejectionOf(act())) instanceof TaskNotFoundError);
+    }
+    // The system, which acts for nobody, still reaches it.
+    assert.equal((await flowTasks.find(id))?.status, 'open');
+    assert.equal((await flowTasks.cancel(id)).status, 'cancelled');
+    // A task opened without a tenant is answered without one.
+    const own = await flowEngine.start(inspect, { input: { bike: 'b-5' } });
+    assert.equal((await flowTasks.claim(`${own.id}:check:1`, mina)).claimedBy, 'mina');
+    assert.equal((await flowTasks.inbox(mina)).pagination.total, before + 1);
   });
 });

@@ -1,18 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DeveloperError, settings } from '@leyyo/core';
-import { SagaSettings, type Saga, type SagaStep } from '@leyyo/flow-saga';
+import { sagaIsolation, SagaSettings, type Saga, type SagaStep } from '@leyyo/flow-saga';
 import { WorkflowExecutionAlreadyStartedError, type Client } from '@temporalio/client';
 import { Worker, type NativeConnection } from '@temporalio/worker';
 import { SagaActivitiesImpl, type SagaEndHandler } from './saga-activities.ts';
 import { ReplyNotTakenError } from './errors/reply-not-taken.error.ts';
-import { TemporalRuns } from './temporal-runs.ts';
+import { REPLY_EVENT, TemporalRuns } from './temporal-runs.ts';
 import type { PlannedStep, SagaInput, TemporalSagaRun } from './workflow-types.ts';
 
 const TASK_QUEUE = 'leyyo-sagas';
 const WORKFLOW = 'leyyoSaga';
-const STATE = 'leyyo.flow.saga.state';
-const EVENT = 'leyyo.flow.saga.event';
 
 /** The reply of a queued command, as `reply` takes it (`CqrsQueueReply` of `@leyyo/cqrs-queue`). */
 export interface TemporalSagaReply {
@@ -23,9 +21,6 @@ export interface TemporalSagaReply {
   /** The refusal of the handler: the FQN of its class and its message. */
   readonly error?: { readonly name: string; readonly message: string };
 }
-
-/** The event of the replies of queued commands, keyed by the job id. */
-const REPLY_EVENT = 'leyyo.cqrs.reply';
 
 /** What the process gives the sagas on Temporal. */
 export interface TemporalSagaParts {
@@ -40,6 +35,11 @@ export interface TemporalSagaParts {
 /**
  * Sagas of `@leyyo/flow-saga` run on Temporal: the same definitions (`sagas.define`), the state,
  * the retries, the waits and the deadlines kept by Temporal.
+ *
+ * A run keeps the isolation values (the tenant) of the call that starts it: its steps, its
+ * compensations and its end run in them. A call of a tenant reaches only the runs of that tenant;
+ * another one is missing for it (`RecordNotFoundError`). A call without a tenant (a job, the
+ * system) reaches every run.
  */
 export interface TemporalSagas {
   /** Attaches the client; call it before `start`. */
@@ -48,7 +48,7 @@ export interface TemporalSagas {
    * Starts a run of a saga and answers it as it starts. A run with the id, running or ended,
    * answers as it is and never starts again (Temporal's ids are never reused here).
    * @throws {DeveloperError} `leyyo.flow.temporal.no-client` before `use`;
-   * `leyyo.flow.temporal.id-taken` for the id of a run of another saga.
+   * `leyyo.flow.temporal.id-taken` for the id of a run of another saga or another tenant.
    */
   start<D extends object>(
     saga: Saga<D>,
@@ -81,7 +81,7 @@ export interface TemporalSagas {
   /**
    * Hands the event to every running run that waits for it with the key, found through Temporal's
    * visibility (eventually consistent: a wait of the last moments may be missed); answers how
-   * many. Like `sagas.signal` of the record store.
+   * many. A tenant's call reaches the runs of that tenant only, like `sagas.signal`.
    * @throws {DeveloperError} `leyyo.flow.temporal.not-prepared` without `prepare`.
    */
   signalWaiting(event: string, key: string, data?: unknown): Promise<number>;
@@ -129,12 +129,14 @@ class TemporalSagasImpl implements TemporalSagas {
   ): Promise<TemporalSagaRun> {
     const { client, taskQueue } = this._partsOf();
     const id = options.id ?? randomUUID();
+    const isolation = sagaIsolation.capture();
     const input: SagaInput = {
       saga: saga.fqn,
       data,
       steps: this._plan(saga),
       ...(saga.spec.timeoutMs === undefined ? {} : { timeoutMs: saga.spec.timeoutMs }),
       ...(this._runs.isSearchable ? { isSearchable: true } : {}),
+      ...(isolation === undefined ? {} : { isolation }),
     };
     let started: Awaited<ReturnType<typeof client.workflow.start>>;
     try {
@@ -142,7 +144,7 @@ class TemporalSagasImpl implements TemporalSagas {
         taskQueue: taskQueue ?? TASK_QUEUE,
         workflowId: id,
         args: [input],
-        memo: { saga: saga.fqn },
+        memo: { saga: saga.fqn, ...(isolation === undefined ? {} : { isolation }) },
         // A run that ended keeps its id: a start sent again must never do its work again.
         workflowIdReusePolicy: 'REJECT_DUPLICATE',
       });
@@ -193,11 +195,11 @@ class TemporalSagasImpl implements TemporalSagas {
   }
 
   find(id: string): Promise<TemporalSagaRun> {
-    return this._partsOf().client.workflow.getHandle(id).query<TemporalSagaRun>(STATE);
+    return this._runs.state(id);
   }
 
   async signal(id: string, event: string, key: string, data: unknown = null): Promise<void> {
-    await this._partsOf().client.workflow.getHandle(id).signal(EVENT, { event, key, data });
+    await this._runs.signal(id, event, key, data);
   }
 
   worker(options: {
@@ -218,13 +220,13 @@ class TemporalSagasImpl implements TemporalSagas {
   }
 
   /** The activities as Temporal registers them: functions by name. */
-  private _activities(): Record<string, (arg: never) => Promise<unknown>> {
+  private _activities(): Record<string, (arg: never, isolation?: never) => Promise<unknown>> {
     const impl = new SagaActivitiesImpl(this._parts?.onEnd);
     return {
       runStep: (call) => impl.runStep(call),
       compensateStep: (call) => impl.compensateStep(call),
       waitKey: (call) => impl.waitKey(call),
-      finished: (run) => impl.finished(run),
+      finished: (run, isolation) => impl.finished(run, isolation),
     };
   }
 

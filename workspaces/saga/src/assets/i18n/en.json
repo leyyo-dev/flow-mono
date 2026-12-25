@@ -10,6 +10,8 @@
   "leyyo.flow.saga.error": {
     "SagaStepTimeoutError": "The step {{step}} of the saga {{saga}} took longer than {{timeoutMs}} ms",
     "SagaWaitTimeoutError": "The step {{step}} of the saga {{saga}} waited longer than {{timeoutMs}} ms",
+    "SagaTakeOverLimitError": "The run {{id}} of the saga {{saga}} was taken over more than {{maxTakeOvers}} times",
+    "SagaResultError": "The result of the step {{step}} of the saga {{saga}} cannot be kept: {{reason}}",
     "SagaTimeoutError": "The saga {{saga}} took longer than {{timeoutMs}} ms",
     "SagaRunNotFailedError": "The run {{id}} of the saga {{saga}} is {{status}}, not failed"
   }

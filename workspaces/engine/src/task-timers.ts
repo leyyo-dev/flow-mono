@@ -64,6 +64,25 @@ class TaskTimers {
     return moved;
   }
 
+  /** Does what the timers of an open task had to do until `now`, when they were lost. */
+  async catchUp(id: string, now: Date): Promise<void> {
+    const task = await taskBook.store.find(id);
+    if (task?.status !== 'open') {
+      return;
+    }
+    const at = now.toISOString();
+    if (task.nextRemindAt !== undefined && task.nextRemindAt <= at) {
+      await this._remindAt(id, at);
+    }
+    const created = new Date(task.createdAt);
+    for (const [index, step] of (task.escalations ?? []).entries()) {
+      const isDue = this.calendar.add(created, step.afterMs).toISOString() <= at;
+      if (isDue && task.escalatedSteps?.includes(index) !== true) {
+        await this._escalateAt(id, index);
+      }
+    }
+  }
+
   /** A timer of a task came: its reminder or an escalation; a task that is no longer open is left. */
   async wake(target: string, at: string): Promise<void> {
     if (!target.startsWith(PREFIX)) {

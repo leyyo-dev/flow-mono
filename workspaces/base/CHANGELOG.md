@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.15 (2026-12-25)
+
+flow: runs, timers and compensations hold on lost leases, restarts and parallel workers
+
 ## 0.1.14 (2026-12-14)
 
 Start the flow triggers and the recovery in @OnServe, after the checks of the start (common-1774)

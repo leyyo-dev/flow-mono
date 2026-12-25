@@ -244,6 +244,15 @@ and may answer `state` (kept in the run's `states`) and `isHeld` (no edge this t
 package loads; a test reset keeps them. Conditions use the operators of `pag`. `Merge` `any`
 stops the late branches, `Foreach`, `While`, `Delay` and `Wait` are built (2026-11-26).
 
+What a half-filled `Merge` means (2026-12-24, audit engine-9): arrivals are kept per entering edge
+(its place in the blueprint's `edges`, `QueueEntry.edge`), never as a number. `all` uses one arrival
+of every edge per round and keeps the rest. When no step and no wait is left and one still holds
+arrivals, the run fails with `MergeIncompleteError`. Releasing the merge instead was weighed and
+left out: the branch that does not come may be the payment check that left by its `error` edge, and
+the order would be packed; exclusive branches have `any`. `any` expects a late arrival only from the
+edges that a queued or waiting node can still reach, so exclusive branches work in a loop too. What
+a node kept on a branch that `any` stopped goes with the branch. Tests: flow-t308 to flow-t314.
+
 Shared code goes into `@leyyo/flow` (the user, 2026-11-26), not into one package that the others
 copy: the recovery host (`FlowHost`, one loop for every kind of run, `FlowSettings.intervalMs`),
 `flowRecoveries` (each kind registers how it takes over its runs: the engine as
@@ -603,7 +612,58 @@ The three settings are options of `flowEngine.configure(...)` and keys of `FlowE
 (`FLOW_ENGINE_MAX_TAKE_OVERS`, `FLOW_ENGINE_STEP_TIMEOUT_MS`, `FLOW_ENGINE_HAND_OFF_MS`); a key that
 is set wins over `configure`, read when it is used. Tests: flow-t229 to flow-t233.
 
+Added on 2026-12-24 (audit engine-18), **the drain**. `FlowEngineHost` drains after the triggers and
+before `FlowHost`: the engine begins no step any more, waits for the running ones within the hook's
+budget less a margin, and lets every run go between two steps (no owner, `leaseUntil` at the epoch,
+so no pod's clock matters). Since a run without an owner is no dead driver's, `recover` counts no
+take-over; its count so far stays. With a queue the run is pushed again too; a job that still
+reaches the stopping pod only gives the run back to the recovery, never to the queue, or the pod's
+own worker would take it round and round. A step that outlasts the budget keeps its lease:
+releasing it would let another pod run the step beside it. Tests: flow-t315 to flow-t319, flow-t325.
+
+Added on 2026-12-24 (audit engine-1, engine-3, engine-4), **the lost ends of waits**. The timer of a
+wait, the task and the called run live outside the run's record, so a process that stops between two
+writes left a run waiting for ever. The run's record is the one truth now:
+
+- `recover` reads the waiting runs that are due (`RunStore.findDue`, by `runWaits.dueAt`: the earliest
+  `until` or `checkAt`) after the stale ones. A delayer that fails is only logged.
+- A wait for a task or a called run carries `checkAt` (one minute after it began, then doubling up to
+  an hour). The part that made it answers whether its thing ended (`WaitHooks.missed`), and catches
+  up the timers of an open task. Polling with a growing distance, rather than an outbox between the
+  stores, because the task store and the run store may be different databases.
+- A call is written in the run with its step (`FlowRun.calls`) and started after that write; the
+  callee's id is the step key, so a second start finds the first.
+- An entry of a time closes the task first, by compare-and-set, then asks whether it was answered: read
+  the other way round, an approval between the two lost to its deadline. Tests: flow-t350, flow-t369
+  to flow-t378, flow-t403.
+- The waiting runs an old version wrote have no `dueMs`; each process looks for them every ten minutes,
+  not once, since old pods still park runs during a rolling deploy. Tests: flow-t378, flow-t405.
+
+**Early signals** (audit engine-2). A signal nobody waits for is kept in the run store under its name,
+key and tenant, then the waits are read a second time; a run reads the kept ones after its wait is
+written and before it waits. So whichever comes second sees the other, and dropping the record
+decides who took it. The run store keeps them, not the inbox of a run, since a wait's key may be known
+only when its node runs. A signal is compared with the start of the run without a margin for the
+clocks: a payment of an earlier order must never end the wait of a later one. Tests: flow-t388 to
+flow-t393.
+
+A step past its limit is waited for before its next try, a lost lease aborts the step's signal, and an
+output the store refuses fails the step instead of the drive (audit engine-8, engine-17). A step whose
+lease is lost is not tried again: the tries that are left belong to the new owner. A drive that ends
+takes only itself out of the drives the stop waits for. Tests: flow-t343 to flow-t355, flow-t402,
+flow-t404.
+
+Two fields of a driven run are written by others: its inbox, and the count of the runs called below it.
+A write that takes over the revision of a later stored run (a beat of the lease) meets no conflict, so
+it is built with `runInbox.onto`, which takes both over; before, a renewed lease set the count back and
+`maxCalledRuns` did not hold. Tests: flow-t360, flow-t408, flow-t409.
+
 ### 4.9 The tenant of a run (review 11b-41, 2026-12-02)
+
+Changed on 2026-12-24 (audit engine-6, entity-6, saga-5), against two decisions below: a signal of a call
+**with** isolation values moves only the runs of the same values (a webhook without a tenant still
+reaches them all), and a person's call **without** them lists and answers only the tasks without a
+tenant, no longer every task. A run without a tenant never runs in the tenant of the call that moves it.
 
 A run goes on outside the call that started it: a wake, a signal, a take-over by `recover`, a
 queue's job. No such call carries the tenant, so a step that wrote an isolated record either failed
@@ -629,7 +689,7 @@ to a role was open to the same role of every tenant.
   missing, and never move it (`runIsolation.isOwn`); a call without them (a job, a timer, the
   system) reaches any run. The check is the engine's, not the store's, so every run store has it
   and the engine's own reads (a signal's delivery, the recovery) are untouched. Scans stay across
-  tenants: a signal reaches the waiting runs of every tenant (a webhook of a payment provider names
+  tenants: a signal of a call without a tenant reaches the waiting runs of every tenant (a webhook of a payment provider names
   no tenant) and runs each in its own.
 - The run records are not isolated by the store (system records since 2026-12-02, section 4.10;
   before, plain entities without `isolation: [...]` of `@Entity`): the recovery and the signal scan
@@ -951,8 +1011,17 @@ SagaSettings.leaseMs`) and after every step (`step`, `results`), always with the
   at rest). A person retries the compensation in their own call, or closes the run. Tests:
   saga-t58, saga-t59.
 - Steps run at least once and may run twice (a retry; a pod that died after the command and before
-  the write; a step slower than the lease, taken over meanwhile), so commands are idempotent by
-  `ctx.key`, and `leaseMs` is longer than any step's `timeoutMs`.
+  the write), so commands are idempotent by `ctx.key`.
+- Changed on 2026-12-24 (audit saga-1, saga-2, saga-4, saga-5 and two defects found beside them): the
+  lease is renewed while a command runs, so `leaseMs` no longer has to be longer than a step;
+  take-overs from dead drivers are counted (`maxTakeOvers`), and past them the run is undone; the
+  drain waits for the running step and lets the run go; a try past its time is aborted and waited
+  for before what follows it; a result that cannot be kept is `SagaResultError` and never sends the
+  command again; an event that comes before its wait is kept like an early reply, and only a run that
+  started before it takes it. The run looks for it before it leaves `running`, right after the wait is
+  written (the race with `signal`), and before a wait or a deadline that is over undoes anything; a
+  look after the write alone lost the event with its pod. Tests: flow-t326 to flow-t342, flow-t379 to
+  flow-t381, flow-t394 to flow-t401, flow-t407.
 
 ### 5.6 End events
 
@@ -1017,6 +1086,21 @@ key, data)` finds the runs like `sagas.signal`. Also from the site's review: a w
 closed is answered as `failed` with `WorkflowClosedError`, a run without the saga in its memo is
 answered, the end is logged and counted once, and a run keeps at most 100 events of its own waits.
 
+Tries end before what follows them, 2026-12-24 (audit saga-temporal-2): Temporal's
+`startToCloseTimeout` fails a try in the workflow while its command goes on in the worker, so the
+compensation overtook the step. The activity now keeps the limit itself (the step's `timeoutMs`, or
+what is left of the saga's by the server's times): it aborts `callSignal`, waits for the command to
+end, at most `SETTLE_MS` (one minute) more, and only then fails; Temporal's own limit lies beyond
+that, a heartbeat finds a dead worker, and a step cancelled at the saga's deadline is waited for
+(`WAIT_CANCELLATION_COMPLETED`). A step without `timeoutMs` has no limit, as on the record store. The
+patch `leyyo.flow.saga.ended-tries`, asked once at the start of a run, keeps older runs replaying.
+Tests: flow-t320 to flow-t324.
+
+Tenants on Temporal, 2026-12-24 (audit saga-temporal-1): the isolation values travel in the workflow's
+input, in every activity's call and in its memo, by which the client's methods check the caller as the
+record store does. They are not in a search attribute: `signalWaiting` drops the runs of other tenants
+after the query, which costs only when tenants share keys. Tests: flow-t384 to flow-t387.
+
 ### 5.7.1 Replies of queued commands (flow-27, 2026-11-26)
 
 A step whose command goes through a queue answered only its job id. With `reply` of `cqrsQueue`
@@ -1026,7 +1110,8 @@ waits for that reply like a `waitFor` of the event `leyyo.cqrs.reply` keyed by t
 `sagas.reply(reply)` (and `temporalSagas.reply`, after `prepare`) hands it on. A refused reply did
 nothing, so only the steps before are undone; a reply that never comes (`timeoutMs`) undoes the
 step too, as its command may have run. A reply faster than the write of the wait is kept
-(`SagaEarlyReply` in `{collection}_replies`) and taken by the run right after it saves the wait;
+(`SagaEarlyReply` in `{collection}_replies`) and taken by the run before or right after it saves the
+wait, or before the wait times out;
 `sagas.reply` keeps it and signals again, so a run that saved its wait in between gets it at once.
 The kept reply is dropped only after the run's write (a write that fails loses nothing), the
 run's `waitKey` and `waitUntil` are cleared as on every end of a wait, and the recovery drops kept

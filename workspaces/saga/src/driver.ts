@@ -1,19 +1,22 @@
 import { sagaIsolation } from './saga-isolation.ts';
 import { logger, settings } from '@leyyo/core';
-import { commands } from '@leyyo/cqrs';
-import { RecordNotFoundError, RevisionConflictError, type RecordOutboxEvent } from '@leyyo/entity';
+import type { RecordOutboxEvent } from '@leyyo/entity';
 import { retryTool } from '@leyyo/util-retry';
-import { SagaTimeoutError } from './errors/saga-timeout.error.ts';
+import { SagaTakeOverLimitError } from './errors/saga-take-over-limit.error.ts';
 import { sagaDelayer } from './saga-delayer.ts';
-import { errorOf, errorNameOf } from './run-errors.ts';
+import { SagaResultError } from './errors/saga-result.error.ts';
+import { errorOf } from './run-errors.ts';
 import { resumedRefusal } from './resumed-refusal.ts';
 import { sagaMetrics } from './saga-metrics.ts';
+import { runWrites, type RunChanges } from './run-writes.ts';
+import { sagaDrives } from './saga-drives.ts';
+import { stepCalls } from './step-calls.ts';
 import { stepTools } from './step-tools.ts';
 import { runStore } from './run-store.ts';
 import type { SagaRunRecord } from './saga-run.ts';
 import { SagaSettings } from './saga.settings.ts';
 import type { SagaStatus } from './saga-status.ts';
-import type { SagaStep, SagaStepContext } from './saga.ts';
+import type { SagaStep } from './saga.ts';
 import { REPLY_EVENT, sagaReplies } from './saga-reply.ts';
 
 /**
@@ -30,34 +33,6 @@ export interface SagaPlan<D> {
   /** How long a whole run may take, from the saga's spec. */
   readonly timeoutMs?: number;
 }
-
-/** How a call of a step (or its compensation) went, after its tries. */
-type Outcome<D> =
-  | { readonly ok: true; readonly result: unknown; readonly run: SagaRunRecord<D> }
-  | {
-      readonly ok: false;
-      readonly error: unknown;
-      readonly isRuntime: boolean;
-      readonly run: SagaRunRecord<D>;
-    };
-
-/** The changes of a write of a run. */
-type RunChanges = Partial<
-  Pick<
-    SagaRunRecord,
-    | 'status'
-    | 'step'
-    | 'results'
-    | 'error'
-    | 'compensationError'
-    | 'attempts'
-    | 'owner'
-    | 'leaseUntil'
-    | 'finishedAt'
-    | 'waitKey'
-    | 'waitUntil'
-  >
->;
 
 const log = logger.named('leyyo.flow.saga.SagaDriver');
 
@@ -84,6 +59,11 @@ export interface SagaDriver {
   resume<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>>;
   /** Turns a run to compensating because its deadline passed; `index` is the last step to undo. */
   timeOut<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>, index: number): Promise<SagaRunRecord<D>>;
+  /**
+   * Ends what keeps ending its process: a running run turns to compensating, its current step undone
+   * too; a compensating one ends `failed`. Answers the run as written.
+   */
+  giveUp<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>>;
 }
 
 /** One turn of the driving loop: the run as written, and whether it ended. */
@@ -93,27 +73,31 @@ interface LoopStep<D> {
 }
 
 class SagaDriverImpl implements SagaDriver {
-  /** The runs this process drives now. */
-  private readonly _driving = new Set<string>();
-  /** The runs of `_driving` that go on outside the call that started them (`resume`). */
-  private readonly _resumed = new Set<string>();
-
   isDriving(id: string): boolean {
-    return this._driving.has(id);
+    return sagaDrives.isDriving(id);
   }
 
   resume<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>> {
-    this._resumed.add(run.id);
-    return this.drive(plan, run);
+    return this._drive(plan, run, true);
   }
 
-  async drive<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>> {
-    this._driving.add(run.id);
+  drive<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>> {
+    return this._drive(plan, run, false);
+  }
+
+  /** `isResumed` belongs to this drive alone: another one of the run may end while it runs. */
+  private async _drive<D>(
+    plan: SagaPlan<D>,
+    run: SagaRunRecord<D>,
+    isResumed: boolean,
+  ): Promise<SagaRunRecord<D>> {
     try {
       // Every step runs in the isolation of the call that started the run, wherever it goes on.
-      return await sagaIsolation.run(run, () => this._loop(plan, run));
+      return await sagaDrives.track(run.id, () =>
+        sagaIsolation.run(run, () => this._loop(plan, run, isResumed)),
+      );
     } catch (e) {
-      if (e instanceof RevisionConflictError || e instanceof RecordNotFoundError) {
+      if (runWrites.isTakenOver(e)) {
         // Another driver took the run over (its lease ran out meanwhile): it goes on there.
         log.info('saga run taken over by another driver; this one stops', {
           saga: plan.fqn,
@@ -123,22 +107,26 @@ class SagaDriverImpl implements SagaDriver {
         return (stored as SagaRunRecord<D> | undefined) ?? run;
       }
       throw e;
-    } finally {
-      this._driving.delete(run.id);
-      this._resumed.delete(run.id);
     }
   }
 
-  private async _loop<D>(plan: SagaPlan<D>, start: SagaRunRecord<D>): Promise<SagaRunRecord<D>> {
+  private async _loop<D>(
+    plan: SagaPlan<D>,
+    start: SagaRunRecord<D>,
+    isResumed: boolean,
+  ): Promise<SagaRunRecord<D>> {
     const refused = await this._refuseChangedSteps(plan, start);
     if (refused !== undefined) {
       return refused;
     }
     let run = start;
     for (;;) {
+      if (sagaDrives.isDraining() && (run.status === 'running' || run.status === 'compensating')) {
+        return this._letGo(plan, run);
+      }
       const next =
         run.status === 'running'
-          ? await this._runStep(plan, run)
+          ? await this._runStep(plan, run, isResumed)
           : run.status === 'compensating'
             ? await this._undoStep(plan, run)
             : { run, isDone: true };
@@ -147,6 +135,12 @@ class SagaDriverImpl implements SagaDriver {
       }
       run = next.run;
     }
+  }
+
+  /** The application stops: the run goes on in another pod, at its next recovery round. */
+  private async _letGo<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>> {
+    log.info('saga run let go; the application stops', { saga: plan.fqn, id: run.id });
+    return runWrites.release(run);
   }
 
   /** Fails a run whose saga has other steps now; `undefined` when the steps are the same. */
@@ -166,36 +160,37 @@ class SagaDriverImpl implements SagaDriver {
    * Runs the next step of a running run; a failure turns the run to compensating, but a refusal
    * as not authorized in a resumed run stops it (`resumedRefusal`).
    */
-  private async _runStep<D>(plan: SagaPlan<D>, start: SagaRunRecord<D>): Promise<LoopStep<D>> {
+  private async _runStep<D>(
+    plan: SagaPlan<D>,
+    start: SagaRunRecord<D>,
+    isResumed: boolean,
+  ): Promise<LoopStep<D>> {
     const index = start.step;
     const step = plan.steps[index];
     if (step === undefined) {
       return { run: await this._finish(plan, start, 'completed', {}), isDone: true };
     }
-    if (this._isPastDeadline(start)) {
-      // The deadline came before this step started: it did nothing, so the ones before are undone.
-      return { run: await this._timeOut(plan, start, index - 1), isDone: false };
-    }
     if (step.waitFor !== undefined) {
-      return { run: await this._wait(plan, start, step), isDone: true };
+      return this._runWait(plan, start, step, step.waitFor);
     }
-    const outcome = await this._call(plan, start, step, 'run');
+    if (stepTools.isPastDeadline(start)) {
+      // A step that did not start did nothing; one a dead driver tried may have done its work.
+      const last = start.attempts > 0 ? index : index - 1;
+      return { run: await this.timeOut(plan, start, last), isDone: false };
+    }
+    const outcome = await stepCalls.run({ plan, step, kind: 'run' }, start);
     const run = outcome.run;
-    if (outcome.ok && step.awaitReply !== undefined) {
+    if (outcome.kind === 'stopped') {
+      return { run, isDone: false };
+    }
+    if (outcome.kind === 'done' && step.awaitReply !== undefined) {
       const waited = await this._waitReply(plan, run, step, outcome.result);
       return { run: waited, isDone: waited.status === 'waiting' };
     }
-    if (outcome.ok) {
-      return {
-        run: await this._write(run, {
-          step: index + 1,
-          attempts: 0,
-          results: { ...run.results, [step.name]: outcome.result },
-        }),
-        isDone: false,
-      };
+    if (outcome.kind === 'done') {
+      return { run: await this._keepResult(plan, run, step, outcome.result), isDone: false };
     }
-    if (this._resumed.has(run.id) && resumedRefusal.is(outcome.error)) {
+    if (isResumed && resumedRefusal.is(outcome.error)) {
       const changes = resumedRefusal.changesOf(plan.fqn, run, step.name, outcome.error);
       const stopped = await this._finish(plan, { ...run, ...changes }, 'failed', changes);
       return { run: stopped, isDone: true };
@@ -210,46 +205,92 @@ class SagaDriverImpl implements SagaDriver {
     });
     // A refused step did nothing; one that failed at runtime may have done its work.
     return {
-      run: await this._write(run, {
+      run: await runWrites.write(run, {
         status: 'compensating',
         step: outcome.isRuntime ? index : index - 1,
-        attempts: 0,
+        ...this._progress(run),
         error,
       }),
       isDone: false,
     };
   }
 
-  /** Puts the run to wait for the step's event, and schedules the end of the wait. */
-  private async _wait<D>(
+  /**
+   * Writes the result of a step and moves to the next one. The command did its work, so a result
+   * that cannot be kept never sends it again: the write is tried again, then the step is undone. A
+   * store that takes neither write is down: its error is thrown.
+   */
+  private async _keepResult<D>(
+    plan: SagaPlan<D>,
+    run: SagaRunRecord<D>,
+    step: SagaStep<D>,
+    result: unknown,
+  ): Promise<SagaRunRecord<D>> {
+    let error: SagaResultError;
+    try {
+      const kept = stepTools.resultOf(plan, step, result);
+      const results = { ...run.results, [step.name]: kept };
+      const { times, ...delays } = stepTools.defaultRetry();
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await runWrites.write(run, {
+            step: run.step + 1,
+            ...this._progress(run),
+            results,
+          });
+        } catch (e) {
+          if (runWrites.isTakenOver(e)) {
+            throw e;
+          }
+          if (attempt > times) {
+            throw stepTools.unkeptOf(plan, step, e);
+          }
+          await retryTool.wait(retryTool.delayOf({ times, ...delays }, attempt));
+        }
+      }
+    } catch (e) {
+      if (!(e instanceof SagaResultError)) {
+        throw e;
+      }
+      error = e;
+    }
+    log.error('the result of a saga step cannot be kept; the step is undone', error, {
+      saga: plan.fqn,
+      id: run.id,
+      step: step.name,
+    });
+    return runWrites.write(run, {
+      status: 'compensating',
+      ...this._progress(run),
+      error: errorOf(error, step.name),
+    });
+  }
+
+  /** The counters of a run whose step changed: no try of the next one yet, no take-over. */
+  private _progress<D>(run: SagaRunRecord<D>): RunChanges {
+    return { attempts: 0, ...((run.takeOvers ?? 0) > 0 ? { takeOvers: 0 } : {}) };
+  }
+
+  /**
+   * A step that waits for an event: goes on with the one kept for the run, looked for before the
+   * run waits or its time is over (a run taken over finds it here too), or waits.
+   */
+  private async _runWait<D>(
     plan: SagaPlan<D>,
     start: SagaRunRecord<D>,
     step: SagaStep<D>,
-  ): Promise<SagaRunRecord<D>> {
-    const wait = step.waitFor;
-    if (wait === undefined) {
-      return start;
+    { event, key, timeoutMs }: NonNullable<SagaStep<D>['waitFor']>,
+  ): Promise<LoopStep<D>> {
+    const waitKey = JSON.stringify([event, key(start.data, start.results)]);
+    const early = await this._takeKept(start, step, waitKey);
+    if (early !== undefined) {
+      return { run: early, isDone: false };
     }
-    const key = wait.key(start.data, start.results);
-    const until =
-      wait.timeoutMs === undefined
-        ? undefined
-        : new Date(Date.now() + wait.timeoutMs).toISOString();
-    const run = await this._write(
-      start,
-      {
-        status: 'waiting',
-        attempts: 0,
-        waitKey: JSON.stringify([wait.event, key]),
-        ...(until === undefined ? {} : { waitUntil: until }),
-      },
-      { unset: ['owner', 'leaseUntil'] },
-    );
-    if (until !== undefined) {
-      await sagaDelayer.schedule(run.id, until);
+    if (stepTools.isPastDeadline(start)) {
+      return { run: await this.timeOut(plan, start, start.step - 1), isDone: false };
     }
-    log.info('saga waits for an event', { saga: plan.fqn, id: run.id, event: wait.event, key });
-    return run;
+    const run = await this._wait(plan, start, step, { waitKey, timeoutMs });
+    return { run, isDone: run.status === 'waiting' };
   }
 
   /**
@@ -263,72 +304,108 @@ class SagaDriverImpl implements SagaDriver {
     jobId: unknown,
   ): Promise<SagaRunRecord<D>> {
     const key = typeof jobId === 'string' ? jobId : JSON.stringify(jobId);
-    const timeoutMs = step.awaitReply?.timeoutMs;
+    const wait = {
+      waitKey: JSON.stringify([REPLY_EVENT, key]),
+      results: { ...start.results, [step.name]: key },
+      timeoutMs: step.awaitReply?.timeoutMs,
+    };
+    return (await this._takeKept(start, step, wait.waitKey)) ?? this._wait(plan, start, step, wait);
+  }
+
+  /**
+   * Puts the run to wait for the step's event or reply, and schedules the end of the wait. What was
+   * kept for the run was looked for before; one kept while the wait was written is found here.
+   */
+  private async _wait<D>(
+    plan: SagaPlan<D>,
+    start: SagaRunRecord<D>,
+    step: SagaStep<D>,
+    wait: Pick<RunChanges, 'results'> & {
+      readonly waitKey: string;
+      readonly timeoutMs: number | undefined;
+    },
+  ): Promise<SagaRunRecord<D>> {
+    const { timeoutMs, ...changes } = wait;
     const until =
       timeoutMs === undefined ? undefined : new Date(Date.now() + timeoutMs).toISOString();
-    const run = await this._write(
+    const run = await runWrites.write(
       start,
       {
         status: 'waiting',
-        attempts: 0,
-        results: { ...start.results, [step.name]: key },
-        waitKey: JSON.stringify([REPLY_EVENT, key]),
+        ...this._progress(start),
+        ...changes,
         ...(until === undefined ? {} : { waitUntil: until }),
       },
       { unset: ['owner', 'leaseUntil'] },
     );
-    const early = await sagaReplies.find(key);
-    if (early !== undefined) {
-      // The reply came before the wait was saved: the run takes it now, and the kept reply goes
-      // only once that write is done, so a write that fails loses no reply.
-      const taken = await this._write(
-        run,
-        sagaReplies.changesOf(run as SagaRunRecord<object>, step as SagaStep<object>, early),
-        { unset: ['waitKey', 'waitUntil'] },
-      );
-      await sagaReplies.drop(key);
+    const taken = await this._takeKept(run, step, wait.waitKey);
+    if (taken !== undefined) {
       return taken;
     }
     if (until !== undefined) {
       await sagaDelayer.schedule(run.id, until);
     }
-    log.info('saga waits for the reply of a queued command', {
-      saga: plan.fqn,
-      id: run.id,
-      jobId: key,
-    });
+    log.info('saga run waits', { saga: plan.fqn, id: run.id, waitKey: wait.waitKey });
     return run;
   }
 
   /**
-   * Turns the run to compensating because its deadline passed; `index` is the last step to undo:
-   * the current one when it may have done its work, the one before when it did not start.
+   * The run with the event or the reply that came before its wait; `undefined` without one. The
+   * kept one goes only once the run has it, so a write that fails loses nothing.
    */
-  async timeOut<D>(
-    plan: SagaPlan<D>,
+  private async _takeKept<D>(
     run: SagaRunRecord<D>,
-    index: number,
-  ): Promise<SagaRunRecord<D>> {
-    return this._timeOut(plan, run, index);
+    step: SagaStep<D>,
+    waitKey: string,
+  ): Promise<SagaRunRecord<D> | undefined> {
+    const kept = await sagaReplies.findFor(
+      run as SagaRunRecord<object>,
+      step as SagaStep<object>,
+      waitKey,
+    );
+    if (kept === undefined) {
+      return undefined;
+    }
+    const taken = await runWrites.write(
+      run,
+      { ...kept.changes, ...this._progress(run), ...runWrites.lease() },
+      { unset: ['waitKey', 'waitUntil'] },
+    );
+    await sagaReplies.drop(kept.id);
+    return taken;
   }
 
-  private async _timeOut<D>(
-    plan: SagaPlan<D>,
-    run: SagaRunRecord<D>,
-    index: number,
-  ): Promise<SagaRunRecord<D>> {
-    const error = new SagaTimeoutError({ saga: plan.fqn, timeoutMs: plan.timeoutMs ?? 0 });
+  timeOut<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>, index: number): Promise<SagaRunRecord<D>> {
     log.warn('saga run timed out; the completed steps are undone', { saga: plan.fqn, id: run.id });
-    return this._write(
+    return runWrites.write(
       run,
-      { status: 'compensating', step: index, attempts: 0, error: errorOf(error) },
+      {
+        status: 'compensating',
+        step: index,
+        ...this._progress(run),
+        error: errorOf(stepTools.timeoutOf(plan)),
+      },
       { unset: ['waitKey', 'waitUntil'] },
     );
   }
 
-  /** Whether the run's deadline passed. */
-  private _isPastDeadline<D>(run: SagaRunRecord<D>): boolean {
-    return run.deadline !== undefined && run.deadline <= new Date().toISOString();
+  giveUp<D>(plan: SagaPlan<D>, run: SagaRunRecord<D>): Promise<SagaRunRecord<D>> {
+    const step = plan.steps[run.step]?.name;
+    const { maxTakeOvers } = settings.get(SagaSettings);
+    const error = new SagaTakeOverLimitError({ saga: plan.fqn, id: run.id, maxTakeOvers });
+    log.error('a saga run is taken over again and again; its step is given up', error, {
+      saga: plan.fqn,
+      id: run.id,
+      step,
+      status: run.status,
+    });
+    return run.status === 'compensating'
+      ? this._finish(plan, run, 'failed', { compensationError: errorOf(error, step) })
+      : runWrites.write(run, {
+          status: 'compensating',
+          ...this._progress(run),
+          error: errorOf(error, step),
+        });
   }
 
   /** Undoes the next completed step of a compensating run, last first. */
@@ -341,8 +418,11 @@ class SagaDriverImpl implements SagaDriver {
     if (step === undefined) {
       return { run: await this._finish(plan, start, 'compensated', {}), isDone: true };
     }
-    const outcome = await this._call(plan, start, step, 'compensate');
-    if (!outcome.ok) {
+    const outcome = await stepCalls.run({ plan, step, kind: 'compensate' }, start);
+    if (outcome.kind === 'stopped') {
+      return { run: outcome.run, isDone: false };
+    }
+    if (outcome.kind === 'failed') {
       const error = errorOf(outcome.error, step.name);
       log.error('saga compensation failed; the run needs a person', outcome.error, {
         saga: plan.fqn,
@@ -354,67 +434,8 @@ class SagaDriverImpl implements SagaDriver {
         isDone: true,
       };
     }
-    return { run: await this._write(outcome.run, { step: index - 1, attempts: 0 }), isDone: false };
-  }
-
-  /** Calls a step or its compensation, with its tries; renews the lease before every try. */
-  private async _call<D>(
-    plan: SagaPlan<D>,
-    start: SagaRunRecord<D>,
-    step: SagaStep<D>,
-    kind: 'run' | 'compensate',
-  ): Promise<Outcome<D>> {
-    const retry = stepTools.retryOf(step);
-    const isRetryable = step.isRetryable ?? plan.isRetryable;
-    let run = start;
-    for (let attempt = run.attempts + 1; ; attempt++) {
-      run = await this._write(run, {
-        attempts: attempt,
-        owner: runStore.owner,
-        leaseUntil: this._leaseUntil(),
-      });
-      const ctx: SagaStepContext = {
-        runId: run.id,
-        saga: plan.fqn,
-        step: step.name,
-        key: kind === 'run' ? `${run.id}.${step.name}` : `${run.id}.${step.name}.compensate`,
-        attempt,
-        results: run.results,
-      };
-      try {
-        const command =
-          kind === 'run'
-            ? step.run?.(run.data, ctx)
-            : // Only steps with a compensation reach here.
-              (step.compensate?.(run.data, run.results, ctx) as object);
-        if (command === undefined) {
-          return { ok: true, result: null, run };
-        }
-        const result = await stepTools.timed(plan, step, commands.send(command));
-        return { ok: true, result: result === undefined ? null : structuredClone(result), run };
-      } catch (e) {
-        const isRuntime = stepTools.isRetryable(isRetryable, e);
-        if (!isRuntime || attempt > retry.times) {
-          return { ok: false, error: e, isRuntime, run };
-        }
-        if (kind === 'run' && this._isPastDeadline(run)) {
-          // The run's time is up while the step keeps failing: no more tries, the compensation starts.
-          const timeout = new SagaTimeoutError({ saga: plan.fqn, timeoutMs: plan.timeoutMs ?? 0 });
-          return { ok: false, error: timeout, isRuntime: true, run };
-        }
-        const delayMs = retryTool.delayOf(retry, attempt);
-        log.warn('saga step failed; tried again', {
-          saga: plan.fqn,
-          id: run.id,
-          step: step.name,
-          kind,
-          attempt,
-          delayMs,
-          error: errorNameOf(e),
-        });
-        await retryTool.wait(delayMs);
-      }
-    }
+    const changes = { step: index - 1, ...this._progress(outcome.run) };
+    return { run: await runWrites.write(outcome.run, changes), isDone: false };
   }
 
   /** Ends the run: its last write and its end event, in one transaction. */
@@ -438,7 +459,7 @@ class SagaDriverImpl implements SagaDriver {
         ...(compensationError === undefined ? {} : { compensationError }),
       },
     };
-    const done = await this._write(
+    const done = await runWrites.write(
       run,
       { ...changes, status, attempts: 0, finishedAt: new Date().toISOString() },
       { events: [event], unset: ['owner', 'leaseUntil'] },
@@ -453,27 +474,6 @@ class SagaDriverImpl implements SagaDriver {
       Number.isNaN(started) ? 0 : (Date.now() - started) / 1000,
     );
     return done;
-  }
-
-  /** Writes changes of the run under its revision; a conflict means another driver took it. */
-  private async _write<D>(
-    run: SagaRunRecord<D>,
-    changes: RunChanges,
-    extra: {
-      readonly events?: readonly RecordOutboxEvent[];
-      readonly unset?: readonly string[];
-    } = {},
-  ): Promise<SagaRunRecord<D>> {
-    const next = await runStore.repo().update(run.id, changes, {
-      revision: run._revision,
-      ...extra,
-    });
-    return next as SagaRunRecord<D>;
-  }
-
-  /** The end of a lease taken now. */
-  private _leaseUntil(): string {
-    return new Date(Date.now() + Math.max(1, settings.get(SagaSettings).leaseMs)).toISOString();
   }
 }
 

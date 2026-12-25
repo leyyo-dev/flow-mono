@@ -7,6 +7,7 @@ import { BlueprintStatusItems, type BlueprintStatus } from './blueprint-status.t
 import { blueprintRepo, mainBlueprintStorage } from './entity-blueprint-store.ts';
 import { BlueprintPublishedError } from './errors/blueprint-published.error.ts';
 import { FQN } from './namespace.ts';
+import { publishedTriggers } from './published-triggers.ts';
 
 /** A version of a flow and where it is in its life. */
 export interface KeptBlueprint {
@@ -29,7 +30,8 @@ export interface FlowBlueprints {
   saveDraft(blueprint: BlueprintJson): Promise<void>;
   /**
    * Publishes a draft (or an archived version again): checks it and the flows it calls, makes it immutable and lets its
-   * triggers listen (`flowEngine.activate`).
+   * triggers listen: here at once (`flowEngine.activate`), in every other pod, and in one that
+   * starts later, at its next recovery round (`FlowSettings.intervalMs`).
    * @throws {RecordNotFoundError}; {DeveloperError} `leyyo.flow.engine.invalid-blueprint`,
    * `unknown-flow` or `call-cycle` (the flows it calls must be kept, none calling back),
    * `unconnected-port` (a button of a task that leads nowhere);
@@ -37,7 +39,8 @@ export interface FlowBlueprints {
    */
   publish(ref: string): Promise<void>;
   /**
-   * Archives a published version: its triggers stop, its running runs go on.
+   * Archives a published version: its triggers stop (in the other pods at their next recovery
+   * round), its running runs go on.
    * @throws {RecordNotFoundError}; {TransitionNotAllowedError} for a version that is not published.
    */
   archive(ref: string): Promise<void>;
@@ -107,13 +110,13 @@ class FlowBlueprintsImpl implements FlowBlueprints {
     const found = await this._get(ref);
     const blueprint = found['blueprint'] as BlueprintJson;
     await flowEngine.checkPublishing(blueprint);
-    await this._move(found, 'published');
-    await flowEngine.activate(blueprint);
+    await this._move(found, 'published', { listens: publishedTriggers.hasTrigger(blueprint) });
+    await publishedTriggers.activate(blueprint);
   }
 
   async archive(ref: string): Promise<void> {
     await this._move(await this._get(ref), 'archived');
-    await flowEngine.deactivate(ref);
+    await publishedTriggers.deactivate(ref);
   }
 
   async saveSamples(ref: string, samples: NonNullable<SimulateOptions['samples']>): Promise<void> {
@@ -188,12 +191,16 @@ class FlowBlueprintsImpl implements FlowBlueprints {
   }
 
   /** Moves a version with the machine and writes it with the revision it was read at. */
-  private async _move(found: Record<string, unknown>, to: BlueprintStatus): Promise<void> {
+  private async _move(
+    found: Record<string, unknown>,
+    to: BlueprintStatus,
+    changes: { readonly listens?: boolean } = {},
+  ): Promise<void> {
     const from = found['status'] as BlueprintStatus;
     await lifeMachine.transition({ from, to, doc: { status: from } });
     await this._repo().update(
       found['id'] as string,
-      { status: to },
+      { ...changes, status: to },
       { revision: found['_revision'] as number },
     );
   }

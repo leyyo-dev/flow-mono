@@ -1,7 +1,13 @@
 import { test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { RunChangedError, type FlowRun, type RunStore, type WaitEntry } from '@leyyo/flow-engine';
+import {
+  RunChangedError,
+  type FlowRun,
+  type KeptSignal,
+  type RunStore,
+  type WaitEntry,
+} from '@leyyo/flow-engine';
 import {
   FlowRunRecords,
   type FlowRunRecordsOptions,
@@ -59,6 +65,8 @@ const idsOf = (runs: readonly FlowRun[]): string[] => runs.map((r) => r.id).sort
 export function runStoreSuite(name: string, open: () => Promise<RunStore>): void {
   writeTests(name, open);
   queryTests(name, open);
+  dueTests(name, open);
+  earlySignalTests(name, open);
 }
 
 /** The writes of a run store: insert, find, update by revision. */
@@ -153,5 +161,71 @@ function queryTests(name: string, open: () => Promise<RunStore>): void {
     await runs.insert(shopRun('r-13', { leaseUntil: '2026-12-02T09:00:00.000Z' }));
     await runs.insert(shopRun('r-14', { status: 'running' }));
     assert.deepEqual(idsOf(await runs.findStale('2026-12-02T10:05:00.000Z')), ['r-10', 'r-9']);
+  });
+
+  test(`[flow-t325] on ${name}: a run a stopping process let go has no owner and is stale at once`, async () => {
+    const runs = await open();
+    const held = { status: 'running', owner: 'pod-a', leaseUntil: '2026-12-02T10:01:00.000Z' };
+    await runs.insert(shopRun('r-15', held as Partial<FlowRun>));
+    await runs.update(
+      shopRun('r-15', { status: 'running', leaseUntil: new Date(0).toISOString() }),
+    );
+    const [found, ...others] = await runs.findStale('2026-12-02T10:00:00.000Z');
+    assert.deepEqual(
+      [found?.id, found?.owner, found?.leaseUntil, others],
+      ['r-15', undefined, '1970-01-01T00:00:00.000Z', []],
+    );
+  });
+}
+
+/** The query of the runs whose time is up. */
+function dueTests(name: string, open: () => Promise<RunStore>): void {
+  test(`[flow-t377] on ${name}: the due runs are the waiting ones whose earliest wait is up`, async () => {
+    const runs = await open();
+    const waits = (key: string, until: string): WaitEntry[] => [
+      { ...paidWait(key), until: '2027-01-01T00:00:00.000Z' },
+      { ...paidWait(`${key}-b`), until },
+    ];
+    await runs.insert(shopRun('r-16', { waits: waits('o-16', '2026-12-05T10:00:00.000Z') }));
+    await runs.insert(shopRun('r-17', { waits: waits('o-17', '2026-12-05T10:00:00.001Z') }));
+    // Running, or waiting for a signal alone: no time to be late for.
+    const running = {
+      status: 'running',
+      waits: waits('o-18', '2026-12-05T09:00:00.000Z'),
+    } as const;
+    await runs.insert(shopRun('r-18', running));
+    const signalOnly = { ...paidWait('o-19') } as { until?: string } & WaitEntry;
+    Reflect.deleteProperty(signalOnly, 'until');
+    await runs.insert(shopRun('r-19', { waits: [signalOnly] }));
+    const due = await runs.findDue('2026-12-05T10:00:00.000Z');
+    assert.deepEqual(idsOf(due), ['r-16']);
+    testMatch.same(due[0], await runs.find('r-16'));
+    // Ended: nothing is due any more.
+    await runs.update(shopRun('r-16', { status: 'completed', waits: [] }));
+    assert.deepEqual(await runs.findDue('2026-12-05T10:00:00.000Z'), []);
+  });
+}
+
+/** The signals that came before their wait. */
+function earlySignalTests(name: string, open: () => Promise<RunStore>): void {
+  test(`[flow-t393] on ${name}: an early signal is kept by its id, replaced by a later one, and taken by one of two`, async () => {
+    const runs = await open();
+    const kept = (id: string, second: number, output: unknown): KeptSignal => ({
+      id,
+      output,
+      keptAt: `2026-12-02T10:00:0${String(second)}.000Z`,
+    });
+    await runs.keepSignal(kept('s-1', 1, { iban: 'x' }));
+    await runs.keepSignal(kept('s-1', 5, null));
+    testMatch.same(await runs.findSignal('s-1'), kept('s-1', 5, null));
+    await runs.keepSignal(kept('s-2', 1, { lines: [1, 'two'] }));
+    testMatch.same(await runs.findSignal('s-2'), kept('s-2', 1, { lines: [1, 'two'] }));
+    await Promise.all([runs.keepSignal(kept('s-3', 5, 'a')), runs.keepSignal(kept('s-3', 5, 'b'))]);
+    await runs.dropSignals('2026-12-02T10:00:05.000Z');
+    assert.equal(await runs.findSignal('s-2'), undefined);
+    const taken = await Promise.all([runs.dropSignal('s-1'), runs.dropSignal('s-1')]);
+    assert.deepEqual(taken.sort(), [false, true]);
+    assert.ok((await runs.findSignal('s-3')) !== undefined);
+    assert.equal(await runs.findSignal('s-1'), undefined);
   });
 }

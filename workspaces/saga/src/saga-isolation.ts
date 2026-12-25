@@ -1,6 +1,11 @@
 import { DeveloperError } from '@leyyo/core';
-import { entityContext } from '@leyyo/entity';
-import type { SagaRunRecord } from './saga-run.ts';
+import { entityContext, RecordNotFoundError } from '@leyyo/entity';
+import { FQN } from './namespace.ts';
+
+/** What a run keeps of the call that started it. */
+interface Isolated {
+  readonly isolation?: Readonly<Record<string, string>>;
+}
 
 /**
  * The isolation (the tenant) of a saga run: the values of the call that starts it, kept in the run
@@ -15,9 +20,14 @@ class SagaIsolation {
     return entityContext.isolationValues();
   }
 
-  /** Runs the work of a run in the isolation it keeps; as it is for a run without one. */
-  run<T>(run: SagaRunRecord, work: () => Promise<T>): Promise<T> {
-    return run.isolation === undefined ? work() : entityContext.runIn(run.isolation, work);
+  /**
+   * Runs the work of a run in the isolation it keeps and in no other value of the call that moves
+   * it: a run without a tenant that a tenant's event or a recovery in its call goes on with still
+   * runs as no tenant.
+   */
+  run<T>(run: Isolated, work: () => Promise<T>): Promise<T> {
+    const none = Object.fromEntries(Object.keys(this.capture() ?? {}).map((name) => [name, '']));
+    return entityContext.runIn({ ...none, ...run.isolation }, work);
   }
 
   /**
@@ -25,9 +35,9 @@ class SagaIsolation {
    * system, an application without tenants) any run; a call with them only a run of the same
    * values, never one of another tenant or one without a tenant (finding 11b-41).
    */
-  isOwn(run: SagaRunRecord): boolean {
+  isOwn(run: Isolated): boolean {
     const own = this.capture();
-    return own === undefined || this._keyOf(own) === this._keyOf(run.isolation);
+    return own === undefined || this.keyOf(own) === this.keyOf(run.isolation);
   }
 
   /**
@@ -35,7 +45,7 @@ class SagaIsolation {
    * and the run is never answered, nor its saga named.
    * @throws {DeveloperError} `leyyo.flow.saga.id-taken`.
    */
-  refuseForeign(run: SagaRunRecord, saga: string): void {
+  refuseForeign(run: Isolated & { readonly id: string }, saga: string): void {
     if (this.isOwn(run)) {
       return;
     }
@@ -51,13 +61,18 @@ class SagaIsolation {
     );
   }
 
+  /** The answer for a run that is missing or of another isolation: the caller cannot tell which. */
+  notFound(id: string): RecordNotFoundError {
+    return new RecordNotFoundError({ entity: FQN.of('SagaRun'), id });
+  }
+
   /** The isolation values as one text, the names sorted; `''` for none. */
-  private _keyOf(values: Readonly<Record<string, string>> | undefined): string {
+  keyOf(values: Readonly<Record<string, string>> | undefined): string {
     return JSON.stringify(
       Object.entries(values ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
     );
   }
 }
 
-/** The isolation of the saga runs. */
+/** The isolation of the saga runs, for the drivers of sagas (`@leyyo/flow-saga-temporal`). */
 export const sagaIsolation = new SagaIsolation();

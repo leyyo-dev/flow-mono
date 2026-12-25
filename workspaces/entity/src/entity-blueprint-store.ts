@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Field } from '@leyyo/core';
 import {
   Entity,
@@ -6,6 +7,7 @@ import {
   Repo,
   repositories,
   UniqueConflictError,
+  type EntityDocument,
 } from '@leyyo/entity';
 import { flowBlueprintStores, type BlueprintStore } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
@@ -23,6 +25,8 @@ export interface EntityFlowStorage {
 }
 
 const PAGE = 100;
+/** How much of the digest names a copy of a draft. */
+const DIGEST_LENGTH = 32;
 
 /** A blueprint as an entity record, by its reference (`fqn@version`). */
 @Entity(FQN, { softDelete: false })
@@ -31,7 +35,7 @@ export class FlowBlueprintRecord {
   id!: string;
   /**
    * `draft` (still changed), `published` (never changed again) or `archived` (its triggers stop;
-   * a run started by hand still runs it).
+   * a run started by hand still runs it); `pinned` is the copy of a draft its runs go on with.
    */
   @Field('leyyo.core.PlainText')
   @Filterable()
@@ -44,6 +48,10 @@ export class FlowBlueprintRecord {
   @Filterable()
   @Sortable()
   version!: number;
+  /** Whether publishing it lets a trigger listen, in every pod; not for a flow the code keeps. */
+  @Field('boolean')
+  @Filterable()
+  listens?: boolean;
   @Field('unknown')
   blueprint!: unknown;
   /** The samples of the simulations of the version (`flowBlueprints.saveSamples`). */
@@ -78,20 +86,36 @@ class EntityBlueprintStore implements BlueprintStore {
     if ((await this._repo().find(id)) !== undefined) {
       return;
     }
-    try {
-      await this._repo().insert({
+    await this._insert({
+      id,
+      status: 'published',
+      fqn: blueprint.fqn,
+      version: blueprint.version,
+      blueprint,
+    });
+  }
+
+  /**
+   * A draft may change while a run of it waits, so the run gets a copy of the contents it starts
+   * with: a record of its own (`fqn@version#digest`), one per contents, which nothing changes.
+   */
+  async pin(blueprint: BlueprintJson): Promise<string | undefined> {
+    const ref = `${blueprint.fqn}@${String(blueprint.version)}`;
+    if ((await this._repo().find(ref))?.['status'] !== 'draft') {
+      return undefined;
+    }
+    const digest = createHash('sha256').update(JSON.stringify(blueprint)).digest('hex');
+    const id = `${ref}#${digest.slice(0, DIGEST_LENGTH)}`;
+    if ((await this._repo().find(id)) === undefined) {
+      await this._insert({
         id,
-        status: 'published',
+        status: 'pinned',
         fqn: blueprint.fqn,
         version: blueprint.version,
         blueprint,
       });
-    } catch (e) {
-      // Another pod saved the same version at the same moment: a published version is the same.
-      if (!(e instanceof UniqueConflictError)) {
-        throw e;
-      }
     }
+    return id;
   }
 
   async findLatest(fqn: string): Promise<BlueprintJson | undefined> {
@@ -147,6 +171,17 @@ class EntityBlueprintStore implements BlueprintStore {
     this._isBackfilled = true;
   }
 
+  /** Inserts a record that never changes: one another pod inserted at the same moment is the same. */
+  private async _insert(record: EntityDocument): Promise<void> {
+    try {
+      await this._repo().insert(record);
+    } catch (e) {
+      if (!(e instanceof UniqueConflictError)) {
+        throw e;
+      }
+    }
+  }
+
   private _repo(): Repo {
     return blueprintRepo(this._storage);
   }
@@ -168,6 +203,42 @@ export function blueprintRepo(storage: EntityFlowStorage): Repo {
 export function mainBlueprintStorage(): EntityFlowStorage {
   const main = flowBlueprintStores.find();
   return main instanceof EntityBlueprintStore ? main.storage : {};
+}
+
+/**
+ * The published flows with a trigger (`listens`); `undefined` when this process keeps no
+ * blueprints on entities, so nothing is read.
+ * @internal
+ */
+export async function publishedWithTriggers(): Promise<BlueprintJson[] | undefined> {
+  const isKept = flowBlueprintStores.find() instanceof EntityBlueprintStore;
+  if (!isKept && repositories.find(FlowBlueprintRecord) === undefined) {
+    return undefined;
+  }
+  const found: BlueprintJson[] = [];
+  let pageToken: string | undefined;
+  for (;;) {
+    const page = await blueprintRepo(mainBlueprintStorage()).list(
+      {
+        where: [
+          { name: 'status', op: 'eq', values: ['published'] },
+          { name: 'listens', op: 'true' },
+        ],
+        orderBy: [{ name: 'id', direction: 'asc' }],
+      } as never,
+      {
+        limit: PAGE,
+        isConsistent: true,
+        shouldCount: false,
+        ...(pageToken === undefined ? {} : { pageToken }),
+      },
+    );
+    found.push(...page.items.map((d) => d['blueprint'] as BlueprintJson));
+    pageToken = page.pagination.nextPageToken;
+    if (page.pagination.more !== true || pageToken === undefined) {
+      return found;
+    }
+  }
 }
 
 /**

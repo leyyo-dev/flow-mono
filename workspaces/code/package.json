@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-code",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Code in the flows of the Leyyo platform, off by default: the Code node of @leyyo/flow-engine runs JavaScript of a blueprint in QuickJS on WebAssembly, with time and memory limits and no network or files",
   "keywords": [
     "leyyo",

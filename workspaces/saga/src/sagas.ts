@@ -2,17 +2,13 @@ import { sagaIsolation } from './saga-isolation.ts';
 import { randomUUID } from 'node:crypto';
 import { BaseError, DeveloperError, logger, settings, testResets } from '@leyyo/core';
 import { flowRecoveries, type FlowDelayer } from '@leyyo/flow';
-import {
-  entityNames,
-  RecordNotFoundError,
-  RevisionConflictError,
-  UniqueConflictError,
-  type Repo,
-} from '@leyyo/entity';
-import { retryTool } from '@leyyo/util-retry';
+import { entityNames, UniqueConflictError, type Repo } from '@leyyo/entity';
 import { sagaDriver, type SagaPlan } from './driver.ts';
 import { runStore, type SagaStorage } from './run-store.ts';
 import type { SagaRunRecord } from './saga-run.ts';
+import { runWrites } from './run-writes.ts';
+import { sagaDrives } from './saga-drives.ts';
+import { stepCheck, TOPIC_KEY } from './step-check.ts';
 import { sagaDelayer } from './saga-delayer.ts';
 import { SagaOperations } from './saga-operations.ts';
 import { SagaWaits } from './saga-waits.ts';
@@ -53,7 +49,9 @@ export interface Sagas {
    * One round of the recovery: takes over the runs of the sagas defined here that are `running`
    * or `compensating` and whose lease ran out (their driver died or stopped), at most
    * `SagaSettings.batchSize`, and drives each to its end; answers how many it took over. A run
-   * another pod took first is left to it. `FlowHost` of `@leyyo/flow` runs it at start and every
+   * another pod took first is left to it, and one taken over more than `maxTakeOvers` times without
+   * a step written meanwhile is given up (`SagaTakeOverLimitError`). Takes nothing while the
+   * application stops. `FlowHost` of `@leyyo/flow` runs it at start and every
    * `FlowSettings.intervalMs`, with the recoveries of the other kinds of flow runs.
    */
   recover(now?: Date, signal?: AbortSignal): Promise<number>;
@@ -66,7 +64,10 @@ export interface Sagas {
   isRetryable(error: unknown): boolean;
   /**
    * Goes on with the runs waiting for the event with the key (`waitFor` of a step); the data is
-   * the step's result. Answers how many runs went on.
+   * the step's result. Answers how many runs went on. In a call with isolation values (a tenant)
+   * only the runs of the same values; a call without them (a webhook, a job) reaches the runs of
+   * every tenant, each going on in its own. An event no run waits for yet is kept (answering 0) for
+   * `SagaSettings.replyKeepMs`: a run that started before it takes it when it reaches the wait.
    */
   signal(event: string, key: string, data?: unknown): Promise<number>;
   /**
@@ -101,11 +102,6 @@ export interface Sagas {
   /** Forgets the sagas and the storage. Only for tests. */
   $testReset(): void;
 }
-
-/** A segment of a topic: lowercase kebab-case. */
-const SEGMENT = '[a-z0-9]+(-[a-z0-9]+)*';
-const TOPIC_KEY = new RegExp(`^${SEGMENT}(\\.${SEGMENT})+$`);
-const STEP_NAME = new RegExp(`^${SEGMENT}$`);
 
 const sagaLog = logger.named('leyyo.flow.saga.Saga');
 const sagasLog = logger.named('leyyo.flow.saga.Sagas');
@@ -153,10 +149,7 @@ class SagaImpl<D extends object> implements Saga<D> {
         ...(isolation === undefined ? {} : { isolation }),
         results: {},
         attempts: 0,
-        owner: runStore.owner,
-        leaseUntil: new Date(
-          Date.now() + Math.max(1, settings.get(SagaSettings).leaseMs),
-        ).toISOString(),
+        ...runWrites.lease(),
         ...(this.plan.timeoutMs === undefined
           ? {}
           : { deadline: new Date(Date.now() + this.plan.timeoutMs).toISOString() }),
@@ -233,8 +226,19 @@ class SagasImpl implements Sagas {
     return late;
   }
 
-  signal(event: string, key: string, data?: unknown): Promise<number> {
-    return this._waits.signal(event, key, data);
+  async signal(event: string, key: string, data?: unknown): Promise<number> {
+    const count = await this._waits.signal(event, key, data);
+    if (count > 0 || !this._isAwaited(event)) {
+      return count;
+    }
+    // Its run may still run the step before the wait: as with a reply, the event is kept, and a
+    // second try finds a run that just saved its wait.
+    await sagaReplies.keepEvent(event, key, data);
+    const late = await this._waits.signal(event, key, data);
+    if (late > 0) {
+      await sagaReplies.dropEvent(event, key);
+    }
+    return late;
   }
 
   wake(runId: string, at = new Date().toISOString()): Promise<SagaRunRecord | undefined> {
@@ -280,7 +284,7 @@ class SagasImpl implements Sagas {
     }
     const names = new Set<string>();
     for (const step of steps) {
-      this._checkStep(spec.fqn, step, names);
+      stepCheck.check(spec.fqn, step, names);
     }
     if (this._defs.has(spec.fqn)) {
       throw new DeveloperError(
@@ -319,6 +323,9 @@ class SagasImpl implements Sagas {
 
   async recover(now = new Date(), signal?: AbortSignal): Promise<number> {
     signal?.throwIfAborted();
+    if (sagaDrives.isDraining()) {
+      return 0;
+    }
     const batchSize = Math.min(100, Math.max(1, settings.get(SagaSettings).batchSize));
     // Kept replies expire also in a process that only hands replies on and defines no saga.
     const keepMs = Math.max(1, settings.get(SagaSettings).replyKeepMs);
@@ -343,42 +350,51 @@ class SagasImpl implements Sagas {
     let count = 0;
     for (const run of items) {
       signal?.throwIfAborted();
-      const saga = this._defs.get(run.saga);
-      if (saga === undefined || sagaDriver.isDriving(run.id)) {
-        continue;
+      if (sagaDrives.isDraining()) {
+        return count;
       }
-      let claimed: SagaRunRecord<object>;
-      try {
-        claimed = (await repo.update(
-          run.id,
-          {
-            owner: runStore.owner,
-            leaseUntil: new Date(
-              Date.now() + Math.max(1, settings.get(SagaSettings).leaseMs),
-            ).toISOString(),
-          },
-          { revision: run._revision },
-        )) as SagaRunRecord<object>;
-      } catch (e) {
-        // Another pod took it first.
-        if (e instanceof RevisionConflictError || e instanceof RecordNotFoundError) {
-          continue;
-        }
-        throw e;
-      }
-      sagasLog.info('saga run taken over', { saga: run.saga, id: run.id, from: run.owner });
-      count++;
-      try {
-        await sagaDriver.resume(saga.plan, claimed);
-      } catch (e) {
-        // Its lease runs out again; a later round takes it.
-        sagasLog.warn('a saga run taken over stopped with an error', BaseError.cast(e), {
-          saga: run.saga,
-          id: run.id,
-        });
-      }
+      count += (await this._takeOver(run)) ? 1 : 0;
     }
     return count + (await this._waits.recover(now, signal));
+  }
+
+  /**
+   * Takes over a run whose lease ran out and drives it on; `false` when this process drives it
+   * already or another pod took it first. A run let go by its driver (no owner) is no take-over of
+   * a dead one, so it does not count for `maxTakeOvers`.
+   */
+  private async _takeOver(run: SagaRunRecord): Promise<boolean> {
+    const plan = this._defs.get(run.saga)?.plan;
+    if (plan === undefined || sagaDriver.isDriving(run.id)) {
+      return false;
+    }
+    const takeOvers = (run.takeOvers ?? 0) + (run.owner === undefined ? 0 : 1);
+    let claimed: SagaRunRecord<object>;
+    try {
+      claimed = (await runStore
+        .repo()
+        .update(
+          run.id,
+          { ...runWrites.lease(), takeOvers },
+          { revision: run._revision },
+        )) as SagaRunRecord<object>;
+    } catch (e) {
+      // Another pod took it first.
+      if (runWrites.isTakenOver(e)) {
+        return false;
+      }
+      throw e;
+    }
+    const at = { saga: run.saga, id: run.id };
+    sagasLog.info('saga run taken over', { ...at, from: run.owner, takeOvers });
+    try {
+      const isOver = takeOvers > Math.max(0, settings.get(SagaSettings).maxTakeOvers);
+      await sagaDriver.resume(plan, isOver ? await sagaDriver.giveUp(plan, claimed) : claimed);
+    } catch (e) {
+      // Its lease runs out again; a later round takes it.
+      sagasLog.warn('a saga run taken over stopped with an error', BaseError.cast(e), at);
+    }
+    return true;
   }
 
   isRetryable(error: unknown): boolean {
@@ -398,6 +414,14 @@ class SagasImpl implements Sagas {
     this._defs.clear();
     runStore.$testReset();
     sagaDelayer.$testReset();
+    sagaDrives.resume();
+  }
+
+  /** Whether a step of a saga defined here waits for the event. */
+  private _isAwaited(event: string): boolean {
+    return [...this._defs.values()].some((d) =>
+      d.plan.steps.some((s) => s.waitFor?.event === event),
+    );
   }
 
   /**
@@ -414,105 +438,6 @@ class SagasImpl implements Sagas {
       hint: 'The end events of a saga go to topics made of its FQN ({saga}.completed); a topic is dotted lowercase kebab-case after the parts are split at their capitals, and leyyo. is kept for Leyyo itself.',
       fix: "Name the saga after your own domain, letters and digits in two parts at least: FQN.of('PlaceOrder') of the scope velo.sales.",
     });
-  }
-
-  /** Whether a `waitFor` is missing or whole: an event topic, a key function, a timeout from 1. */
-  private _isWait<D>(wait: SagaStep<D>['waitFor']): boolean {
-    if (wait === undefined) {
-      return true;
-    }
-    const { timeoutMs } = wait;
-    return (
-      typeof wait.event === 'string' &&
-      TOPIC_KEY.test(wait.event) &&
-      typeof wait.key === 'function' &&
-      (timeoutMs === undefined || (Number.isSafeInteger(timeoutMs) && timeoutMs >= 1))
-    );
-  }
-
-  /** The first optional field of a step that is wrong, or `undefined`. */
-  private _wrongOptionOf<D>(
-    step: SagaStep<D>,
-    hasRun: boolean,
-  ): 'awaitReply' | 'compensate' | 'timeoutMs' | 'isRetryable' | undefined {
-    if (step.awaitReply !== undefined && (!hasRun || !this._isReplyWait(step.awaitReply))) {
-      return 'awaitReply';
-    }
-    if (step.compensate !== undefined && typeof step.compensate !== 'function') {
-      return 'compensate';
-    }
-    const { timeoutMs } = step;
-    if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1)) {
-      return 'timeoutMs';
-    }
-    return step.isRetryable !== undefined && typeof step.isRetryable !== 'function'
-      ? 'isRetryable'
-      : undefined;
-  }
-
-  /** A reply wait: an object with no timeout or a whole number of milliseconds from 1. */
-  private _isReplyWait(wait: unknown): boolean {
-    if (typeof wait !== 'object' || wait === null) {
-      return false;
-    }
-    const { timeoutMs } = wait as { timeoutMs?: unknown };
-    return (
-      timeoutMs === undefined || (Number.isSafeInteger(timeoutMs) && (timeoutMs as number) >= 1)
-    );
-  }
-
-  /**
-   * Checks one step of a saga.
-   * @throws {DeveloperError} `leyyo.flow.saga.invalid-step`, `leyyo.util.retry.invalid-options`.
-   */
-  private _checkStep<D>(saga: string, step: SagaStep<D>, names: Set<string>): void {
-    const fail = (
-      field: 'name' | 'run' | 'waitFor' | 'awaitReply' | 'compensate' | 'timeoutMs' | 'isRetryable',
-    ): never => {
-      // The fix of each field is written here as it is, so leyyo/site's catalog reads every choice.
-      throw new DeveloperError(
-        'leyyo.flow.saga.invalid-step',
-        `Invalid ${field} in a step of the saga ${saga}`,
-        {
-          saga,
-          step: typeof step.name === 'string' ? step.name : undefined,
-          field,
-          hint: 'A run keeps the results of its steps by name and runs each step through its command.',
-          fix:
-            field === 'name'
-              ? "Give the step a kebab-case name that no other step of the saga has, such as 'reserve-stock'."
-              : field === 'run'
-                ? 'Give run as a function of the data and the context that answers a command, or waitFor instead, never both.'
-                : field === 'waitFor'
-                  ? "Give waitFor as { event: 'velo.payments.transfer-received', key: (data) => data.orderId, timeoutMs? }, without run."
-                  : field === 'awaitReply'
-                    ? 'Give awaitReply as { timeoutMs? } on a step with run whose command goes through a queue with a reply.'
-                    : field === 'compensate'
-                      ? 'Give compensate as a function that answers a command, or leave it out.'
-                      : field === 'timeoutMs'
-                        ? 'Give timeoutMs as a whole number of milliseconds from 1, or leave it out.'
-                        : 'Give isRetryable as a function of the error, or leave it out.',
-        },
-      );
-    };
-    if (typeof step.name !== 'string' || !STEP_NAME.test(step.name)) {
-      fail('name');
-    }
-    if (names.has(step.name)) {
-      fail('name');
-    }
-    names.add(step.name);
-    const hasRun = typeof step.run === 'function';
-    if (hasRun === (step.waitFor !== undefined) || !this._isWait(step.waitFor)) {
-      fail(step.waitFor === undefined ? 'run' : 'waitFor');
-    }
-    const wrong = this._wrongOptionOf(step, hasRun);
-    if (wrong !== undefined) {
-      fail(wrong);
-    }
-    if (step.retry !== undefined) {
-      retryTool.check(step.retry);
-    }
   }
 }
 

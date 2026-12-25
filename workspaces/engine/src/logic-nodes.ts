@@ -2,8 +2,9 @@ import { DeveloperError } from '@leyyo/core';
 import { conditions, type Condition } from './conditions.ts';
 import { flowCalls } from './flow-calls.ts';
 import { flowConnectors } from './flow-connectors.ts';
+import { mergeRounds } from './merge-rounds.ts';
 import { FQN } from './namespace.ts';
-import type { ConnectorContext, ConnectorResult } from './types.ts';
+import type { ConnectorContext, ConnectorResult, NodeContext } from './types.ts';
 
 /** A branch of an `If`: the port it leads to, with conditions that all (or any) hold. */
 interface Branch {
@@ -56,12 +57,6 @@ interface WhileInput {
   readonly all?: readonly Condition[];
   readonly any?: readonly Condition[];
   readonly maxIterations?: number;
-}
-
-/** What a merge keeps between its visits. */
-interface MergeState {
-  readonly arrived: readonly string[];
-  readonly isDone: boolean;
 }
 
 const LOGIC = { kind: 'logic', version: 1, sideEffects: false } as const;
@@ -208,31 +203,20 @@ class LogicNodes {
 
   /**
    * Merge: `all` waits until every entering edge arrived, then goes on once; `any` goes on with
-   * the first arrival and holds the later ones of the same round.
+   * the first arrival and holds the later ones of the same round (`mergeRounds`).
    */
   private _runMerge(ctx: ConnectorContext<MergeInput>): ConnectorResult<unknown> {
     const node = ctx.node;
-    if (node === undefined) {
-      return this._refuse('(no node)', 'runs outside a run');
+    if (node?.entering === undefined) {
+      return this._refuse(node?.id ?? '(no node)', 'runs outside a run');
     }
     const mode = ctx.input.mode ?? 'all';
     if (mode !== 'all' && mode !== 'any') {
       this._refuse(node.id, `has the unknown mode ${mode}`);
     }
-    const before = (node.state ?? { arrived: [], isDone: false }) as MergeState;
-    const arrived = [...before.arrived, node.from ?? '(start)'];
-    const isRoundOver = arrived.length >= node.incoming;
-    if (mode === 'any') {
-      const state: MergeState = isRoundOver
-        ? { arrived: [], isDone: false }
-        : { arrived, isDone: true };
-      return before.isDone
-        ? { isHeld: true, state }
-        : { output: { from: node.from ?? null }, state, cancelUpstream: true };
-    }
-    return isRoundOver
-      ? { output: { arrived }, state: { arrived: [], isDone: false } }
-      : { isHeld: true, state: { arrived, isDone: false } };
+    return mode === 'any'
+      ? mergeRounds.any(node, node.entering)
+      : mergeRounds.all(node, node.entering);
   }
 
   /** Delay: waits `delayMs`, then leaves by `default`. */
@@ -271,14 +255,15 @@ class LogicNodes {
   /**
    * Foreach: leaves by `each` with `{ item, index }` for every item, one after the other (the last
    * node of the body leads back here), then by `done` with `{ count }`. A visit while no round
-   * runs starts one with the list of its input.
+   * runs, or by an edge that does not come from the body (the body was left early), starts one with
+   * the list of its input.
    */
   private _runForeach(ctx: ConnectorContext<ForeachInput>): ConnectorResult<unknown> {
     const node = ctx.node;
     if (node === undefined) {
       return this._refuse('(no node)', 'runs outside a run');
     }
-    let round = node.state as ForeachState | null;
+    let round = (this._isEnteredAnew(node) ? null : node.state) as ForeachState | null;
     if (round === null) {
       if (!Array.isArray(ctx.input.items)) {
         this._refuse(node.id, 'has no list in items');
@@ -298,7 +283,8 @@ class LogicNodes {
 
   /**
    * While: leaves by `loop` while its conditions hold (the last node of the body leads back here),
-   * then by `done`; by `limit` when they still hold after `maxIterations` loops.
+   * then by `done`; by `limit` when they still hold after `maxIterations` loops. Entered anew, by
+   * an edge that does not come from the body, it counts from the start.
    */
   private _runWhile(ctx: ConnectorContext<WhileInput>): ConnectorResult<unknown> {
     const node = ctx.node;
@@ -309,7 +295,8 @@ class LogicNodes {
     if (typeof max !== 'number' || !Number.isInteger(max) || max < 1) {
       this._refuse(node.id, 'has no whole maxIterations from 1');
     }
-    const done = (node.state as { done: number } | null)?.done ?? 0;
+    const state = (this._isEnteredAnew(node) ? null : node.state) as { done: number } | null;
+    const done = state?.done ?? 0;
     const branch = {
       port: 'loop',
       ...(ctx.input.all === undefined ? {} : { all: ctx.input.all }),
@@ -322,6 +309,16 @@ class LogicNodes {
       return { port: 'limit', output: { iterations: done }, state: null };
     }
     return { port: 'loop', output: { iteration: done + 1 }, state: { done: done + 1 } };
+  }
+
+  /**
+   * Whether a loop is entered from outside its body while no branch of the body is on its way back:
+   * the round before was left early, and what it kept is over.
+   */
+  private _isEnteredAnew(node: NodeContext): boolean {
+    const entering = node.entering ?? [];
+    const by = entering.find((e) => e.edge === node.edge);
+    return by?.isBack === false && !entering.some((e) => e.isBack && e.isComing);
   }
 
   /** The problem of an If's inputs: branches, each with a port and known operators. */

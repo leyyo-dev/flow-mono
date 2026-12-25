@@ -1,8 +1,11 @@
-import { Injectable, logger, OnDrain, OnServe } from '@leyyo/core';
+import { createHash } from 'node:crypto';
+import { DeveloperError, Injectable, logger, OnDrain, OnServe } from '@leyyo/core';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { blueprintCheck } from './blueprint-check.ts';
+import { connectorSecrets } from './connector-secrets.ts';
 import { flowConnectors } from './flow-connectors.ts';
-import type { FlowRun } from './run-types.ts';
+import { runIsolation } from './run-isolation.ts';
+import type { FlowRun, StartOptions } from './run-types.ts';
 
 const log = logger.named('leyyo.flow.engine.FlowTriggers');
 
@@ -15,7 +18,7 @@ interface Listening {
 
 /** What the triggers need of the engine: starting a run, reading a secret. */
 interface TriggerEngine {
-  start(blueprint: BlueprintJson, options: { readonly input: unknown }): Promise<FlowRun>;
+  start(blueprint: BlueprintJson, options: StartOptions): Promise<FlowRun>;
   secret(key: string): string | undefined;
 }
 
@@ -40,7 +43,12 @@ class FlowTriggers {
     await this.deactivate(ref);
     this._active.set(ref, blueprint);
     if (this._isOn) {
-      await this._listen(blueprint);
+      try {
+        await this._listen(blueprint);
+      } catch (e) {
+        await this.deactivate(ref);
+        throw e;
+      }
     }
   }
 
@@ -51,13 +59,26 @@ class FlowTriggers {
     await this._stopAll(stopping);
   }
 
+  isActive(ref: string): boolean {
+    return this._active.has(ref);
+  }
+
   async listen(): Promise<void> {
     if (this._isOn) {
       return;
     }
     this._isOn = true;
-    for (const blueprint of this._active.values()) {
-      await this._listen(blueprint);
+    // One activated meanwhile listens by itself.
+    for (const [flow, blueprint] of [...this._active]) {
+      try {
+        await this._listen(blueprint);
+      } catch (e) {
+        if (!(e instanceof DeveloperError)) {
+          throw e;
+        }
+        // The setup of one flow is wrong; the application and the other flows go on.
+        log.error('a flow does not listen: its trigger is not set up', e, { flow });
+      }
     }
   }
 
@@ -86,22 +107,30 @@ class FlowTriggers {
       if (spec?.kind !== 'trigger' || spec.listen === undefined || engine === undefined) {
         continue;
       }
-      const secrets: Record<string, string> = {};
-      for (const key of spec.secrets ?? []) {
-        const value = engine.secret(key);
-        if (value !== undefined) {
-          secrets[key] = value;
-        }
-      }
       const stop = await spec.listen({
-        secrets,
-        emit: async (output) => {
-          await engine.start(blueprint, { input: output });
+        secrets: connectorSecrets.of(node.connector, spec.secrets ?? [], (key) =>
+          engine.secret(key),
+        ),
+        emit: async (output, options = {}) => {
+          const { key } = options;
+          const id = key === undefined ? {} : { id: this._runIdOf(flow, node.id, key) };
+          await engine.start(blueprint, { ...id, input: output });
         },
       });
+      if (!this._isOn || this._active.get(flow) !== blueprint) {
+        // Deactivated, or the application drains, while it began to listen.
+        await this._stopAll([{ flow, node: node.id, stop }]);
+        return;
+      }
       this._listening.push({ flow, node: node.id, stop });
       log.info('a trigger of a flow listens', { flow, node: node.id });
     }
+  }
+
+  /** The id of the run of an event of a tenant: the same however often and wherever it is emitted. */
+  private _runIdOf(flow: string, node: string, key: string): string {
+    const text = JSON.stringify([flow, node, key, runIsolation.capture() ?? {}]);
+    return `event-${createHash('sha256').update(text).digest('hex')}`;
   }
 
   private _split(isOut: (l: Listening) => boolean): [Listening[], Listening[]] {

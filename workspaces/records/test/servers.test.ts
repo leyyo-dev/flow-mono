@@ -45,7 +45,7 @@ const sql = (prefix: string): SqlServerOptions => {
 
 /** Removes every record of the two collections, so a test starts on an empty store. */
 async function empty(store: RecordsRunStore): Promise<void> {
-  for (const records of [store.runs, store.signals]) {
+  for (const records of [store.runs, store.signals, store.earlySignals]) {
     for (const found of await records.collection.find({ isConsistent: true })) {
       await records.collection.remove(found.key);
     }

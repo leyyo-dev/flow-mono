@@ -93,12 +93,18 @@ class EntityTaskStore implements TaskStore {
 
   /**
    * The task of the id; `undefined` for a task of another isolation than the call's (a caller of
-   * another tenant never finds it). A call without isolation values (a job, the system) finds any.
+   * another tenant never finds it). A call without isolation values (a job, the system) finds any,
+   * but an actor in one only a task opened without them: the tenant of the call may be missing by
+   * mistake.
    */
-  async find(id: string): Promise<FlowTask | undefined> {
+  async find(
+    id: string,
+    options: { readonly isActor?: boolean } = {},
+  ): Promise<FlowTask | undefined> {
     const doc = await this._repo().find(id);
     const own = entityRunIsolation.keyOf(entityRunIsolation.capture());
-    if (doc === undefined || (own !== '' && (doc['isolationKey'] ?? '') !== own)) {
+    const isAny = own === '' && options.isActor !== true;
+    if (doc === undefined || (!isAny && (doc['isolationKey'] ?? '') !== own)) {
       return undefined;
     }
     return this._taskOf(doc);
@@ -122,8 +128,8 @@ class EntityTaskStore implements TaskStore {
   ): Promise<TaskPage> {
     const found = new Map<string, FlowTask>();
     // Only the tasks of the caller's isolation: a role of tenant A is never a role of tenant B. A
-    // call without isolation values (an application without tenants, the system) lists them all,
-    // also the tasks written before the key existed.
+    // call without isolation values lists those opened without them; a task written before the key
+    // existed has none, so these are told apart here, not in the query.
     const isolationKey = entityRunIsolation.keyOf(entityRunIsolation.capture());
     const inIsolation =
       isolationKey === '' ? [] : [{ name: 'isolationKey', op: 'eq', values: [isolationKey] }];
@@ -136,12 +142,12 @@ class EntityTaskStore implements TaskStore {
       if (values.length === 0) {
         continue;
       }
-      for (const task of await this._all([
+      for (const { task, key } of await this._all([
         { name: 'status', op: 'eq', values: ['open'] },
         ...inIsolation,
         { name, op, values: [...values] },
       ])) {
-        if (flowTasks.mayAnswer(task, actor)) {
+        if (key === isolationKey && flowTasks.mayAnswer(task, actor)) {
           found.set(task.id, task);
         }
       }
@@ -160,8 +166,8 @@ class EntityTaskStore implements TaskStore {
    */
   private async _all(
     where: readonly { name: string; op: string; values: unknown[] }[],
-  ): Promise<FlowTask[]> {
-    const tasks: FlowTask[] = [];
+  ): Promise<{ readonly task: FlowTask; readonly key: string }[]> {
+    const tasks: { task: FlowTask; key: string }[] = [];
     let pageToken: string | undefined;
     for (;;) {
       const page = await this._repo().list(
@@ -173,7 +179,12 @@ class EntityTaskStore implements TaskStore {
           ...(pageToken === undefined ? {} : { pageToken }),
         },
       );
-      tasks.push(...page.items.map((doc) => this._taskOf(doc)));
+      tasks.push(
+        ...page.items.map((doc) => ({
+          task: this._taskOf(doc),
+          key: (doc['isolationKey'] as string | null | undefined) ?? '',
+        })),
+      );
       pageToken = page.pagination.nextPageToken;
       if (page.pagination.more !== true || pageToken === undefined) {
         return tasks;

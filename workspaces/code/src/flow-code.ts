@@ -1,26 +1,17 @@
 import { DeveloperError } from '@leyyo/core';
 import { flowConnectors, type ConnectorContext } from '@leyyo/flow-engine';
-import { getQuickJS, type QuickJSContext, type QuickJSHandle } from 'quickjs-emscripten';
-import { CodeFailedError } from './errors/code-failed.error.ts';
-import { CodeLimitError } from './errors/code-limit.error.ts';
+import { codeWorkers } from './code-workers.ts';
 import { FQN } from './namespace.ts';
 import type { CodeLimits, FlowCode } from './types.ts';
 
 const TIMEOUT_MS = 100;
 const MEMORY_BYTES = 16 * 1024 * 1024;
-const STACK_BYTES = 512 * 1024;
 const MAX_LENGTH = 20_000;
 
 /** The input of a Code node: the body of a function of `input`, and its input. */
 interface CodeInput {
   readonly code: string;
   readonly input?: unknown;
-}
-
-/** What QuickJS says of an error thrown inside. */
-interface InnerError {
-  readonly name?: string;
-  readonly message?: string;
 }
 
 class FlowCodeImpl implements FlowCode {
@@ -51,27 +42,8 @@ class FlowCodeImpl implements FlowCode {
         {},
       );
     }
-    const quickjs = await getQuickJS();
-    const runtime = quickjs.newRuntime();
-    runtime.setMemoryLimit(limits.memoryBytes);
-    runtime.setMaxStackSize(STACK_BYTES);
-    const deadline = Date.now() + limits.timeoutMs;
-    runtime.setInterruptHandler(() => Date.now() > deadline);
-    const vm = runtime.newContext();
-    try {
-      const result = vm.evalCode(
-        `JSON.stringify((function (input) {\n${code}\n})(${JSON.stringify(input)}) ?? null) ?? 'null'`,
-      );
-      if (result.error !== undefined) {
-        throw this._errorOf(vm, result.error);
-      }
-      const text = vm.getString(result.value);
-      result.value.dispose();
-      return JSON.parse(text) as unknown;
-    } finally {
-      vm.dispose();
-      runtime.dispose();
-    }
+    const source = `JSON.stringify((function (input) {\n${code}\n})(${JSON.stringify(input)}) ?? null) ?? 'null'`;
+    return JSON.parse(await codeWorkers.run({ source, limits })) as unknown;
   }
 
   private _attach(): void {
@@ -96,23 +68,6 @@ class FlowCodeImpl implements FlowCode {
         output: { value: await this.run(ctx.input.code, ctx.input.input ?? null) },
       }),
     });
-  }
-
-  /** The error of the host for an error inside: a limit that stopped it, or the code's own. */
-  private _errorOf(vm: QuickJSContext, handle: QuickJSHandle): Error {
-    const inner = vm.dump(handle) as InnerError;
-    handle.dispose();
-    const message = inner.message ?? '';
-    const limit = message.includes('interrupted')
-      ? 'time'
-      : message.includes('out of memory')
-        ? 'memory'
-        : message.includes('stack overflow')
-          ? 'stack'
-          : undefined;
-    return limit === undefined
-      ? new CodeFailedError({ name: inner.name ?? 'Error', reason: message })
-      : new CodeLimitError({ limit });
   }
 }
 

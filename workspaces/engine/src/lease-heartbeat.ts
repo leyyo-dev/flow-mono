@@ -1,4 +1,5 @@
 import { logger, timeLimits } from '@leyyo/core';
+import { RunChangedError } from './errors/run-changed.error.ts';
 import { runInbox } from './run-inbox.ts';
 import type { FlowRun, RunStore } from './run-types.ts';
 
@@ -17,12 +18,13 @@ interface HeartbeatParts {
  * Renews the lease of a run while one of its steps runs, so a step longer than `leaseMs` is not
  * taken over and run twice. Each beat is a write of the run's revision; an entry added to its inbox
  * meanwhile is kept (`runInbox.save`). A beat that meets another write stops beating: the run was
- * taken over, and the step's own write finds it out.
+ * taken over, the work's signal is aborted, and the step's own write finds it out. Any other error
+ * of the store is no loss: the next beat tries again.
  */
 export class LeaseHeartbeat {
   private _held: FlowRun;
   private _beat: Promise<void> | undefined;
-  private _isLost = false;
+  private readonly _lost = new AbortController();
   private readonly _timer: NodeJS.Timeout;
   private readonly _intervalMs: number;
   private readonly _renewal = new AbortController();
@@ -49,13 +51,13 @@ export class LeaseHeartbeat {
   static async during<T>(
     run: FlowRun,
     parts: HeartbeatParts,
-    work: () => Promise<T>,
+    work: (lost: AbortSignal) => Promise<T>,
   ): Promise<{ result: T; held: FlowRun } | undefined> {
     const heartbeat = new LeaseHeartbeat(run, parts);
     let result: T;
     let held: FlowRun | undefined;
     try {
-      result = await work();
+      result = await work(heartbeat._lost.signal);
     } finally {
       held = await heartbeat._stop();
     }
@@ -77,7 +79,7 @@ export class LeaseHeartbeat {
   }
 
   private async _renew(): Promise<void> {
-    if (this._isLost) {
+    if (this._lost.signal.aborted) {
       return;
     }
     const held = this._held;
@@ -89,12 +91,15 @@ export class LeaseHeartbeat {
         this._renewal.signal,
       );
     } catch (e) {
-      this._isLost = true;
       if (this._renewal.signal.aborted) {
         return;
       }
+      if (e instanceof RunChangedError) {
+        this._lost.abort(e);
+      }
       log.warn('the lease of a run could not be renewed during a step', {
         run: held.id,
+        isLost: this._lost.signal.aborted,
         error: e instanceof Error ? e.name : typeof e,
       });
     }

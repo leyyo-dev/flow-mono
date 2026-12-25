@@ -6,6 +6,7 @@ import {
   CancellationScope,
   condition,
   log,
+  patched,
   setHandler,
   upsertSearchAttributes,
   workflowInfo,
@@ -14,6 +15,7 @@ import {
   activitiesOf,
   closeUpdate,
   endActivities,
+  ENDED_TRIES,
   endedUpdate,
   errorOf,
   eventSignal,
@@ -28,6 +30,7 @@ import {
 import type {
   PlannedStep,
   SagaInput,
+  StepCall,
   TemporalSagaError,
   TemporalSagaRun,
   TemporalSagaStatus,
@@ -45,6 +48,8 @@ class SagaWorkflow {
   /** The compensations still to run, the next first; a failed one stays for a retry. */
   private _toUndo: PlannedStep[] = [];
   private readonly _deadline: number | undefined;
+  /** Whether a step's try ends before what follows it; asked once, at the start of the run. */
+  private readonly _hasEndedTries = patched(ENDED_TRIES);
   private _status: TemporalSagaStatus = 'running';
   private _error: TemporalSagaError | undefined;
   private _compensationError: TemporalSagaError | undefined;
@@ -132,7 +137,12 @@ class SagaWorkflow {
     for (const step of this._input.steps) {
       try {
         const left = this._deadline === undefined ? undefined : this._deadline - Date.now();
-        const work = (): Promise<unknown> => this._step(step);
+        if (this._hasEndedTries && left !== undefined && left <= 0) {
+          // The step before ended past the saga's time; this one never starts.
+          this._error = this._deadlineError(step);
+          return false;
+        }
+        const work = (): Promise<unknown> => this._step(step, left);
         const result =
           left === undefined
             ? await work()
@@ -159,7 +169,7 @@ class SagaWorkflow {
     this._finishedAt = new Date().toISOString();
     const ended = this.state();
     try {
-      await endActivities().finished(ended);
+      await endActivities().finished(ended, this._input.isolation);
     } catch (e) {
       log.error('the end of a saga run was not handled', {
         id: ended.id,
@@ -205,7 +215,7 @@ class SagaWorkflow {
         break;
       }
       try {
-        await activitiesOf(step).compensateStep(this._callOf(step));
+        await activitiesOf(step, this._hasEndedTries).compensateStep(this._callOf(step));
         this._toUndo.shift();
       } catch (e) {
         this._compensationError = errorOf(e, step.name).error;
@@ -217,12 +227,14 @@ class SagaWorkflow {
   }
 
   /** A step: its command, or its wait for an event with its key. */
-  private async _step(step: PlannedStep): Promise<unknown> {
+  private async _step(step: PlannedStep, leftMs: number | undefined): Promise<unknown> {
     if (step.kind === 'run') {
-      const result = await activitiesOf(step).runStep(this._callOf(step));
+      const result = await activitiesOf(step, this._hasEndedTries).runStep(
+        this._callOf(step, leftMs),
+      );
       return step.awaitsReply === true ? this._reply(step, result) : result;
     }
-    const key = await activitiesOf(step).waitKey(this._callOf(step));
+    const key = await activitiesOf(step, this._hasEndedTries).waitKey(this._callOf(step));
     return this._await(step, step.event ?? '', key, step.timeoutMs);
   }
 
@@ -283,10 +295,7 @@ class SagaWorkflow {
   private _fail(e: unknown, step: PlannedStep): void {
     const isDeadline = this._deadline !== undefined && Date.now() >= this._deadline;
     const failure = isDeadline
-      ? {
-          error: { step: step.name, name: SAGA_TIMEOUT, message: 'The saga ran past its time' },
-          isRefusal: false,
-        }
+      ? { error: this._deadlineError(step), isRefusal: false }
       : errorOf(e, step.name);
     this._error = failure.error;
     if (this._waiting !== undefined) {
@@ -296,6 +305,10 @@ class SagaWorkflow {
     if (!failure.isRefusal && step.kind === 'run') {
       this._done.push(step);
     }
+  }
+
+  private _deadlineError(step: PlannedStep): TemporalSagaError {
+    return { step: step.name, name: SAGA_TIMEOUT, message: 'The saga ran past its time' };
   }
 
   private _isEnded(): boolean {
@@ -311,19 +324,18 @@ class SagaWorkflow {
     }
   }
 
-  private _callOf(step: PlannedStep): {
-    saga: string;
-    runId: string;
-    data: unknown;
-    step: string;
-    results: Record<string, unknown>;
-  } {
+  private _callOf(step: PlannedStep, leftMs?: number): StepCall {
     return {
       saga: this._input.saga,
       runId: this._id,
       data: this._input.data,
       step: step.name,
       results: { ...this._results },
+      ...(this._input.isolation === undefined ? {} : { isolation: this._input.isolation }),
+      ...(!this._hasEndedTries || step.timeoutMs === undefined
+        ? {}
+        : { timeoutMs: step.timeoutMs }),
+      ...(!this._hasEndedTries || leftMs === undefined ? {} : { leftMs }),
     };
   }
 }

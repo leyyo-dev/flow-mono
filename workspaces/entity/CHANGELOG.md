@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.33 (2026-12-25)
+
+flow: runs, timers and compensations hold on lost leases, restarts and parallel workers
+
 ## 0.1.32 (2026-12-23)
 
 loops over a set that changes page by keyset: reindex, updateMany, ACL moves, the mirror copy, the key list; page tokens are total across isolations (record-60)

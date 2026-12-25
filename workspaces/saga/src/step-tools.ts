@@ -1,6 +1,7 @@
-import { DeveloperError, logger, settings, type ErrorParams } from '@leyyo/core';
+import { BaseError, DeveloperError, logger, settings } from '@leyyo/core';
 import type { RetryOptions } from '@leyyo/util-retry';
-import { SagaStepTimeoutError } from './errors/saga-step-timeout.error.ts';
+import { SagaResultError } from './errors/saga-result.error.ts';
+import { SagaTimeoutError } from './errors/saga-timeout.error.ts';
 import type { SagaPlan } from './driver.ts';
 import { SagaSettings } from './saga.settings.ts';
 import type { SagaRunRecord } from './saga-run.ts';
@@ -8,7 +9,7 @@ import type { SagaStep } from './saga.ts';
 
 const log = logger.named('leyyo.flow.saga.SagaDriver');
 
-/** What a call of a step needs besides the run: its classifier, its retry, its time limit. */
+/** What a call of a step needs besides the run: its classifier, its retry, its result. */
 class StepTools {
   /** Asks the classifier; one that throws counts as a refusal. */
   isRetryable(isRetryable: (error: unknown) => boolean, error: unknown): boolean {
@@ -45,31 +46,42 @@ class StepTools {
 
   /** The retry of a step, else the settings'. */
   retryOf<D>(step: SagaStep<D>): RetryOptions {
-    if (step.retry !== undefined) {
-      return step.retry;
-    }
+    return step.retry ?? this.defaultRetry();
+  }
+
+  /** The retry of the settings. */
+  defaultRetry(): Required<Pick<RetryOptions, 'times' | 'delayMs' | 'maxDelayMs'>> {
     const s = settings.get(SagaSettings);
     return { times: s.retryTimes, delayMs: s.retryDelayMs, maxDelayMs: s.retryMaxDelayMs };
   }
 
-  /** The call within the step's `timeoutMs`, else `SagaStepTimeoutError`. */
-  async timed<D>(plan: SagaPlan<D>, step: SagaStep<D>, call: Promise<unknown>): Promise<unknown> {
-    const { timeoutMs } = step;
-    if (timeoutMs === undefined) {
-      return call;
-    }
-    let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        const params: ErrorParams = { saga: plan.fqn, step: step.name, timeoutMs };
-        reject(new SagaStepTimeoutError(params));
-      }, timeoutMs);
-    });
+  /** Whether the run's deadline passed. */
+  isPastDeadline<D>(run: SagaRunRecord<D>): boolean {
+    return run.deadline !== undefined && run.deadline <= new Date().toISOString();
+  }
+
+  /** The error of a run past its saga's `timeoutMs`. */
+  timeoutOf<D>(plan: SagaPlan<D>): SagaTimeoutError {
+    return new SagaTimeoutError({ saga: plan.fqn, timeoutMs: plan.timeoutMs ?? 0 });
+  }
+
+  /**
+   * What a command answered, as the run keeps it: JSON, `null` for nothing.
+   * @throws {SagaResultError} for a value JSON cannot hold.
+   */
+  resultOf<D>(plan: SagaPlan<D>, step: SagaStep<D>, result: unknown): unknown {
     try {
-      return await Promise.race([call, late]);
-    } finally {
-      clearTimeout(timer);
+      const json = JSON.stringify(result) as string | undefined;
+      return json === undefined ? null : JSON.parse(json);
+    } catch (e) {
+      throw this.unkeptOf(plan, step, e);
     }
+  }
+
+  /** The error of a step whose result cannot be kept. */
+  unkeptOf<D>(plan: SagaPlan<D>, step: SagaStep<D>, cause: unknown): SagaResultError {
+    const reason = BaseError.cast(cause).message;
+    return new SagaResultError({ saga: plan.fqn, step: step.name, reason });
   }
 }
 

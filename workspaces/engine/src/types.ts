@@ -21,6 +21,18 @@ export interface PortSpec {
   readonly color?: string;
 }
 
+/** An edge that enters a node. */
+export interface EnteringEdge {
+  /** Its place in the blueprint's `edges`, which a version never changes. */
+  readonly edge: number;
+  /** The node it leaves. */
+  readonly from: string;
+  /** Whether a queued or a waiting node may still lead to it. */
+  readonly isComing: boolean;
+  /** Whether it comes back from what the node itself led to (the body of a loop). */
+  readonly isBack: boolean;
+}
+
 /** The node a step runs for: its own ports and its share of the run. */
 export interface NodeContext {
   readonly id: string;
@@ -30,8 +42,14 @@ export interface NodeContext {
   readonly state: unknown;
   /** The node whose edge led here this time; missing at the start. */
   readonly from?: string;
+  /** The edge that led here this time (`EnteringEdge.edge`); missing at the start. */
+  readonly edge?: number;
+  /** The rounds of the branch that led here (`QueueEntry.rounds`). */
+  readonly rounds?: Readonly<Record<string, number>>;
   /** How many edges enter the node. */
   readonly incoming: number;
+  /** The edges that enter the node; missing outside a run. */
+  readonly entering?: readonly EnteringEdge[];
   /** The run the step belongs to. */
   readonly run?: { readonly id: string; readonly flow: string };
   /** The node's own ports with their kinds and labels (the buttons of a task). */
@@ -75,6 +93,8 @@ export interface ConnectorResult<O> {
    * node can be reached (a `Merge` `any` that went on with the first arrival).
    */
   readonly cancelUpstream?: boolean;
+  /** The rounds the branches after this node carry; its own branch's when missing (a `Merge`). */
+  readonly rounds?: Readonly<Record<string, number>>;
   /** Starts another flow as a run of its own once this step is written (the built-in `FlowCall`). */
   readonly call?: StepCall;
 }
@@ -106,8 +126,11 @@ export interface StepWait {
 export interface ListenContext<O> {
   /** The `$config` values of the connector's `secrets`, by key. */
   readonly secrets: Readonly<Record<string, string>>;
-  /** Starts a run with the output of the trigger. */
-  readonly emit: (output: O) => Promise<void>;
+  /**
+   * Starts a run with the output of the trigger. With a `key` (the id of the event) the flow runs
+   * once for it, however often and on however many pods it is emitted.
+   */
+  readonly emit: (output: O, options?: { readonly key?: string }) => Promise<void>;
 }
 
 /**
@@ -187,6 +210,7 @@ export interface StepResult {
   readonly isHeld: boolean;
   readonly wait?: StepWait;
   readonly cancelUpstream?: boolean;
+  readonly rounds?: Readonly<Record<string, number>>;
   readonly call?: StepCall;
 }
 

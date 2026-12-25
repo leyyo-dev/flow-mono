@@ -8,6 +8,7 @@
   "leyyo.flow.entity.FlowBlueprintRecord.blueprint": "2.0.0",
   "leyyo.flow.entity.FlowBlueprintRecord.fqn": "2.0.0",
   "leyyo.flow.entity.FlowBlueprintRecord.id": "2.0.0",
+  "leyyo.flow.entity.FlowBlueprintRecord.listens": "2.0.0",
   "leyyo.flow.entity.FlowBlueprintRecord.samples": "2.0.0",
   "leyyo.flow.entity.FlowBlueprintRecord.status": "2.0.0",
   "leyyo.flow.entity.FlowBlueprintRecord.version": "2.0.0",

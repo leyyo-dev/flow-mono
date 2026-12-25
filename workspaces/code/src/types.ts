@@ -8,7 +8,8 @@ export interface CodeLimits {
 
 /**
  * Code typed into blueprints, off by default: JavaScript run in QuickJS on WebAssembly, one fresh
- * sandbox per run, with no network, no files, no timers and no host objects.
+ * sandbox per run, with no network, no files, no timers and no host objects. It runs in a worker
+ * thread, so the requests of the service go on meanwhile.
  */
 export interface FlowCode {
   /** Whether the application switched it on. */

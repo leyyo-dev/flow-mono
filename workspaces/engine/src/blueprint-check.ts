@@ -134,10 +134,11 @@ class BlueprintCheck {
 
   /**
    * Keeps a version in the store; one kept already must be the same, since a version never
-   * changes and runs read it again after a wait.
+   * changes and runs read it again after a wait. Answers the reference of the copy a run is pinned
+   * to when the store may still change the version (a draft).
    * @throws {DeveloperError} `leyyo.flow.engine.changed-version`.
    */
-  async keep(store: BlueprintStore, blueprint: BlueprintJson): Promise<void> {
+  async keep(store: BlueprintStore, blueprint: BlueprintJson): Promise<string | undefined> {
     await store.save(blueprint);
     const ref = `${blueprint.fqn}@${String(blueprint.version)}`;
     const kept = await store.find(ref);
@@ -148,6 +149,7 @@ class BlueprintCheck {
         { flow: ref },
       );
     }
+    return store.pin?.(blueprint);
   }
 
   /** JSON with the keys of every object in order, so two equal blueprints compare equal. */

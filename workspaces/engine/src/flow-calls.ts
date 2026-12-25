@@ -1,6 +1,7 @@
 import { DeveloperError, getFqn, logger } from '@leyyo/core';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { FlowCallDepthError } from './errors/flow-call-depth.error.ts';
+import { FlowCallLimitError } from './errors/flow-call-limit.error.ts';
 import { RunCancelledError } from './errors/run-cancelled.error.ts';
 import { RunChangedError } from './errors/run-changed.error.ts';
 import { flowConnectors } from './flow-connectors.ts';
@@ -10,7 +11,7 @@ import { runInbox } from './run-inbox.ts';
 import { runWrites } from './run-writes.ts';
 import { waitEnds } from './wait-ends.ts';
 import { engineHost } from './engine-host.ts';
-import type { FlowRun, RunError } from './run-types.ts';
+import type { FlowRun, InboxEntry, PendingCall, RunError, WaitEntry } from './run-types.ts';
 import type { ConnectorContext, ConnectorResult, StepCall } from './types.ts';
 
 const log = logger.named('leyyo.flow.engine.FlowCalls');
@@ -40,10 +41,13 @@ interface Refusal {
 class FlowCalls {
   /** Attaches the `FlowCall` node; a run that is over cancels the runs it waits for. */
   attach(): void {
-    waitEnds.on(SIGNAL, async (wait, end) => {
-      if (end === 'over' && wait.signal !== undefined) {
-        await this.cancel(wait.signal.key);
-      }
+    waitEnds.on(SIGNAL, {
+      ended: async (wait, end) => {
+        if (end === 'over' && wait.signal !== undefined) {
+          await this.cancel(wait.signal.key);
+        }
+      },
+      missed: (wait) => this._missed(wait),
     });
     flowConnectors.attach({
       fqn: FQN.of('FlowCall'),
@@ -57,7 +61,7 @@ class FlowCalls {
     });
   }
 
-  /** Why the call may not start: too deep, or a callee that is not kept. */
+  /** Why the call may not start: too deep, too many, or a callee that is not kept. */
   async refuse(run: FlowRun, call: StepCall): Promise<Refusal | undefined> {
     const host = engineHost.get();
     const maxCallDepth = host.maxCallDepth();
@@ -66,34 +70,120 @@ class FlowCalls {
       return { name: this._nameOf(FlowCallDepthError), message: error.message, isDeveloper: false };
     }
     if ((await this.resolve(call.flow)) === undefined) {
-      return {
-        name: this._nameOf(DeveloperError),
-        message: `The flow ${call.flow} is not kept; publish it before a flow calls it`,
-        isDeveloper: true,
-      };
+      return { ...this._notKept(call.flow), isDeveloper: true };
+    }
+    const root = this._rootOf(run);
+    const maxCalledRuns = host.maxCalledRuns();
+    if (!(await this._count(root, maxCalledRuns))) {
+      const error = new FlowCallLimitError({ id: root, maxCalledRuns });
+      return { name: this._nameOf(FlowCallLimitError), message: error.message, isDeveloper: false };
     }
     return undefined;
   }
 
-  /** Starts the callee once; a step tried again finds the run it started. */
-  async start(caller: FlowRun, node: string, call: StepCall): Promise<void> {
+  /** The first run of a chain of calls; of an earlier version's run its caller, the nearest known. */
+  private _rootOf(run: FlowRun): string {
+    return run.caller?.root ?? run.caller?.run ?? run.id;
+  }
+
+  /**
+   * Counts one more call below the root, on the root itself, which also counts when it ended;
+   * `false` when they reached `max`. A driver of the root takes the count over (`runInbox.save`).
+   */
+  private async _count(root: string, max: number): Promise<boolean> {
+    const runs = engineHost.get().runs();
+    for (;;) {
+      const run = await runs.find(root);
+      if (run === undefined) {
+        return true;
+      }
+      const called = (run.called ?? 0) + 1;
+      if (called > max) {
+        return false;
+      }
+      try {
+        await runs.update({ ...run, called });
+        return true;
+      } catch (e) {
+        if (!(e instanceof RunChangedError)) {
+          throw e;
+        }
+      }
+    }
+  }
+
+  /**
+   * Starts the callee once; a call taken up again finds the run it started. A callee that is not
+   * kept any more ends the wait of its caller with an error.
+   */
+  async start(caller: FlowRun, call: PendingCall): Promise<void> {
     const host = engineHost.get();
-    // The version is pinned here: "the latest published" is read once, when the callee starts.
-    const blueprint = await this.resolve(call.flow);
-    if (blueprint === undefined || (await host.runs().find(call.id)) !== undefined) {
+    if ((await host.runs().find(call.id)) !== undefined) {
       return;
     }
-    await host.startRun(
-      blueprint,
-      { input: call.input, ctx: caller.ctx, settings: caller.settings },
-      call.id,
-      {
+    // The version is pinned here: "the latest published" is read once, when the callee starts.
+    const blueprint = await this.resolve(call.flow);
+    if (blueprint === undefined) {
+      await this._unkept(caller, call);
+      return;
+    }
+    try {
+      await this._startRun(blueprint, caller, call);
+    } catch (e) {
+      if ((await host.runs().find(call.id)) === undefined) {
+        throw e;
+      }
+      // Started, here or by another pod: the callee goes on by its own lease.
+      log.warn('a called run stopped with an error', e, { run: call.id, caller: caller.id });
+    }
+  }
+
+  private async _startRun(
+    blueprint: BlueprintJson,
+    caller: FlowRun,
+    call: PendingCall,
+  ): Promise<void> {
+    await engineHost.get().startRun(blueprint, {
+      options: { input: call.input, ctx: caller.ctx, settings: caller.settings },
+      id: call.id,
+      caller: {
         run: caller.id,
-        node,
+        node: call.node,
+        root: this._rootOf(caller),
         depth: (caller.caller?.depth ?? 0) + 1,
         isWaiting: call.mode === 'wait',
       },
-    );
+      // The tenant of its caller, whatever call goes on with the caller now.
+      isolation: caller.isolation,
+    });
+  }
+
+  /** Tells the caller, or the log when nobody waits, that the callee is not kept any more. */
+  private async _unkept(caller: FlowRun, call: PendingCall): Promise<void> {
+    const error: RunError = { ...this._notKept(call.flow), node: call.node };
+    log.error('a called flow is not kept any more', { run: caller.id, flow: call.flow });
+    if (call.mode === 'wait') {
+      await engineHost.get().deliver(caller.id, { signal: { name: SIGNAL, key: call.id }, error });
+    }
+  }
+
+  private _notKept(flow: string): { readonly name: string; readonly message: string } {
+    return {
+      name: this._nameOf(DeveloperError),
+      message: `The flow ${flow} is not kept; publish it before a flow calls it`,
+    };
+  }
+
+  /** The end of a called run that never reached its caller. */
+  private async _missed(wait: WaitEntry): Promise<Omit<InboxEntry, 'id'> | undefined> {
+    const id = wait.signal?.key ?? '';
+    const callee = await engineHost.get().runs().find(id);
+    if (callee === undefined) {
+      log.error('a run waits for a called run that is not kept', { run: id, node: wait.node });
+      return undefined;
+    }
+    const isOver = callee.status !== 'running' && callee.status !== 'waiting';
+    return isOver ? this._endOf(callee, wait.node) : undefined;
   }
 
   /**
@@ -104,21 +194,24 @@ class FlowCalls {
     if (run.caller?.isWaiting !== true) {
       return;
     }
-    const host = engineHost.get();
+    await engineHost.get().deliver(run.caller.run, this._endOf(run, run.caller.node));
+  }
+
+  /** The end of a called run as the wait of the caller's node takes it. */
+  private _endOf(run: FlowRun, node: string): Omit<InboxEntry, 'id'> {
     const signal = { name: SIGNAL, key: run.id };
     if (run.status === 'completed') {
-      await host.deliver(run.caller.run, { signal, output: run.outputs, port: 'default' });
-      return;
+      return { signal, output: run.outputs, port: 'default' };
     }
     const error: RunError =
       run.status === 'failed' && run.error !== undefined
-        ? { ...run.error, node: run.caller.node }
+        ? { ...run.error, node }
         : {
             name: this._nameOf(RunCancelledError),
             message: new RunCancelledError({ id: run.id }).message,
-            node: run.caller.node,
+            node,
           };
-    await host.deliver(run.caller.run, { signal, error });
+    return { signal, error };
   }
 
   /** Cancels a run that has not ended, then the runs it waits for, then tells its caller. */
@@ -131,7 +224,7 @@ class FlowCalls {
     let cancelled: FlowRun;
     try {
       cancelled = await runs.update({
-        ...runInbox.with(runWrites.unleased(run), []),
+        ...runInbox.with(runWrites.withCalls(runWrites.unleased(run), []), []),
         waits: [],
         queue: [],
         status: 'cancelled',

@@ -28,4 +28,17 @@ export class FlowEngineConfig {
    */
   @Field('leyyo.core.Integer | undefined')
   handOffMs: number | undefined;
+  /**
+   * `FLOW_ENGINE_MAX_CALLED_RUNS`: how many runs may be called below one root run, at every depth
+   * together (10000 by default); past it a call fails with `FlowCallLimitError`, so a flow that
+   * calls itself twice does not fill the store.
+   */
+  @Field('leyyo.core.Integer | undefined')
+  maxCalledRuns: number | undefined;
+  /**
+   * `FLOW_ENGINE_SIGNAL_KEEP_MS`: how long a signal that came before a run waited for it is kept
+   * for the run (604800000, 7 days, by default); `0` keeps none.
+   */
+  @Field('leyyo.core.Integer | undefined')
+  signalKeepMs: number | undefined;
 }

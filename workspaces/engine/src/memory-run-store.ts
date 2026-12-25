@@ -1,12 +1,17 @@
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { RunChangedError } from './errors/run-changed.error.ts';
-import type { BlueprintStore, FlowRun, RunStore } from './run-types.ts';
+import type { BlueprintStore, FlowRun, KeptSignal, RunStore } from './run-types.ts';
+import { runWaits } from './run-waits.ts';
 
 /** Runs in the memory of one process: for tests and flows that need not survive a restart. */
 class MemoryRunStore implements RunStore {
   private readonly _runs = new Map<string, string>();
+  private readonly _signals = new Map<string, string>();
 
   insert(run: FlowRun): Promise<void> {
+    if (this._runs.has(run.id)) {
+      return Promise.reject(new RunChangedError({ id: run.id, revision: run.revision }));
+    }
     this._runs.set(run.id, JSON.stringify(run));
     return Promise.resolve();
   }
@@ -44,6 +49,38 @@ class MemoryRunStore implements RunStore {
         (r) => r.status === 'running' && r.leaseUntil !== undefined && r.leaseUntil < now,
       ),
     );
+  }
+
+  findDue(now: string): Promise<FlowRun[]> {
+    return Promise.resolve(
+      this._all().filter((r) => {
+        const at = runWaits.dueAt(r);
+        return at !== undefined && at <= now;
+      }),
+    );
+  }
+
+  keepSignal(signal: KeptSignal): Promise<void> {
+    this._signals.set(signal.id, JSON.stringify(signal));
+    return Promise.resolve();
+  }
+
+  findSignal(id: string): Promise<KeptSignal | undefined> {
+    const json = this._signals.get(id);
+    return Promise.resolve(json === undefined ? undefined : (JSON.parse(json) as KeptSignal));
+  }
+
+  dropSignal(id: string): Promise<boolean> {
+    return Promise.resolve(this._signals.delete(id));
+  }
+
+  dropSignals(before: string): Promise<void> {
+    for (const [id, json] of this._signals) {
+      if ((JSON.parse(json) as KeptSignal).keptAt < before) {
+        this._signals.delete(id);
+      }
+    }
+    return Promise.resolve();
   }
 
   private _all(): FlowRun[] {

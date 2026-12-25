@@ -4,6 +4,7 @@ import { defineNamespace } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
 import { entityContext, RecordNotFoundError, repositories } from '@leyyo/entity';
 import { MemoryRecordStore } from '@leyyo/record/testing';
+import { flowRecoveries } from '@leyyo/flow';
 import {
   BlueprintPublishedError,
   FlowBlueprintEntity,
@@ -23,6 +24,15 @@ import type { BlueprintJson } from '@leyyo/flow-types';
 // replaces it.
 const FQN = defineNamespace('velo.shop');
 let listening = 0;
+/** Forgets the versions other tests published. */
+const forgetAll = async (): Promise<void> => {
+  const repo = repositories.find(FlowBlueprintRecord);
+  for (const record of (await repo?.list({}, { limit: 100, isConsistent: true }))?.items ?? []) {
+    await repo?.remove(record['id'] as string);
+  }
+};
+/** The triggers listen, as after the start of a process. */
+const flowTriggersOn = (): Promise<void> => new FlowTriggerHost().start();
 
 /** Every test edits its own version; the records stay in the store between tests. */
 const draft = (text: string, version: number): BlueprintJson => ({
@@ -97,6 +107,47 @@ describe('the life of a blueprint', () => {
     await flowBlueprints.publish('velo.shop.OnOrder@2');
     assert.equal(listening, 1);
     await lifecycle.stop();
+  });
+
+  test('[flow-t382] a flow published on another pod, or before this one started, listens here after a recovery round, once', async () => {
+    const lifecycle = testTool.lifecycle([FlowTriggerHost] as never[]);
+    await lifecycle.start();
+    try {
+      await forgetAll();
+      await flowBlueprints.saveDraft(draft('order', 21));
+      await flowBlueprints.publish('velo.shop.OnOrder@21');
+      // This process starts again: it published nothing itself.
+      flowEngine.$testReset();
+      listening = 0;
+      await flowTriggersOn();
+      await flowRecoveries.runAll();
+      assert.equal(listening, 1);
+      await flowRecoveries.runAll();
+      assert.equal(listening, 1);
+      // Another pod archives it: only the record says so.
+      await repositories
+        .find(FlowBlueprintRecord)
+        ?.update('velo.shop.OnOrder@21', { status: 'archived' });
+      await flowRecoveries.runAll();
+      assert.equal(listening, 0);
+    } finally {
+      await lifecycle.stop();
+    }
+  });
+
+  test('[flow-t383] a flow the code keeps by starting or activating it listens only where the code says so', async () => {
+    const lifecycle = testTool.lifecycle([FlowTriggerHost] as never[]);
+    await lifecycle.start();
+    try {
+      await forgetAll();
+      // The version of an earlier release: its record is `published`, and no code activates it.
+      await flowEngine.start(draft('order', 22));
+      assert.equal((await flowBlueprints.find('velo.shop.OnOrder@22'))?.status, 'published');
+      await flowRecoveries.runAll();
+      assert.equal(listening, 0);
+    } finally {
+      await lifecycle.stop();
+    }
   });
 
   test('[flow-t135] moves the machine has not are refused, and a missing version is not found', async () => {
@@ -182,5 +233,45 @@ describe('the life of a blueprint', () => {
     await repo.insert({ id: 'velo.shop.Legacy@4', blueprint: old });
     assert.equal((await store.findLatest?.('velo.shop.Legacy'))?.version, 4);
     assert.equal((await flowBlueprints.find('velo.shop.Legacy@4'))?.status, 'published');
+  });
+
+  test('[flow-t363] a run started from a draft goes on with the drawing it started with, however the draft changes', async () => {
+    const seen: string[] = [];
+    flowConnectors.attach({
+      fqn: FQN.of('Mark'),
+      version: 1,
+      kind: 'action',
+      sideEffects: true,
+      execute: ({ input }) => {
+        seen.push((input as { text: string }).text);
+        return {};
+      },
+    });
+    const trial = (text: string): BlueprintJson => ({
+      fqn: 'velo.shop.Trial',
+      version: 1,
+      nodes: [
+        {
+          id: 'paid',
+          connector: 'leyyo.flow.engine.Wait@1',
+          inputs: { signal: 'trial-paid', key: '{{$input.id}}' },
+        },
+        { id: 'mark', connector: 'velo.shop.Mark@1', inputs: { text } },
+      ],
+      edges: [{ id: 'e1', source: 'paid', sourcePort: 'default', target: 'mark' }],
+    });
+    await flowBlueprints.saveDraft(trial('pack'));
+    const run = await flowEngine.start(trial('pack'), { input: { id: 't1' } });
+    await flowBlueprints.saveDraft(trial('refund, drawn later'));
+    await flowEngine.signal('trial-paid', 't1');
+    assert.equal((await flowEngine.find(run.id))?.status, 'completed');
+    assert.deepEqual([run.flow, seen], ['velo.shop.Trial@1', ['pack']]);
+    // The copy is no version of its own: the draft is published as it was saved last.
+    await flowBlueprints.publish('velo.shop.Trial@1');
+    const latest = await flowBlueprintStores.get().findLatest?.('velo.shop.Trial');
+    assert.deepEqual(latest?.nodes[1]?.inputs, { text: 'refund, drawn later' });
+    await flowEngine.start(trial('refund, drawn later'), { input: { id: 't2' } });
+    await flowEngine.signal('trial-paid', 't2');
+    assert.deepEqual(seen, ['pack', 'refund, drawn later']);
   });
 });

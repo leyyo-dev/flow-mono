@@ -6,7 +6,9 @@ import { engineHost } from './engine-host.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { jsonSchemas } from './json-schemas.ts';
 import { memoryRunStore } from './memory-run-store.ts';
-import type { FlowRun, RunError, RunStore } from './run-types.ts';
+import { mergeRounds } from './merge-rounds.ts';
+import type { FlowRun, QueueEntry, RunError, RunStore } from './run-types.ts';
+import { runIsolation } from './run-isolation.ts';
 import { runWrites } from './run-writes.ts';
 import type {
   NodeSample,
@@ -57,6 +59,7 @@ class FlowSimulator {
       caller: undefined,
       starts,
       lease: { leaseUntil: '9999-12-31T00:00:00.000Z' },
+      isolation: runIsolation.capture(),
     });
     await sim.store.insert(run);
     const maxSteps = options.maxSteps ?? MAX_STEPS;
@@ -88,7 +91,7 @@ class FlowSimulator {
     const sample = this._sampleOf(sim, node.id, visit);
     const outcome =
       sample === undefined
-        ? await this._runNode(sim, run, { node, visit, from: entry.from })
+        ? await this._runNode(sim, { ...run, queue: rest }, { node, visit, entry })
         : await this._outcomeOf(sim, node, sample);
     const next: FlowRun = {
       ...run,
@@ -104,7 +107,7 @@ class FlowSimulator {
     return runWrites.write(
       {
         save: (written) => sim.store.update(written),
-        delayer: { schedule: () => Promise.resolve() },
+        schedule: () => Promise.resolve(),
         fail: (failed, error) => this._fail(sim, failed, error),
       },
       { run: next, blueprint: sim.blueprint, entry },
@@ -116,7 +119,7 @@ class FlowSimulator {
   private async _runNode(
     sim: Sim,
     run: FlowRun,
-    at: { readonly node: NodeJson; readonly visit: number; readonly from: string | undefined },
+    at: { readonly node: NodeJson; readonly visit: number; readonly entry: QueueEntry },
   ): Promise<StepOutcome> {
     const { node } = at;
     if (node.connector === FLOW_CALL) {
@@ -140,8 +143,8 @@ class FlowSimulator {
     return stepRunner.run(run, {
       node,
       visit: at.visit,
-      incoming: sim.blueprint.edges.filter((e) => e.target === node.id).length,
-      from: at.from,
+      entering: blueprintGraph.entering(sim.blueprint, node.id, run),
+      entry: at.entry,
       // Secrets are never read in a simulation; a placeholder stands in their place.
       secrets: (key) => `<secret:${key}>`,
     });
@@ -219,6 +222,10 @@ class FlowSimulator {
   /** No step left: a wait with a time passes at once; a wait for a signal stays unanswered. */
   private async _passTime(sim: Sim, run: FlowRun): Promise<FlowRun> {
     if (run.waits.length === 0) {
+      const problem = mergeRounds.problemOf(run, sim.blueprint);
+      if (problem !== undefined) {
+        return this._fail(sim, run, problem);
+      }
       return sim.store.update({ ...runWrites.unleased(run), status: 'completed' });
     }
     const timed = run.waits.filter((w) => w.until !== undefined);
@@ -231,7 +238,10 @@ class FlowSimulator {
     let { outputs, queue } = run;
     for (const wait of timed) {
       outputs = { ...outputs, [wait.node]: null };
-      queue = [...queue, ...blueprintGraph.targets(sim.blueprint, wait.node, wait.onTime)];
+      queue = [
+        ...queue,
+        ...blueprintGraph.targets(sim.blueprint, wait.node, wait.onTime, wait.rounds),
+      ];
     }
     return sim.store.update({
       ...run,

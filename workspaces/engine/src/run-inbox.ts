@@ -8,8 +8,6 @@ import type { FlowRun, InboxEntry, RunError, RunStore, WaitEntry } from './run-t
 interface Taken {
   /** The run with its matched waits ended, their outputs and edges, and no inbox. */
   readonly run: FlowRun;
-  /** The waits whose time ended them, for their hooks. */
-  readonly timed: readonly WaitEntry[];
   /** The error the run fails with: a called run failed and its node has no `error` edge. */
   readonly failure?: RunError;
 }
@@ -50,29 +48,26 @@ class RunInbox {
    */
   take(run: FlowRun, blueprint: BlueprintJson): Taken {
     let { waits, outputs, queue } = run;
-    const timed: WaitEntry[] = [];
     for (const entry of run.inbox ?? []) {
       const ended = this.matched({ ...run, waits }, entry);
       waits = waits.filter((w) => !ended.includes(w));
       for (const wait of ended) {
         if (entry.error !== undefined && !this._hasErrorEdge(blueprint, wait.node)) {
           const failed = this.with({ ...run, waits, outputs, queue }, []);
-          return { run: failed, timed, failure: entry.error };
+          return { run: failed, failure: entry.error };
         }
         const { output, port } = this._answerOf(entry, wait);
         outputs = { ...outputs, [wait.node]: runWrites.json(output) };
-        queue = [...queue, ...blueprintGraph.targets(blueprint, wait.node, port)];
-        if (entry.at !== undefined) {
-          timed.push(wait);
-        }
+        queue = [...queue, ...blueprintGraph.targets(blueprint, wait.node, port, wait.rounds)];
       }
     }
-    return { run: this.with({ ...run, waits, outputs, queue }, []), timed };
+    return { run: this.with({ ...run, waits, outputs, queue }, []) };
   }
 
   /**
-   * Writes a run its driver read as `base`. An entry added to its inbox meanwhile is no reason to
-   * stop: the write is made again with it. Any other write first throws `RunChangedError`.
+   * Writes a run its driver read as `base`. An entry added to its inbox meanwhile, a run called
+   * below it and counted, or a renewal of its lease whose answer was lost is no reason to stop: the
+   * write is made again with it. Any other write first throws `RunChangedError`.
    */
   async save(runs: RunStore, next: FlowRun, base: FlowRun, signal?: AbortSignal): Promise<FlowRun> {
     for (let target = next; ;) {
@@ -82,16 +77,29 @@ class RunInbox {
       } catch (e) {
         signal?.throwIfAborted();
         const stored = await this.rebased(runs, e, base);
-        const isOver = next.status !== 'running' && next.status !== 'waiting';
-        const inbox = isOver ? [] : this._merged(next, base, stored);
-        target = { ...this.with(next, inbox), revision: stored.revision };
+        target = this.onto(next, base, stored);
       }
     }
   }
 
   /**
-   * The stored run after a failed write based on `base`, when it differs only by entries added to
-   * its inbox; else the error again.
+   * `next`, made from `base`, as a write on top of `held`, the run as it is stored since: with what
+   * others added to it meanwhile, its inbox entries and its count of called runs. Every write that
+   * takes over the revision of a run stored later goes through here, since that revision meets no
+   * conflict that would tell what was added.
+   */
+  onto(next: FlowRun, base: FlowRun, held: FlowRun): FlowRun {
+    const isOver = next.status !== 'running' && next.status !== 'waiting';
+    return {
+      ...this.with(next, isOver ? [] : this._merged(next, base, held)),
+      ...(held.called === undefined ? {} : { called: held.called }),
+      revision: held.revision,
+    };
+  }
+
+  /**
+   * The stored run after a failed write based on `base`, when it differs only by what `save` takes
+   * over; else the error again.
    */
   async rebased(runs: RunStore, error: unknown, base: FlowRun): Promise<FlowRun> {
     const stored = error instanceof RunChangedError ? await runs.find(base.id) : undefined;
@@ -101,11 +109,18 @@ class RunInbox {
     return stored;
   }
 
-  /** Whether `stored` differs from `base` only by entries added to the inbox. */
+  /** Whether a run is stored with everything `run` has, whatever its revision. */
+  isStored(stored: FlowRun | undefined, run: FlowRun): boolean {
+    return stored !== undefined && this._isOnlyAdded(stored, run);
+  }
+
+  /** Whether `stored` differs from `base` only by what `save` takes over. */
   private _isOnlyAdded(stored: FlowRun, base: FlowRun): boolean {
     const known = new Set((base.inbox ?? []).map((e) => e.id));
     const isKept = (stored.inbox ?? []).filter((e) => known.has(e.id)).length === known.size;
-    return isKept && this._key(stored) === this._key(base);
+    // Only the owner itself renews the lease of an owned run.
+    const isRenewed = base.owner !== undefined;
+    return isKept && this._key(stored, isRenewed) === this._key(base, isRenewed);
   }
 
   /** The inbox of a write based on `base`, with the entries added to `stored` since. */
@@ -129,9 +144,12 @@ class RunInbox {
     return blueprint.edges.some((e) => e.source === node && e.sourcePort === 'error');
   }
 
-  /** The run without its inbox and revision, its keys sorted: equal for equal runs. */
-  private _key(run: FlowRun): string {
-    return JSON.stringify({ ...run, inbox: undefined, revision: undefined }, (_key, value) =>
+  /** The run without its inbox, its count of calls, its revision and (`isRenewed`) its lease. */
+  private _key(run: FlowRun, isRenewed: boolean): string {
+    const lease = isRenewed ? { leaseUntil: undefined } : {};
+    const rest = { ...run, ...lease, inbox: undefined, called: undefined, revision: undefined };
+    // The keys sorted: equal for equal runs.
+    return JSON.stringify(rest, (_key, value) =>
       typeof value === 'object' && value !== null && !Array.isArray(value)
         ? Object.fromEntries(
             Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>

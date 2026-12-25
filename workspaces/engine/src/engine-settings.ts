@@ -7,9 +7,11 @@ const DEFAULTS: Required<FlowEngineOptions> = {
   maxSteps: 1000,
   leaseMs: 60_000,
   maxCallDepth: 20,
+  maxCalledRuns: 10_000,
   maxTakeOvers: 3,
   stepTimeoutMs: 60_000,
   handOffMs: 900_000,
+  signalKeepMs: 7 * 86_400_000,
 };
 
 /**
@@ -34,6 +36,11 @@ export class EngineSettings {
     return this._options.maxCallDepth;
   }
 
+  /** How many runs may be called below one root; `FLOW_ENGINE_MAX_CALLED_RUNS` first. */
+  get maxCalledRuns(): number {
+    return this._keys()?.maxCalledRuns ?? this._options.maxCalledRuns;
+  }
+
   /** How many take-overs a step may cause; `FLOW_ENGINE_MAX_TAKE_OVERS` first. */
   get maxTakeOvers(): number {
     return this._keys()?.maxTakeOvers ?? this._options.maxTakeOvers;
@@ -47,6 +54,11 @@ export class EngineSettings {
   /** How long a queued run's job may wait; `FLOW_ENGINE_HAND_OFF_MS` first. */
   get handOffMs(): number {
     return this._keys()?.handOffMs ?? this._options.handOffMs;
+  }
+
+  /** How long an early signal is kept; `FLOW_ENGINE_SIGNAL_KEEP_MS` first. */
+  get signalKeepMs(): number {
+    return this._keys()?.signalKeepMs ?? this._options.signalKeepMs;
   }
 
   /** Takes the options that are given; the others stay. */

@@ -13,7 +13,7 @@ import {
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
 import { Command, CommandDto, CommandHandler, commands, type CommandExecutor } from '@leyyo/cqrs';
-import { repositories, type OutboxEvent, type Repo } from '@leyyo/entity';
+import { entityContext, repositories, type OutboxEvent, type Repo } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import { FlowHost, FlowSettings } from '@leyyo/flow';
@@ -75,6 +75,8 @@ class Ship extends CommandDto<string> {
 
 /** What the handlers do in a test, and what they were called with. */
 const script = {
+  /** What happens while the stock is reserved. */
+  onReserve: undefined as (() => Promise<void>) | undefined,
   charge: 'ok' as 'ok' | 'refuse' | 'down' | 'flaky' | 'steal' | 'slow',
   refund: 'ok' as 'ok' | 'down',
   ship: 'ok' as 'ok' | 'refuse',
@@ -85,8 +87,9 @@ const script = {
 
 @CommandHandler(ReserveStock)
 class ReserveStockHandler implements CommandExecutor<ReserveStock> {
-  execute(c: ReserveStock): string {
+  async execute(c: ReserveStock): Promise<string> {
     script.calls.push(`reserve ${c.orderId}`);
+    await script.onReserve?.();
     return `res-${c.orderId}`;
   }
 }
@@ -754,6 +757,232 @@ describe('waits and deadlines', () => {
     });
   });
 
+  test('[flow-t379] an event that comes before its run waits is kept for it, and taken once', async () => {
+    const saga = definePayByTransfer();
+    const event = 'velo.payments.transfer-received';
+    await withHandlers(async () => {
+      let moved: number | undefined;
+      // The bank answers while the command before the wait still runs.
+      script.onReserve = async () => {
+        moved = await sagas.signal(event, 'o41', { iban: 'early' });
+      };
+      const run = await saga.start({ orderId: 'o41', amount: 900 }, { id: 'early-1' });
+      assert.deepEqual([moved, run.status], [0, 'completed']);
+      assert.deepEqual(run.results['paid'], { iban: 'early' });
+      testMatch.same(script.calls, ['reserve o41', 'ship o41']);
+      script.onReserve = undefined;
+      const second = await saga.start({ orderId: 'o41', amount: 900 }, { id: 'early-2' });
+      assert.equal(second.status, 'waiting');
+      assert.equal(await sagas.signal(event, 'o41', { iban: 'x' }), 1);
+    });
+  });
+
+  test('[flow-t380] an event from before its run started, or of another tenant, is never taken for it', async () => {
+    const saga = definePayByTransfer();
+    const event = 'velo.payments.transfer-received';
+    await withHandlers(async () => {
+      await sagas.signal(event, 'o42', { iban: 'of an earlier order' });
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 10_000 });
+      try {
+        script.onReserve = async () => {
+          await entityContext.runIn({ tenant: 'shop-b' }, () => sagas.signal(event, 'o42', {}));
+        };
+        const run = await saga.start({ orderId: 'o42', amount: 900 }, { id: 'early-3' });
+        assert.equal(run.status, 'waiting');
+      } finally {
+        script.onReserve = undefined;
+        vi.useRealTimers();
+      }
+      assert.equal(await sagas.signal(event, 'o42', { iban: 'x' }), 1);
+      assert.deepEqual((await saga.find('early-3'))?.results['paid'], { iban: 'x' });
+    });
+  });
+
+  test('[flow-t381] a delayer that fails stops no start: the wait is written and the recovery ends it', async () => {
+    const saga = definePayByTransfer(10 * DAY);
+    sagas.use({
+      delayer: { schedule: () => Promise.reject(new ServiceUnavailableError('no scheduler')) },
+    });
+    await withHandlers(async () => {
+      const run = await saga
+        .start({ orderId: 'o43', amount: 900 }, { id: 'no-timer' })
+        .catch(() => undefined);
+      assert.equal(run?.status, 'waiting');
+      await sagas.recover(new Date(Date.now() + 4 * DAY));
+      assert.equal((await saga.find('no-timer'))?.status, 'compensated');
+    });
+  });
+
+  /** The repositories of the runs and of what is kept for them, which a start makes. */
+  const repoOf = (name: string): Repo<SagaRunRecord> => {
+    const cls = findByFqn(name) as abstract new () => unknown;
+    return repositories.find(cls) as unknown as Repo<SagaRunRecord>;
+  };
+
+  test('[flow-t394] an event kept for a run is taken before the run waits, so a store that fails then loses no event', async () => {
+    const saga = definePayByTransfer();
+    const event = 'velo.payments.transfer-received';
+    await withHandlers(async () => {
+      script.onReserve = async () => {
+        await sagas.signal(event, 'o44', { iban: 'early' });
+      };
+      const repo = sagas.runs;
+      const update = repo.update.bind(repo);
+      const spy = vi.spyOn(repo, 'update').mockImplementation(async (id, changes, options) => {
+        if ('paid' in ((changes as Partial<SagaRunRecord>).results ?? {})) {
+          throw new ServiceUnavailableError('ECONNRESET');
+        }
+        return update(id, changes, options);
+      });
+      try {
+        await testTool.rejectionOf(saga.start({ orderId: 'o44', amount: 900 }, { id: 'early-4' }));
+      } finally {
+        spy.mockRestore();
+        script.onReserve = undefined;
+      }
+      assert.equal((await saga.find('early-4'))?.status, 'running');
+      await sagas.recover(new Date(Date.now() + DAY));
+      const done = await saga.find('early-4');
+      assert.deepEqual([done?.status, done?.results['paid']], ['completed', { iban: 'early' }]);
+      testMatch.same(script.calls, ['reserve o44', 'ship o44']);
+    });
+  });
+
+  /** A run whose event was kept beside the write of its wait, and whose store failed then. */
+  const recoverKept = async (
+    id: string,
+    timeoutMs?: number,
+  ): Promise<SagaRunRecord<PlaceOrderData> | undefined> => {
+    let end: SagaRunRecord<PlaceOrderData> | undefined;
+    const saga = definePayByTransfer(timeoutMs);
+    await withHandlers(async () => {
+      // The first kept event makes the repository.
+      await sagas.signal('velo.payments.transfer-received', 'nobody', {});
+      const [repo, kept] = [sagas.runs, repoOf('leyyo.flow.saga.SagaEarlyReply')];
+      const update = repo.update.bind(repo);
+      const find = kept.find.bind(kept);
+      let isDown = false;
+      const spies = [
+        vi.spyOn(repo, 'update').mockImplementation(async (runId, changes, options) => {
+          const isWait = (changes as Partial<SagaRunRecord>).status === 'waiting';
+          if (isWait) {
+            // The bank answers after the run looked for its event and before the wait is written.
+            await sagas.signal('velo.payments.transfer-received', id, { iban: 'late' });
+          }
+          const next = await update(runId, changes, options);
+          isDown = isWait;
+          return next;
+        }),
+        vi.spyOn(kept, 'find').mockImplementation(async (...args) => {
+          if (isDown) {
+            throw new ServiceUnavailableError('ECONNRESET');
+          }
+          return find(...args);
+        }),
+      ];
+      try {
+        await testTool.rejectionOf(saga.start({ orderId: id, amount: 900 }, { id }));
+      } finally {
+        spies.forEach((spy) => {
+          spy.mockRestore();
+        });
+      }
+      assert.equal((await saga.find(id))?.status, 'waiting');
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 4 * DAY });
+      try {
+        await sagas.recover();
+      } finally {
+        vi.useRealTimers();
+      }
+      end = await saga.find(id);
+    });
+    return end;
+  };
+
+  test('[flow-t395] a wait that is over takes the event kept for it before it undoes anything', async () => {
+    const end = await recoverKept('kept-1');
+    assert.deepEqual([end?.status, end?.results['paid']], ['completed', { iban: 'late' }]);
+  });
+
+  test('[flow-t396] a run past its time is undone with the event kept for it among its results', async () => {
+    const end = await recoverKept('kept-2', DAY);
+    assert.deepEqual([end?.status, end?.results['paid']], ['compensated', { iban: 'late' }]);
+  });
+
+  test('[flow-t397] two pods that drop the same kept event both end their recovery round', async () => {
+    const saga = definePayByTransfer();
+    await withHandlers(async () => {
+      await sagas.signal('velo.payments.transfer-received', 'nobody', {});
+      await saga.start({ orderId: 'o45', amount: 900 }, { id: 'transfer-6' });
+      const at = new Date(Date.now() + 8 * DAY);
+      const rounds = await Promise.allSettled([sagas.recover(at), sagas.recover(at)]);
+      assert.deepEqual(
+        rounds.map((r) => r.status),
+        ['fulfilled', 'fulfilled'],
+      );
+      assert.equal((await saga.find('transfer-6'))?.status, 'compensated');
+    });
+  });
+
+  test('[flow-t398] kept events that cannot be dropped keep no run from its recovery', async () => {
+    const saga = definePayByTransfer();
+    await withHandlers(async () => {
+      await sagas.signal('velo.payments.transfer-received', 'nobody', {});
+      await saga.start({ orderId: 'o46', amount: 900 }, { id: 'transfer-7' });
+      const spy = vi
+        .spyOn(repoOf('leyyo.flow.saga.SagaEarlyReply'), 'remove')
+        .mockRejectedValue(new ServiceUnavailableError('ECONNRESET'));
+      try {
+        assert.equal(await sagas.recover(new Date(Date.now() + 8 * DAY)), 1);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
+  test('[flow-t400] a run that cannot take an event keeps no other run from it; the error comes last', async () => {
+    const saga = definePayByTransfer();
+    const event = 'velo.payments.transfer-received';
+    await withHandlers(async () => {
+      for (const id of ['both-1', 'both-2']) {
+        await saga.start({ orderId: 'o47', amount: 900 }, { id });
+      }
+      const repo = sagas.runs;
+      const update = repo.update.bind(repo);
+      const spy = vi.spyOn(repo, 'update').mockImplementation(async (id, changes, options) => {
+        if (id === 'both-1') {
+          throw new ServiceUnavailableError('ECONNRESET');
+        }
+        return update(id, changes, options);
+      });
+      try {
+        const error = await testTool.rejectionOf(sagas.signal(event, 'o47', { iban: 'x' }));
+        assert.ok(error instanceof ServiceUnavailableError);
+      } finally {
+        spy.mockRestore();
+      }
+      const statuses = async (): Promise<unknown[]> => [
+        (await saga.find('both-1'))?.status,
+        (await saga.find('both-2'))?.status,
+      ];
+      assert.deepEqual(await statuses(), ['waiting', 'completed']);
+      // Sent again, it reaches the run that is left.
+      assert.equal(await sagas.signal(event, 'o47', { iban: 'x' }), 1);
+      assert.deepEqual(await statuses(), ['completed', 'completed']);
+    });
+  });
+
+  test('[flow-t401] an event kept just before a run started is of an earlier run, never taken for this one', async () => {
+    const saga = definePayByTransfer();
+    await withHandlers(async () => {
+      await sagas.signal('velo.payments.transfer-received', 'o48', { iban: 'earlier' });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const run = await saga.start({ orderId: 'o48', amount: 900 }, { id: 'early-5' });
+      assert.equal(run.status, 'waiting');
+      assert.equal(await sagas.signal('velo.payments.transfer-received', 'o48', {}), 1);
+    });
+  });
+
   test('[flow-t291] a run whose wait ends between two pages of a signal hides no other waiting run from it', async () => {
     const saga = definePayByTransfer();
     await withHandlers(async () => {
@@ -1058,6 +1287,48 @@ describe('replies of queued commands', () => {
       // The kept reply is taken once: a later run with the same job id waits again.
       const again = await saga.start({ orderId: 'q4', amount: 10 }, { id: 'queued-5' });
       assert.equal(again.status, 'waiting');
+    });
+  });
+
+  test('[flow-t407] a reply kept for a run whose wait is over is taken before anything is undone', async () => {
+    const saga = definePayQueued();
+    await withHandlers(async () => {
+      // The first kept reply makes the repository.
+      await sagas.reply({ jobId: 'job-other', result: 1 });
+      const repo = sagas.runs;
+      const update = repo.update.bind(repo);
+      let isDown = false;
+      const kept = repositories.find(
+        findByFqn('leyyo.flow.saga.SagaEarlyReply') as abstract new () => unknown,
+      ) as unknown as Repo<SagaRunRecord>;
+      const find = kept.find.bind(kept);
+      const spies = [
+        vi.spyOn(repo, 'update').mockImplementation(async (id, changes, options) => {
+          const isWait = (changes as Partial<SagaRunRecord>).status === 'waiting';
+          if (isWait) {
+            await sagas.reply({ jobId: 'pay-q6', result: 'payment-78' });
+          }
+          const next = await update(id, changes, options);
+          isDown = isWait;
+          return next;
+        }),
+        vi.spyOn(kept, 'find').mockImplementation(async (...args) => {
+          if (isDown) {
+            throw new ServiceUnavailableError('ECONNRESET');
+          }
+          return find(...args);
+        }),
+      ];
+      try {
+        await testTool.rejectionOf(saga.start({ orderId: 'q6', amount: 10 }, { id: 'queued-6' }));
+      } finally {
+        spies.forEach((spy) => {
+          spy.mockRestore();
+        });
+      }
+      const done = await sagas.wake('queued-6', later(2 * HOUR));
+      assert.deepEqual([done?.status, done?.results['charge']], ['completed', 'payment-78']);
+      testMatch.same(script.calls, ['reserve q6', 'charge q6', 'ship q6']);
     });
   });
 

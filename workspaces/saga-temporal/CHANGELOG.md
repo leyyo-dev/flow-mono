@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.18 (2026-12-25)
+
+flow: runs, timers and compensations hold on lost leases, restarts and parallel workers
+
 ## 0.1.17 (2026-12-23)
 
 tests: suites against real servers record their run with vitestKit.useRealRun (site-33)

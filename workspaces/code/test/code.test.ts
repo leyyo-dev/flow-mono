@@ -104,4 +104,32 @@ describe('code of blueprints', () => {
       (e: unknown) => String((e as DeveloperError).params['problem']).includes('reference in code'),
     );
   });
+
+  test('[flow-t366] the service goes on while code runs up to its time limit', async () => {
+    flowCode.enable({ timeoutMs: 400 });
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 10);
+    try {
+      const loop = await testTool.rejectionOf(flowCode.run('while (true) {}'));
+      assert.ok(loop instanceof CodeLimitError);
+      assert.ok(ticks > 5, `the event loop ran ${String(ticks)} timers`);
+    } finally {
+      clearInterval(timer);
+    }
+  });
+
+  test('[flow-t367] many codes at once share the workers and each gets its own answer', async () => {
+    flowCode.enable({ timeoutMs: 2000 });
+    const inputs = Array.from({ length: 20 }, (_, index) => index);
+    const answers = await Promise.all(
+      inputs.map((i) =>
+        flowCode.run('globalThis.n = (globalThis.n ?? 0) + 1; return [input, n];', i),
+      ),
+    );
+    // A fresh sandbox per run: nothing one code leaves is seen by the next.
+    assert.deepEqual(
+      answers,
+      inputs.map((i) => [i, 1]),
+    );
+  });
 });
