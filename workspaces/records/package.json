@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-records",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "description": "The runs of the Leyyo flow engine on the system records of @leyyo/record: one record per run, written by revision, on any record store",
   "keywords": [
     "leyyo",
@@ -58,7 +58,7 @@
   },
   "peerDependencies": {
     "@leyyo/core": "^2.0.185",
-    "@leyyo/flow-engine": "^0.1.24",
+    "@leyyo/flow-engine": "^0.1.32",
     "@leyyo/record": "^0.1.17"
   },
   "devDependencies": {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.19 (2026-12-25)
+
+raise the ranges of packages whose newer names are imported
+
 ## 0.1.18 (2026-12-25)
 
 flow: runs, timers and compensations hold on lost leases, restarts and parallel workers
