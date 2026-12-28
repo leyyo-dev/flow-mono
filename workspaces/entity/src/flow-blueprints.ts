@@ -6,7 +6,7 @@ import type { BlueprintJson, FlowManifestJson } from '@leyyo/flow-types';
 import { BlueprintStatusItems, type BlueprintStatus } from './blueprint-status.ts';
 import { blueprintRepo, mainBlueprintStorage } from './entity-blueprint-store.ts';
 import { BlueprintPublishedError } from './errors/blueprint-published.error.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import { publishedTriggers } from './published-triggers.ts';
 
 /** A version of a flow and where it is in its life. */

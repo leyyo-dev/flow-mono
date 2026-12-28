@@ -1,5 +1,5 @@
 import { BaseError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * The runs called below one root run reached `maxCalledRuns`: flows that call each other again and

@@ -16,7 +16,7 @@ import {
   type TaskStore,
 } from '@leyyo/flow-engine';
 import { entityRunIsolation } from './entity-run-isolation.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** Where the human tasks are kept on entities. */
 export interface EntityTaskStorage {

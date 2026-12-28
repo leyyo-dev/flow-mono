@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 import './literals.ts';
 
 export { BlueprintStatusItems, type BlueprintStatus } from './blueprint-status.ts';

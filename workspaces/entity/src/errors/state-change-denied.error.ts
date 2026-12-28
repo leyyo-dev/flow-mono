@@ -1,5 +1,5 @@
 import { ConflictError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * The state field of a record changed outside its machine (a plain `update`); a state changes only

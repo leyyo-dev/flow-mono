@@ -13,8 +13,9 @@ import { Context } from '@temporalio/activity';
 import { ApplicationFailure } from '@temporalio/common';
 import { stepTries } from './step-tries.ts';
 import type { StepCall, TemporalSagaRun } from './workflow-types.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.temporal.SagaActivities');
+const log = logger.named(FQN.of('SagaActivities'));
 
 /** What the workflow asks of the process: the steps' commands, the keys of waits, the end. */
 export interface SagaActivities {

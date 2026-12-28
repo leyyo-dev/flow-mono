@@ -1,7 +1,7 @@
 import { DeveloperError, Fqn } from '@leyyo/core';
 import { BaseDelayedJob, DelayedJob, delayedJobs, type DelayedJobContext } from '@leyyo/delayed';
 import type { FlowDelayer } from '@leyyo/flow';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The data of a wake job: the delayer that wakes, and what. */
 interface WakeData {

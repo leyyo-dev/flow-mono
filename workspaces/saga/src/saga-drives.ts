@@ -1,6 +1,7 @@
 import { logger, timeLimits } from '@leyyo/core';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.saga.SagaDrives');
+const log = logger.named(FQN.of('SagaDrives'));
 
 /**
  * The runs this process drives now, and whether it still begins steps: at the drain no step

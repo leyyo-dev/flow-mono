@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-entity",
-  "version": "0.1.33",
+  "version": "0.1.34",
   "description": "Flows of the Leyyo platform on entities: state machines of @leyyo/flow-fsm on the status field of an entity (moves with the revision and an outbox event, timed moves as delayed jobs), and the blueprints, tasks, tables and delayer of @leyyo/flow-engine on entities and delayed jobs",
   "keywords": [
     "leyyo",
@@ -56,7 +56,7 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.185",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/delayed": "^0.1.23",
     "@leyyo/delayed-entity": "^0.1.13",
     "@leyyo/entity": "^2.0.127",
@@ -66,7 +66,7 @@
     "@leyyo/flow-types": "^0.1.3"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.185",
+    "@leyyo/core": "^2.0.317",
     "@leyyo/delayed": "^0.1.23",
     "@leyyo/delayed-entity": "^0.1.13",
     "@leyyo/entity": "^2.0.127",

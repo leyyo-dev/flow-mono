@@ -3,8 +3,9 @@ import { flowRecoveries } from '@leyyo/flow';
 import { flowConnectors, flowEngine } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { publishedWithTriggers } from './entity-blueprint-store.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.entity.PublishedTriggers');
+const log = logger.named(FQN.of('PublishedTriggers'));
 
 /**
  * The triggers of the published flows in this process. Publishing and archiving happen in one pod;

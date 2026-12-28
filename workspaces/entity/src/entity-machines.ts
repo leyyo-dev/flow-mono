@@ -19,7 +19,7 @@ import {
   type TransitionResult,
 } from '@leyyo/flow-fsm';
 import { StateChangeDeniedError } from './errors/state-change-denied.error.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import type {
   BindOptions,
   EntityMachine,
@@ -29,7 +29,7 @@ import type {
   SendInput,
 } from './types.ts';
 
-const log = logger.named('leyyo.flow.entity.EntityMachines');
+const log = logger.named(FQN.of('EntityMachines'));
 
 /** A topic of the caller's own: dotted lowercase kebab-case, two parts at least, not `leyyo.`. */
 const TOPIC = /^(?!leyyo\.)[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)+$/;

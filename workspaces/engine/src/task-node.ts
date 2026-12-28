@@ -2,7 +2,7 @@ import { DeveloperError } from '@leyyo/core';
 import type { JsonSchemaObject, LocalText, NodeJson } from '@leyyo/flow-types';
 import { flowConnectors } from './flow-connectors.ts';
 import { TASK_SIGNAL } from './flow-tasks.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import { taskBook } from './task-book.ts';
 import { taskLog } from './task-log.ts';
 import { taskTimers } from './task-timers.ts';

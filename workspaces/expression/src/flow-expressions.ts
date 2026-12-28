@@ -3,7 +3,7 @@ import { flowConnectors, type ConnectorContext } from '@leyyo/flow-engine';
 import jsonata from 'jsonata';
 import { expressionProcesses } from './expression-processes.ts';
 import type { JsonataFailure } from './messages.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import type { FlowExpressions } from './types.ts';
 
 const MAX_LENGTH = 4000;

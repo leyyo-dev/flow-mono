@@ -11,6 +11,7 @@ import { sagaDrives } from './saga-drives.ts';
 import type { SagaRunRecord } from './saga-run.ts';
 import type { SagaStep, SagaStepContext } from './saga.ts';
 import { stepTools } from './step-tools.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** How a call of a step (or its compensation) went, after its tries. */
 type Outcome<D> =
@@ -43,7 +44,7 @@ const SETTLE_MS = 60_000;
 /** The longest timer of Node; a longer limit is none for one try. */
 const MAX_TIMER_MS = 2_147_483_647;
 
-const log = logger.named('leyyo.flow.saga.SagaDriver');
+const log = logger.named(FQN.of('SagaDriver'));
 
 /** Sends the commands of the steps, with their tries, their time and the lease of the run. */
 class StepCalls {

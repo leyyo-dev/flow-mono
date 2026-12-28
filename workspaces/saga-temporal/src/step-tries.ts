@@ -3,8 +3,9 @@ import { SagaStepTimeoutError } from '@leyyo/flow-saga';
 import { Context } from '@temporalio/activity';
 import { BEAT_MS, SETTLE_MS } from './step-limits.ts';
 import type { StepCall } from './workflow-types.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.temporal.StepTries');
+const log = logger.named(FQN.of('StepTries'));
 
 /** The longest timer of Node; a longer limit is none for one try. */
 const MAX_TIMER_MS = 2_147_483_647;

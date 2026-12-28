@@ -3,7 +3,7 @@ import { conditions, type Condition } from './conditions.ts';
 import { flowCalls } from './flow-calls.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { mergeRounds } from './merge-rounds.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import type { ConnectorContext, ConnectorResult, NodeContext } from './types.ts';
 
 /** A branch of an `If`: the port it leads to, with conditions that all (or any) hold. */

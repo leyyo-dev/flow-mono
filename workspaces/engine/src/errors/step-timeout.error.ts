@@ -1,5 +1,5 @@
 import { BaseError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /**
  * A step did not answer within its connector's `defaults.timeoutMs`, or the engine's `stepTimeoutMs`

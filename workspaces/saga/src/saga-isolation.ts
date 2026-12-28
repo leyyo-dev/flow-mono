@@ -1,6 +1,6 @@
 import { DeveloperError } from '@leyyo/core';
 import { entityContext, RecordNotFoundError } from '@leyyo/entity';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** What a run keeps of the call that started it. */
 interface Isolated {

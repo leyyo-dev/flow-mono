@@ -16,6 +16,7 @@ import {
   type RunStatus,
   type RunStore,
 } from '@leyyo/flow-engine';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The namespace of the collections: the tables are `{prefix}flow_runs`, ... */
 export const FLOW_RECORDS_NAMESPACE = 'flow';
@@ -98,7 +99,7 @@ const NEVER_MS = Number.MAX_SAFE_INTEGER;
 /** How often a process looks for waiting runs without a due time (`_addDueTimes`). */
 const DUE_TIMES_EVERY_MS = 10 * 60_000;
 
-const log = logger.named('leyyo.flow.records.RecordsRunStore');
+const log = logger.named(FQN.of('RecordsRunStore'));
 
 /** A signal as one text, `[name, key]` in JSON: what a signal record and its index keep. */
 const signalOf = (signal: { readonly name: string; readonly key: string }): string =>

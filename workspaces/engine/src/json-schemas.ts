@@ -1,7 +1,8 @@
 import { InvalidValueError, logger, ValidationError } from '@leyyo/core';
 import type { JsonSchemaObject } from '@leyyo/flow-types';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.engine.JsonSchemas');
+const log = logger.named(FQN.of('JsonSchemas'));
 
 /** A compiled schema of Ajv: true when the value fits, its errors otherwise. */
 type Check = ((value: unknown) => boolean) & {

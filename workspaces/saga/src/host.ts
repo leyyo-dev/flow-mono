@@ -3,8 +3,9 @@ import { FlowHost } from '@leyyo/flow';
 import { sagaDrives } from './saga-drives.ts';
 import { sagaReplies } from './saga-reply.ts';
 import { sagas } from './sagas.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.saga.SagaHost');
+const log = logger.named(FQN.of('SagaHost'));
 /** The most the drain keeps back of the hook's budget, so the hook ends before its budget does. */
 const DRAIN_MARGIN_MS = 1_000;
 

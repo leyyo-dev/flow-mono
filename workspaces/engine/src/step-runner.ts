@@ -7,6 +7,7 @@ import { flowConnectors } from './flow-connectors.ts';
 import { references } from './references.ts';
 import type { FlowRun, QueueEntry, RunError } from './run-types.ts';
 import type { EnteringEdge, NodeContext, StepResult } from './types.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The longest timer of Node; a longer limit is none for one try. */
 const MAX_TIMER_MS = 2_147_483_647;
@@ -14,7 +15,7 @@ const MAX_TIMER_MS = 2_147_483_647;
 const MIN_SETTLE_MS = 1_000;
 const MAX_SETTLE_MS = 60_000;
 
-const log = logger.named('leyyo.flow.engine.StepRunner');
+const log = logger.named(FQN.of('StepRunner'));
 
 /** What one step gave: its result, or the error it failed with. */
 export type StepOutcome = StepResult | { readonly error: RunError; readonly isDeveloper: boolean };

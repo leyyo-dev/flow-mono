@@ -1,5 +1,5 @@
 import { Field, Settings } from '@leyyo/core';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * How runs of sagas are driven and taken over; changeable while it runs:

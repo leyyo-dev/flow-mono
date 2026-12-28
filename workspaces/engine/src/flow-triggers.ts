@@ -6,8 +6,9 @@ import { connectorSecrets } from './connector-secrets.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { runIsolation } from './run-isolation.ts';
 import type { FlowRun, StartOptions } from './run-types.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.engine.FlowTriggers');
+const log = logger.named(FQN.of('FlowTriggers'));
 
 /** A trigger that listens: its flow, its node, and how to stop it. */
 interface Listening {

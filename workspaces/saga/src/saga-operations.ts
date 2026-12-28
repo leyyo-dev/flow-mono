@@ -6,8 +6,9 @@ import { runStore } from './run-store.ts';
 import { runWrites } from './run-writes.ts';
 import { sagaIsolation } from './saga-isolation.ts';
 import type { SagaRunRecord } from './saga-run.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.saga.SagaOperations');
+const log = logger.named(FQN.of('SagaOperations'));
 
 /**
  * What a person does with a `failed` run: try its compensation again from where it stopped, or

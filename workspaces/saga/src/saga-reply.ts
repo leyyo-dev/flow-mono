@@ -8,7 +8,7 @@ import {
   repositories,
   UniqueConflictError,
 } from '@leyyo/entity';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import { runStore } from './run-store.ts';
 import { sagaIsolation } from './saga-isolation.ts';
 import type { SagaRunRecord } from './saga-run.ts';
@@ -20,7 +20,7 @@ import type { SagaReply, SagaStep } from './saga.ts';
  */
 export const REPLY_EVENT = 'leyyo.cqrs.reply';
 
-const log = logger.named('leyyo.flow.saga.SagaReplies');
+const log = logger.named(FQN.of('SagaReplies'));
 
 /** A reply or an event that came before its run waited for it, kept until the run does. */
 @Entity(FQN, { softDelete: false })

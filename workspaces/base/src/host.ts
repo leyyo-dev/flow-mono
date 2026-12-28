@@ -10,8 +10,9 @@ import {
 import { FlowRecoveryStoppedError } from './errors/flow-recovery-stopped.error.ts';
 import { FlowSettings } from './flow.settings.ts';
 import { flowRecoveries } from './flow-recoveries.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.FlowHost');
+const log = logger.named(FQN.of('FlowHost'));
 
 /** The recovery loop: a round at start, then one every `FlowSettings.intervalMs`. */
 class RecoveryLoop {

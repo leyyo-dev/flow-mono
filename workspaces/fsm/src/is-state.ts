@@ -1,5 +1,5 @@
 import { defineValidator } from '@leyyo/core';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import { machineDocs } from './machine-docs.ts';
 import type { IsStateOptions } from './types.ts';
 

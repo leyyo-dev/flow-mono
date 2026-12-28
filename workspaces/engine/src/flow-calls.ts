@@ -6,7 +6,7 @@ import { RunCancelledError } from './errors/run-cancelled.error.ts';
 import { RunChangedError } from './errors/run-changed.error.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { flowMetrics } from './flow-metrics.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import { runInbox } from './run-inbox.ts';
 import { runWrites } from './run-writes.ts';
 import { waitEnds } from './wait-ends.ts';
@@ -14,7 +14,7 @@ import { engineHost } from './engine-host.ts';
 import type { FlowRun, InboxEntry, PendingCall, RunError, WaitEntry } from './run-types.ts';
 import type { ConnectorContext, ConnectorResult, StepCall } from './types.ts';
 
-const log = logger.named('leyyo.flow.engine.FlowCalls');
+const log = logger.named(FQN.of('FlowCalls'));
 
 /** The signal a waiting `FlowCall` waits for; its key is the callee's run id. */
 const SIGNAL = 'leyyo.flow.call';

@@ -1,7 +1,8 @@
 import { logger } from '@leyyo/core';
 import { timerDelayer, type FlowDelayer } from '@leyyo/flow';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.saga.SagaDelayer');
+const log = logger.named(FQN.of('SagaDelayer'));
 
 /**
  * The delayer of the sagas' waits and deadlines: timers of this process until the application

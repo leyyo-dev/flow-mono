@@ -1,7 +1,7 @@
 import { DeveloperError } from '@leyyo/core';
 import { conditions } from './conditions.ts';
 import { flowConnectors } from './flow-connectors.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import { flowTableStores } from './flow-stores.ts';
 import type { ConnectorContext, ConnectorResult } from './types.ts';
 

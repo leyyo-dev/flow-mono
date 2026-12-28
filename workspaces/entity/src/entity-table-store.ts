@@ -1,7 +1,7 @@
 import { DeveloperError, Field } from '@leyyo/core';
 import { Entity, Repo, repositories, UniqueConflictError } from '@leyyo/entity';
 import type { TableStore } from '@leyyo/flow-engine';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** Where the named tables of the flows are kept on entities. */
 export interface EntityTableStorage {

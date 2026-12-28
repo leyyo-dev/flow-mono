@@ -5,8 +5,9 @@ import { RunChangedError } from './errors/run-changed.error.ts';
 import { StepOutputError } from './errors/step-output.error.ts';
 import { runInbox } from './run-inbox.ts';
 import type { FlowRun, RunStore } from './run-types.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.engine.StepSaves');
+const log = logger.named(FQN.of('StepSaves'));
 /** How a write after a step is tried again: a step done is never run again for a moment's outage. */
 const RETRY = { times: 3, delayMs: 100, maxDelayMs: 1000 };
 

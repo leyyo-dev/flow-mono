@@ -1,7 +1,7 @@
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { blueprintGraph } from './blueprint-graph.ts';
 import { MergeIncompleteError } from './errors/merge-incomplete.error.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import { runProblems } from './run-problems.ts';
 import type { FlowRun, RunError } from './run-types.ts';
 import type { ConnectorResult, EnteringEdge, NodeContext } from './types.ts';

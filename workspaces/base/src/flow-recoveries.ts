@@ -1,7 +1,8 @@
 import { DeveloperError, logger } from '@leyyo/core';
 import type { FlowRecoveries, Recovery } from './types.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.FlowRecoveries');
+const log = logger.named(FQN.of('FlowRecoveries'));
 
 class FlowRecoveriesImpl implements FlowRecoveries {
   private readonly _recoveries = new Map<string, Recovery>();

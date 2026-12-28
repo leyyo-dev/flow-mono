@@ -1,8 +1,9 @@
 import { logger } from '@leyyo/core';
 import type { TaskLogKind } from './task-log-kind.ts';
 import type { FlowTask, TaskLogEntry } from './task-types.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.engine.TaskLog');
+const log = logger.named(FQN.of('TaskLog'));
 
 /** What the application does with an entry of a task's log: writes it to its history. */
 type LogCallback = (task: FlowTask, entry: TaskLogEntry) => void | Promise<void>;

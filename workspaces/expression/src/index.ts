@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export { ExpressionFailedError } from './errors/expression-failed.error.ts';
 export { ExpressionLimitError } from './errors/expression-limit.error.ts';

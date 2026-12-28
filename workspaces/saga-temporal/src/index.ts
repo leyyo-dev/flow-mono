@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export { ReplyNotTakenError } from './errors/reply-not-taken.error.ts';
 export { WorkflowClosedError } from './errors/workflow-closed.error.ts';

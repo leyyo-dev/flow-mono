@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export { EventNotAllowedError } from './errors/event-not-allowed.error.ts';
 export { TransitionNotAllowedError } from './errors/transition-not-allowed.error.ts';

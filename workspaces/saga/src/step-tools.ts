@@ -6,8 +6,9 @@ import type { SagaPlan } from './driver.ts';
 import { SagaSettings } from './saga.settings.ts';
 import type { SagaRunRecord } from './saga-run.ts';
 import type { SagaStep } from './saga.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.saga.SagaDriver');
+const log = logger.named(FQN.of('SagaDriver'));
 
 /** What a call of a step needs besides the run: its classifier, its retry, its result. */
 class StepTools {

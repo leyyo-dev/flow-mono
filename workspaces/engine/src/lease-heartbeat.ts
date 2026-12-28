@@ -2,8 +2,9 @@ import { logger, timeLimits } from '@leyyo/core';
 import { RunChangedError } from './errors/run-changed.error.ts';
 import { runInbox } from './run-inbox.ts';
 import type { FlowRun, RunStore } from './run-types.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.engine.LeaseHeartbeat');
+const log = logger.named(FQN.of('LeaseHeartbeat'));
 
 /** What a heartbeat needs: the store, the lease it writes and how often. */
 interface HeartbeatParts {

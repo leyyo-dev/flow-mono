@@ -3,8 +3,9 @@ import { logger } from '@leyyo/core';
 import { runIsolation } from './run-isolation.ts';
 import type { FlowRun, InboxEntry, RunStore } from './run-types.ts';
 import { waitEnds } from './wait-ends.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.engine.EarlySignals');
+const log = logger.named(FQN.of('EarlySignals'));
 
 /** A signal as a call names it. */
 interface SignalName {

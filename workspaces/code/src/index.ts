@@ -1,4 +1,4 @@
-import './guard.ts';
+import './leyyo/guard.ts';
 
 export { CodeFailedError } from './errors/code-failed.error.ts';
 export { CodeLimitError } from './errors/code-limit.error.ts';

@@ -45,8 +45,9 @@ import './table-nodes.ts';
 import { runIsolation } from './run-isolation.ts';
 import { runStoreOpening } from './run-store-opening.ts';
 import { stepRunner, type StepOutcome } from './step-runner.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.engine.FlowEngine');
+const log = logger.named(FQN.of('FlowEngine'));
 /** How often a queue's job tries again to take a run whose inbox grew meanwhile. */
 const DRIVE_TRIES = 5;
 

@@ -1,7 +1,7 @@
 import { DeveloperError } from '@leyyo/core';
 import { flowConnectors, type ConnectorContext } from '@leyyo/flow-engine';
 import { codeWorkers } from './code-workers.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import type { CodeLimits, FlowCode } from './types.ts';
 
 const TIMEOUT_MS = 100;

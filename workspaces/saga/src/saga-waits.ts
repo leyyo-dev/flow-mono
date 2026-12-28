@@ -7,8 +7,9 @@ import type { SagaRunRecord } from './saga-run.ts';
 import type { SagaReply, SagaStep } from './saga.ts';
 import { sagaIsolation } from './saga-isolation.ts';
 import { REPLY_EVENT, sagaReplies } from './saga-reply.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.saga.SagaWaits');
+const log = logger.named(FQN.of('SagaWaits'));
 const PAGE = 100;
 
 /**

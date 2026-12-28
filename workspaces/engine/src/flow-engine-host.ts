@@ -18,8 +18,9 @@ import {
 } from './flow-stores.ts';
 import { runStoreOpening } from './run-store-opening.ts';
 import type { RunStore } from './run-types.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.engine.FlowEngineHost');
+const log = logger.named(FQN.of('FlowEngineHost'));
 /** The watch of the run store `main` (`createAttachWatch` of `@leyyo/core`). */
 const watch = runStoreOpening.watch;
 /** The most the drain keeps back of the hook's budget, so the hook ends before its budget does. */

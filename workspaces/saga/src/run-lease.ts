@@ -1,8 +1,9 @@
 import { logger } from '@leyyo/core';
 import { runWrites } from './run-writes.ts';
 import type { SagaRunRecord } from './saga-run.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.saga.RunLease');
+const log = logger.named(FQN.of('RunLease'));
 
 /**
  * Keeps the lease of a run while a command of it runs: renewed every third of `leaseMs`. Only a

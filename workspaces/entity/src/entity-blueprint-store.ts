@@ -11,7 +11,7 @@ import {
 } from '@leyyo/entity';
 import { flowBlueprintStores, type BlueprintStore } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * Where the engine's blueprints are kept on entities. The runs are system records of

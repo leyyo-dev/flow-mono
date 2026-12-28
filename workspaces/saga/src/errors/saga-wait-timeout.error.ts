@@ -1,5 +1,5 @@
 import { BaseError, ErrorDef } from '@leyyo/core';
-import { FQN } from '../namespace.ts';
+import { FQN } from '../leyyo/namespace.ts';
 
 /** A waiting step's event did not come within its `timeoutMs`; the completed steps are undone. */
 @ErrorDef(FQN, {

@@ -1,10 +1,11 @@
 import { backgroundWork, logger } from '@leyyo/core';
 import type { FlowDelayer } from './types.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The longest timer of Node.js. */
 const MAX_TIMER_MS = 2_147_483_647;
 
-const log = logger.named('leyyo.flow.TimerDelayer');
+const log = logger.named(FQN.of('TimerDelayer'));
 
 /**
  * Wakes with the timers of `backgroundWork` (unref'd on Node.js, due at the next tick on an

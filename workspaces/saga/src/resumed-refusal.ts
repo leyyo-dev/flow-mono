@@ -1,8 +1,9 @@
 import { ForbiddenError, logger, UnauthorizedError } from '@leyyo/core';
 import { errorOf } from './run-errors.ts';
 import type { SagaRunError, SagaRunRecord } from './saga-run.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.saga.SagaDriver');
+const log = logger.named(FQN.of('SagaDriver'));
 
 /**
  * A step of a resumed run refused as not authenticated or not authorized (finding 11b-50 of the

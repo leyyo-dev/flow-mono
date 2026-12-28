@@ -18,6 +18,7 @@ import { SagaSettings } from './saga.settings.ts';
 import type { SagaStatus } from './saga-status.ts';
 import type { SagaStep } from './saga.ts';
 import { REPLY_EVENT, sagaReplies } from './saga-reply.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /**
  * A saga as the driver runs it.
@@ -34,7 +35,7 @@ export interface SagaPlan<D> {
   readonly timeoutMs?: number;
 }
 
-const log = logger.named('leyyo.flow.saga.SagaDriver');
+const log = logger.named(FQN.of('SagaDriver'));
 
 /**
  * Drives runs: one step after the other, each sent as a command and tried again after a runtime

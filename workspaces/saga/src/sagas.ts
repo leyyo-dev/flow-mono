@@ -15,6 +15,7 @@ import { SagaWaits } from './saga-waits.ts';
 import { SagaSettings } from './saga.settings.ts';
 import type { Saga, SagaReply, SagaSpec, SagaStartOptions, SagaStep, SagaTopics } from './saga.ts';
 import { REPLY_EVENT, sagaReplies } from './saga-reply.ts';
+import { FQN } from './leyyo/namespace.ts';
 
 /** The sagas of the process: `sagas.define({ fqn, steps })`. */
 export interface Sagas {
@@ -103,8 +104,8 @@ export interface Sagas {
   $testReset(): void;
 }
 
-const sagaLog = logger.named('leyyo.flow.saga.Saga');
-const sagasLog = logger.named('leyyo.flow.saga.Sagas');
+const sagaLog = logger.named(FQN.of('Saga'));
+const sagasLog = logger.named(FQN.of('Sagas'));
 
 /** A defined saga. */
 class SagaImpl<D extends object> implements Saga<D> {

@@ -1,6 +1,6 @@
 import { Field } from '@leyyo/core';
 import { Entity, Filterable, Sortable, type EntityDocument } from '@leyyo/entity';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import './literals.ts';
 import type { SagaStatus } from './saga-status.ts';
 

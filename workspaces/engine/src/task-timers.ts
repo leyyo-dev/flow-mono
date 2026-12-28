@@ -5,8 +5,9 @@ import { taskBook } from './task-book.ts';
 import { clockCalendar, type TaskCalendar } from './task-calendar.ts';
 import { taskLog } from './task-log.ts';
 import type { FlowTask, TaskAssignees } from './task-types.ts';
+import { FQN } from './leyyo/namespace.ts';
 
-const log = logger.named('leyyo.flow.engine.TaskTimers');
+const log = logger.named(FQN.of('TaskTimers'));
 const PREFIX = 'task:';
 const TRIES = 5;
 

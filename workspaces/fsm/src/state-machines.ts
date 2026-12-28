@@ -4,7 +4,7 @@ import { EventNotAllowedError } from './errors/event-not-allowed.error.ts';
 import { TransitionNotAllowedError } from './errors/transition-not-allowed.error.ts';
 import { TransitionRefusedError } from './errors/transition-refused.error.ts';
 import { isoDuration } from './iso-duration.ts';
-import { FQN } from './namespace.ts';
+import { FQN } from './leyyo/namespace.ts';
 import type { Definition, LooseEvents, LooseFn, LooseTimeout } from './internal.types.ts';
 import { machineDocs } from './machine-docs.ts';
 import { machineJson } from './machine-json.ts';
