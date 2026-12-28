@@ -394,7 +394,7 @@ await flowEngine.cancel(runId); // the run and the runs it waits for
   first run are at most `maxCalledRuns` (10000), also when each calls several: the next call fails
   with `FlowCallLimitError` (flow-t360), also while the first run renews its lease (flow-t408).
 - `flowEngine.cancel(runId)` ends a running or waiting run as `cancelled`, then the runs it waits
-  for; a caller waiting for a cancelled run goes on by `error` with `RunCancelledError`. A failed
+  for; a caller waiting for a cancelled run goes on by `error` with `FlowRunCancelledError`. A failed
   run cancels the runs it waits for too. The cancel goes down the whole chain: each callee it
   cancels cancels the runs it waits for in turn and closes its open human tasks as `cancelled`, so
   no one is left answering a task of a flow whose caller was stopped. A callee started with

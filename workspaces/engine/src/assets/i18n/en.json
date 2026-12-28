@@ -42,7 +42,7 @@
     "FlowCallDepthError": "The run {{id}} calls flows deeper than {{maxCallDepth}}",
     "FlowCallLimitError": "The runs called below the run {{id}} reached {{maxCalledRuns}}",
     "MergeIncompleteError": "The merge {{node}} of the run {{id}} still waits for {{missing}}; no step is left that leads there",
-    "RunCancelledError": "The run {{id}} was cancelled",
+    "FlowRunCancelledError": "The run {{id}} was cancelled",
     "RunChangedError": "The run {{id}} changed since revision {{revision}}",
     "RunStepLimitError": "The run {{id}} took more than {{maxSteps}} steps",
     "RunTakeOverLimitError": "The run {{id}} was taken over more than {{maxTakeOvers}} times",

@@ -1,5 +1,5 @@
 import { BaseError, getFqn, logger } from '@leyyo/core';
-import { commands } from '@leyyo/cqrs';
+import { cqrsCommands } from '@leyyo/cqrs';
 import {
   sagaIsolation,
   sagaMetrics,
@@ -120,7 +120,7 @@ export class SagaActivitiesImpl implements SagaActivities {
     const data = call.data as object;
     const command =
       kind === 'run' ? step.run?.(data, ctx) : step.compensate?.(data, call.results, ctx);
-    return command === undefined ? null : commands.send(command);
+    return command === undefined ? null : cqrsCommands.send(command);
   }
 
   /** The result as the run keeps it; one that is no JSON ends the step without another try. */

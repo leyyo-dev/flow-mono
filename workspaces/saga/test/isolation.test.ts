@@ -2,7 +2,13 @@ import { afterEach, beforeAll, describe, test, vi } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { DeveloperError, Field, ForbiddenError } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { Command, CommandDto, CommandHandler, commands, type CommandExecutor } from '@leyyo/cqrs';
+import {
+  CqrsCommand,
+  CommandDto,
+  CqrsCommandHandler,
+  cqrsCommands,
+  type CommandExecutor,
+} from '@leyyo/cqrs';
 import { Entity, entityContext, RecordNotFoundError, Repo } from '@leyyo/entity';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import { sagas, type Saga } from '@leyyo/flow-saga';
@@ -21,7 +27,7 @@ class ParcelRepo extends Repo<Parcel> {
   }
 }
 
-@Command()
+@CqrsCommand()
 class BookParcel extends CommandDto {
   @Field('string')
   orderId!: string;
@@ -33,7 +39,7 @@ const bookedAs: (string | undefined)[] = [];
 let tenant: string | undefined;
 let parcels: ParcelRepo;
 
-@CommandHandler(BookParcel)
+@CqrsCommandHandler(BookParcel)
 class BookParcelHandler implements CommandExecutor<BookParcel> {
   async execute(c: BookParcel): Promise<void> {
     bookedAs.push(entityContext.isolation('tenant'));
@@ -41,13 +47,13 @@ class BookParcelHandler implements CommandExecutor<BookParcel> {
   }
 }
 
-@Command()
+@CqrsCommand()
 class NoteTenant extends CommandDto {
   @Field('string')
   orderId!: string;
 }
 
-@CommandHandler(NoteTenant)
+@CqrsCommandHandler(NoteTenant)
 class NoteTenantHandler implements CommandExecutor<NoteTenant> {
   execute(): void {
     bookedAs.push(entityContext.isolation('tenant'));
@@ -57,13 +63,13 @@ class NoteTenantHandler implements CommandExecutor<NoteTenant> {
 /** A charge without a signed-in user: the payment service refuses it. */
 class ChargeNotAllowedError extends ForbiddenError {}
 
-@Command()
+@CqrsCommand()
 class Charge extends CommandDto {
   @Field('string')
   orderId!: string;
 }
 
-@CommandHandler(Charge)
+@CqrsCommandHandler(Charge)
 class ChargeHandler implements CommandExecutor<Charge> {
   async execute(c: Charge): Promise<void> {
     await onCharge?.();
@@ -74,13 +80,13 @@ class ChargeHandler implements CommandExecutor<Charge> {
   }
 }
 
-@Command()
+@CqrsCommand()
 class Release extends CommandDto {
   @Field('string')
   orderId!: string;
 }
 
-@CommandHandler(Release)
+@CqrsCommandHandler(Release)
 class ReleaseHandler implements CommandExecutor<Release> {
   execute(c: Release): void {
     calls.push(`release ${c.orderId}`);
@@ -157,7 +163,7 @@ beforeAll(async () => {
 });
 
 afterEach(() => {
-  commands.$testReset();
+  cqrsCommands.$testReset();
   sagas.$testReset();
   bookedAs.length = 0;
   calls.length = 0;

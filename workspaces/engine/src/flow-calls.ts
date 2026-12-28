@@ -2,7 +2,7 @@ import { DeveloperError, getFqn, logger } from '@leyyo/core';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { FlowCallDepthError } from './errors/flow-call-depth.error.ts';
 import { FlowCallLimitError } from './errors/flow-call-limit.error.ts';
-import { RunCancelledError } from './errors/run-cancelled.error.ts';
+import { FlowRunCancelledError } from './errors/flow-run-cancelled.error.ts';
 import { RunChangedError } from './errors/run-changed.error.ts';
 import { flowConnectors } from './flow-connectors.ts';
 import { flowMetrics } from './flow-metrics.ts';
@@ -207,8 +207,8 @@ class FlowCalls {
       run.status === 'failed' && run.error !== undefined
         ? { ...run.error, node }
         : {
-            name: this._nameOf(RunCancelledError),
-            message: new RunCancelledError({ id: run.id }).message,
+            name: this._nameOf(FlowRunCancelledError),
+            message: new FlowRunCancelledError({ id: run.id }).message,
             node,
           };
     return { signal, error };

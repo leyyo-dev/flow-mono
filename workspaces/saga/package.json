@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-saga",
-  "version": "2.0.43",
+  "version": "2.0.44",
   "description": "Sagas of the Leyyo platform: a business process over several services, step by step through commands of @leyyo/cqrs, with compensating steps in reverse order on a failure, its state in an entity record and its end events in the outbox",
   "keywords": [
     "leyyo",
@@ -42,7 +42,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -58,16 +58,16 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.317",
-    "@leyyo/cqrs": "^2.0.2",
-    "@leyyo/entity": "^2.0.127",
+    "@leyyo/core": "^2.0.321",
+    "@leyyo/cqrs": "^2.0.22",
+    "@leyyo/entity": "^2.0.161",
     "@leyyo/flow": "^0.1.0",
     "@leyyo/util-retry": "^2.0.3"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.317",
-    "@leyyo/cqrs": "^2.0.2",
-    "@leyyo/entity": "^2.0.127",
+    "@leyyo/core": "^2.0.321",
+    "@leyyo/cqrs": "^2.0.22",
+    "@leyyo/entity": "^2.0.161",
     "@leyyo/flow": "^0.1.0",
     "@leyyo/record": "^0.1.1",
     "@leyyo/util-retry": "^2.0.3"

@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-types",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Types of the flows of the Leyyo platform for Node.js and front ends alike: blueprints (nodes, ports, edges) and connector descriptors as plain JSON",
   "keywords": [
     "leyyo",
@@ -40,7 +40,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.existsSync('src/assets')&&fs.cpSync('src/assets','dist/assets',{recursive:true})\" && leyyo-build manifest",
+    "build": "leyyo build",
     "test": "vitest run",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

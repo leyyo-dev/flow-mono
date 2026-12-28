@@ -1,5 +1,5 @@
 import { asl, callSignal, logger, timeLimits, type BaseError } from '@leyyo/core';
-import { commands } from '@leyyo/cqrs';
+import { cqrsCommands } from '@leyyo/cqrs';
 import { retryTool } from '@leyyo/util-retry';
 import type { SagaPlan } from './driver.ts';
 import { SagaStepTimeoutError } from './errors/saga-step-timeout.error.ts';
@@ -156,7 +156,7 @@ class StepCalls {
     // The kind of the call stays: it is part of who changed a record (`createdBy`).
     const running = asl.fork(asl.kind ?? 'saga', () => {
       callSignal.set(AbortSignal.any(signals));
-      return commands.send(command);
+      return cqrsCommands.send(command);
     });
     if (
       limit === undefined ||

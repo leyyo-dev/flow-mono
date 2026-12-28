@@ -13,7 +13,7 @@ export { FlowTasksMemoryConfig } from './config/flow-tasks-memory.config.ts';
 export { FlowCallDepthError } from './errors/flow-call-depth.error.ts';
 export { FlowCallLimitError } from './errors/flow-call-limit.error.ts';
 export { MergeIncompleteError } from './errors/merge-incomplete.error.ts';
-export { RunCancelledError } from './errors/run-cancelled.error.ts';
+export { FlowRunCancelledError } from './errors/flow-run-cancelled.error.ts';
 export { TaskAnsweredError } from './errors/task-answered.error.ts';
 export { TaskChangedError } from './errors/task-changed.error.ts';
 export { TaskClosedError } from './errors/task-closed.error.ts';

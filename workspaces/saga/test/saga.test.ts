@@ -12,7 +12,13 @@ import {
   ValidationError,
 } from '@leyyo/core';
 import { testMatch, testTool } from '@leyyo/core/testing';
-import { Command, CommandDto, CommandHandler, commands, type CommandExecutor } from '@leyyo/cqrs';
+import {
+  CqrsCommand,
+  CommandDto,
+  CqrsCommandHandler,
+  cqrsCommands,
+  type CommandExecutor,
+} from '@leyyo/cqrs';
 import { entityContext, repositories, type OutboxEvent, type Repo } from '@leyyo/entity';
 import { recordStores } from '@leyyo/record';
 import { MemoryRecordStore } from '@leyyo/record/testing';
@@ -32,24 +38,24 @@ import {
 } from '@leyyo/flow-saga';
 
 // The commands of the services a placed order goes through.
-@Command()
+@CqrsCommand()
 class ReserveStock extends CommandDto<string> {
   @Field('string')
   orderId!: string;
   @Field('string')
   key!: string;
 }
-@Command()
+@CqrsCommand()
 class ReleaseStock extends CommandDto {
   @Field('string')
   reservationId!: string;
 }
-@Command()
+@CqrsCommand()
 class NotifyCustomer extends CommandDto {
   @Field('string')
   orderId!: string;
 }
-@Command()
+@CqrsCommand()
 class Charge extends CommandDto<string> {
   @Field('string')
   orderId!: string;
@@ -62,12 +68,12 @@ class Charge extends CommandDto<string> {
   @Field('number')
   attempt!: number;
 }
-@Command()
+@CqrsCommand()
 class Refund extends CommandDto {
   @Field('string')
   paymentId!: string;
 }
-@Command()
+@CqrsCommand()
 class Ship extends CommandDto<string> {
   @Field('string')
   orderId!: string;
@@ -85,7 +91,7 @@ const script = {
   flakyLeft: 0,
 };
 
-@CommandHandler(ReserveStock)
+@CqrsCommandHandler(ReserveStock)
 class ReserveStockHandler implements CommandExecutor<ReserveStock> {
   async execute(c: ReserveStock): Promise<string> {
     script.calls.push(`reserve ${c.orderId}`);
@@ -93,19 +99,19 @@ class ReserveStockHandler implements CommandExecutor<ReserveStock> {
     return `res-${c.orderId}`;
   }
 }
-@CommandHandler(ReleaseStock)
+@CqrsCommandHandler(ReleaseStock)
 class ReleaseStockHandler implements CommandExecutor<ReleaseStock> {
   execute(c: ReleaseStock): void {
     script.calls.push(`release ${c.reservationId}`);
   }
 }
-@CommandHandler(NotifyCustomer)
+@CqrsCommandHandler(NotifyCustomer)
 class NotifyCustomerHandler implements CommandExecutor<NotifyCustomer> {
   execute(c: NotifyCustomer): void {
     script.calls.push(`notify ${c.orderId}`);
   }
 }
-@CommandHandler(Charge)
+@CqrsCommandHandler(Charge)
 class ChargeHandler implements CommandExecutor<Charge> {
   async execute(c: Charge): Promise<string> {
     script.calls.push(`charge ${c.orderId}`);
@@ -135,7 +141,7 @@ class ChargeHandler implements CommandExecutor<Charge> {
     return `pay-${c.orderId}`;
   }
 }
-@CommandHandler(Refund)
+@CqrsCommandHandler(Refund)
 class RefundHandler implements CommandExecutor<Refund> {
   execute(c: Refund): void {
     script.calls.push(`refund ${c.paymentId}`);
@@ -144,7 +150,7 @@ class RefundHandler implements CommandExecutor<Refund> {
     }
   }
 }
-@CommandHandler(Ship)
+@CqrsCommandHandler(Ship)
 class ShipHandler implements CommandExecutor<Ship> {
   execute(c: Ship): string {
     script.calls.push(`ship ${c.orderId}`);
@@ -265,7 +271,7 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
-  commands.$testReset();
+  cqrsCommands.$testReset();
   sagas.$testReset();
   repositories.$testReset();
   settings.$testReset();

@@ -905,7 +905,7 @@ later step fails the completed ones are undone in reverse order. This is leyyo/c
 ### 5.3 Decisions (the user, 2026-11-18)
 
 - **Orchestration, not choreography.** A saga definition lists its steps in order; the driver
-  runs them. Each step sends a command through `commands.send` of `@leyyo/cqrs`, so a step is
+  runs them. Each step sends a command through `cqrsCommands.send` of `@leyyo/cqrs`, so a step is
   handled in the process or routed to the service that owns it, with the validation, the log line,
   the metrics and the span of the bus. A step may have a compensating command. The order of the
   steps and how far a run got are kept in one place, its run record, so a failure knows exactly

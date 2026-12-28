@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { callSignal, defineNamespace, Field } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
-import { Command, CommandDto, CommandHandler, type CommandExecutor } from '@leyyo/cqrs';
+import { CqrsCommand, CommandDto, CqrsCommandHandler, type CommandExecutor } from '@leyyo/cqrs';
 import { sagas } from '@leyyo/flow-saga';
 import { temporalSagas } from '@leyyo/flow-saga-temporal';
 import { Client, Connection } from '@temporalio/client';
@@ -17,18 +17,18 @@ const namespace = process.env['FLOW_TEMPORAL_NAMESPACE'] ?? 'default';
 const FQN = defineNamespace('velo.bank');
 const bank = { takesMs: 0, running: 0, most: 0, shouldStop: false, events: [] as string[] };
 
-@Command()
+@CqrsCommand()
 class Take extends CommandDto<string> {
   @Field('string')
   orderId!: string;
 }
-@Command()
+@CqrsCommand()
 class GiveBack extends CommandDto {
   @Field('string')
   orderId!: string;
 }
 
-@CommandHandler(Take)
+@CqrsCommandHandler(Take)
 class TakeHandler implements CommandExecutor<Take> {
   async execute(): Promise<string> {
     bank.running++;
@@ -53,7 +53,7 @@ class TakeHandler implements CommandExecutor<Take> {
     }
   }
 }
-@CommandHandler(GiveBack)
+@CqrsCommandHandler(GiveBack)
 class GiveBackHandler implements CommandExecutor<GiveBack> {
   execute(): void {
     bank.events.push('give back');

@@ -8,7 +8,7 @@ import {
   flowEngine,
   flowExports,
   flowRunStores,
-  RunCancelledError,
+  FlowRunCancelledError,
   type RunStore,
   type FlowRun,
 } from '@leyyo/flow-engine';
@@ -265,7 +265,7 @@ describe('flows that call flows', () => {
     await flowEngine.cancel(calleeId(second.id));
     assert.deepEqual(
       [(await flowEngine.find(second.id))?.status, visited.at(-1)],
-      ['completed', `failed with ${getFqn(RunCancelledError) ?? ''}`],
+      ['completed', `failed with ${getFqn(FlowRunCancelledError) ?? ''}`],
     );
   });
 

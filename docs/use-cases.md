@@ -577,7 +577,7 @@ retries are the team's code. Teams write a state table and a poller by hand, or 
 workflow engine as infrastructure.
 
 **What Leyyo offers.** `sagas.define` lists the steps; each sends a command through
-`commands.send` of `@leyyo/cqrs` (in the process or routed to the owning service) and may have a
+`cqrsCommands.send` of `@leyyo/cqrs` (in the process or routed to the owning service) and may have a
 compensating command. The run is an entity record written after every step with its revision; its
 end goes to the outbox in the same transaction.
 

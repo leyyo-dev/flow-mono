@@ -39,7 +39,7 @@ export interface SagaStep<D> {
   /** The name of the step, kebab-case, unique in the saga; its result is kept under it. */
   readonly name: string;
   /**
-   * The command of the step, sent with `commands.send` of `@leyyo/cqrs` (so it may be routed to
+   * The command of the step, sent with `cqrsCommands.send` of `@leyyo/cqrs` (so it may be routed to
    * another service); what its handler returns is kept under the step's name. The command must
    * answer with its result: a local handler or a transport that answers (HTTP), never one that
    * answers only a receipt (a queue answers the id of a job).

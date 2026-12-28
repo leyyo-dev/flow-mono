@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { defineNamespace, Field, getFqn, ServiceUnavailableError } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
-import { Command, CommandDto, CommandHandler, type CommandExecutor } from '@leyyo/cqrs';
+import { CqrsCommand, CommandDto, CqrsCommandHandler, type CommandExecutor } from '@leyyo/cqrs';
 import { entityContext, RecordNotFoundError } from '@leyyo/entity';
 import { SagaResultError, sagas } from '@leyyo/flow-saga';
 import { temporalSagas } from '@leyyo/flow-saga-temporal';
@@ -24,24 +24,24 @@ const tenantNow = (): string => entityContext.isolationValues()?.['tenant'] ?? '
 const as = <T>(tenant: string, work: () => Promise<T>): Promise<T> =>
   entityContext.runIn({ tenant }, work);
 
-@Command()
+@CqrsCommand()
 class Lend extends CommandDto<unknown> {
   @Field('string')
   bikeId!: string;
 }
-@Command()
+@CqrsCommand()
 class TakeBack extends CommandDto {
   @Field('string')
   bikeId!: string;
 }
-@CommandHandler(Lend)
+@CqrsCommandHandler(Lend)
 class LendHandler implements CommandExecutor<Lend> {
   execute(c: Lend): Promise<unknown> {
     ranAs.push(`lend ${tenantNow()}`);
     return Promise.resolve(script.result ?? `lent ${c.bikeId}`);
   }
 }
-@CommandHandler(TakeBack)
+@CqrsCommandHandler(TakeBack)
 class TakeBackHandler implements CommandExecutor<TakeBack> {
   execute(): Promise<void> {
     ranAs.push(`undo ${tenantNow()}`);

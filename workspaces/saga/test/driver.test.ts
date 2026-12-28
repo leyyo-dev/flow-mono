@@ -2,7 +2,13 @@ import { afterEach, beforeAll, beforeEach, describe, test } from 'vitest';
 import { strict as assert } from 'node:assert';
 import { callSignal, Field, logger, ServiceUnavailableError, settings } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
-import { Command, CommandDto, CommandHandler, commands, type CommandExecutor } from '@leyyo/cqrs';
+import {
+  CqrsCommand,
+  CommandDto,
+  CqrsCommandHandler,
+  cqrsCommands,
+  type CommandExecutor,
+} from '@leyyo/cqrs';
 import { repositories } from '@leyyo/entity';
 import { MemoryRecordStore } from '@leyyo/record/testing';
 import {
@@ -16,7 +22,7 @@ import {
 
 // The bakery of Velo sends its bread through a slow oven and a slower courier: what the driver
 // does while a command runs, when the pod stops, and when the store or the process gives up.
-@Command()
+@CqrsCommand()
 class Work extends CommandDto<unknown> {
   @Field('string')
   what!: string;
@@ -27,7 +33,7 @@ const does: Record<string, () => unknown> = {};
 /** The commands that began (`bake`) and ended (`bake.`), in order. */
 const trace: string[] = [];
 
-@CommandHandler(Work)
+@CqrsCommandHandler(Work)
 class WorkHandler implements CommandExecutor<Work> {
   async execute(c: Work): Promise<unknown> {
     trace.push(c.what);
@@ -121,7 +127,7 @@ afterEach(async () => {
   for (const run of (await sagas.runs.list({}, { limit: 100 })).items) {
     await sagas.runs.remove(run.id);
   }
-  commands.$testReset();
+  cqrsCommands.$testReset();
   sagas.$testReset();
   repositories.$testReset();
   settings.$testReset();

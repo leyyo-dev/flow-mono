@@ -37,7 +37,7 @@ Stability: stable — follows semantic versioning from 1.0.
 # @leyyo/flow-saga
 
 A business process over several services, step by step: every step sends a command through
-`commands.send` of `@leyyo/cqrs` (handled here or routed to another service), and when a step
+`cqrsCommands.send` of `@leyyo/cqrs` (handled here or routed to another service), and when a step
 fails the completed steps are undone in reverse order by their compensating commands. The state of
 every run is a record of the entity `leyyo.flow.saga.SagaRun` (`@leyyo/entity`), written after every
 step with its revision; the end of a run goes to the outbox in the same transaction as its last
@@ -177,7 +177,7 @@ sagas.wake(id, at)) })` of `@leyyo/flow-entity`. The recovery of `FlowHost` also
 ```ts
 import { cqrsQueue, cqrsQueueReplies } from '@leyyo/cqrs-queue';
 
-commands.route(ChargeCard, cqrsQueue({ queue: 'payments.charge-card', reply: 'payments.replies' }));
+cqrsCommands.route(ChargeCard, cqrsQueue({ queue: 'payments.charge-card', reply: 'payments.replies' }));
 cqrsQueueReplies('payments.replies', (reply) => sagas.reply(reply));
 
 {

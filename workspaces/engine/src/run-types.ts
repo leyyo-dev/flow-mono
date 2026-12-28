@@ -374,7 +374,7 @@ export interface FlowEngine {
   checkPublishing(blueprint: BlueprintJson): Promise<void>;
   /**
    * Stops a run that has not ended (`cancelled`) and the runs it waits for; a caller waiting for it
-   * goes on by its `error` port with `RunCancelledError`. An ended run is answered as it is; a run
+   * goes on by its `error` port with `FlowRunCancelledError`. An ended run is answered as it is; a run
    * of another isolation than the call's is answered as missing and never stopped (`find`).
    */
   cancel(runId: string): Promise<FlowRun | undefined>;

@@ -11,7 +11,7 @@ import {
   type DeveloperError,
 } from '@leyyo/core';
 import { testTool } from '@leyyo/core/testing';
-import { Command, CommandDto, CommandHandler, type CommandExecutor } from '@leyyo/cqrs';
+import { CqrsCommand, CommandDto, CqrsCommandHandler, type CommandExecutor } from '@leyyo/cqrs';
 import { sagaMetrics, SagaRunNotFailedError, sagas } from '@leyyo/flow-saga';
 import {
   ReplyNotTakenError,
@@ -36,50 +36,50 @@ const script = {
   calls: [] as string[],
 };
 
-@Command()
+@CqrsCommand()
 class Reserve extends CommandDto<string> {
   @Field('string')
   orderId!: string;
   @Field('string')
   key!: string;
 }
-@Command()
+@CqrsCommand()
 class Release extends CommandDto {
   @Field('string')
   reservationId!: string;
 }
-@Command()
+@CqrsCommand()
 class Pay extends CommandDto<string> {
   @Field('string')
   orderId!: string;
   @Field('number')
   attempt!: number;
 }
-@Command()
+@CqrsCommand()
 class Refund extends CommandDto {
   @Field('string')
   paymentId!: string;
 }
-@Command()
+@CqrsCommand()
 class Dispatch extends CommandDto<string> {
   @Field('string')
   orderId!: string;
 }
 
-@CommandHandler(Reserve)
+@CqrsCommandHandler(Reserve)
 class ReserveHandler implements CommandExecutor<Reserve> {
   execute(c: Reserve): string {
     script.calls.push(`reserve ${c.orderId} ${c.key.endsWith('.reserve') ? 'keyed' : c.key}`);
     return `res-${c.orderId}`;
   }
 }
-@CommandHandler(Release)
+@CqrsCommandHandler(Release)
 class ReleaseHandler implements CommandExecutor<Release> {
   execute(c: Release): void {
     script.calls.push(`release ${c.reservationId}`);
   }
 }
-@CommandHandler(Pay)
+@CqrsCommandHandler(Pay)
 class PayHandler implements CommandExecutor<Pay> {
   async execute(c: Pay): Promise<string> {
     script.calls.push(`pay ${c.orderId} try ${String(c.attempt)}`);
@@ -95,7 +95,7 @@ class PayHandler implements CommandExecutor<Pay> {
     return `pay-${c.orderId}`;
   }
 }
-@CommandHandler(Refund)
+@CqrsCommandHandler(Refund)
 class RefundHandler implements CommandExecutor<Refund> {
   execute(c: Refund): void {
     script.calls.push(`refund ${c.paymentId}`);
@@ -104,7 +104,7 @@ class RefundHandler implements CommandExecutor<Refund> {
     }
   }
 }
-@CommandHandler(Dispatch)
+@CqrsCommandHandler(Dispatch)
 class DispatchHandler implements CommandExecutor<Dispatch> {
   execute(c: Dispatch): string {
     script.calls.push(`dispatch ${c.orderId}`);
