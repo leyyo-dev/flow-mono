@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.45 (2026-12-28)
+
+texts of BlueprintStatus
+
 ## 2.0.44 (2026-12-28)
 
 FlowRunCancelledError names a cancelled run (common-2286); leyyo build and leyyo extract in place of the build chain and leyyo gen (cli-1087)

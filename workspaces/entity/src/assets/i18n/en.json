@@ -1,4 +1,9 @@
 {
+  "leyyo.flow.entity.BlueprintStatus": {
+    "draft": "Draft",
+    "published": "Published",
+    "archived": "Archived"
+  },
   "leyyo.flow.entity.error": {
     "StateChangeDeniedError": "The {{field}} of {{entity}} {{id}} changes only through its state machine",
     "BlueprintPublishedError": "The flow {{flow}} is {{status}}; save a new version instead"
