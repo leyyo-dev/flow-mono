@@ -4,6 +4,8 @@ import { flowConnectors } from './flow-connectors.ts';
 import { TASK_SIGNAL } from './flow-tasks.ts';
 import { FQN } from './leyyo/namespace.ts';
 import { taskBook } from './task-book.ts';
+import type { TaskCalendar, TaskCalendarRef } from './task-calendar.ts';
+import { taskCalendars } from './task-calendars.ts';
 import { taskLog } from './task-log.ts';
 import { taskTimers } from './task-timers.ts';
 import type { FlowTask, TaskAssignees, TaskEscalation } from './task-types.ts';
@@ -26,6 +28,8 @@ interface TaskInput {
   readonly remindMs?: number;
   /** Who is added after how long. */
   readonly escalations?: readonly TaskEscalation[];
+  /** The calendar its times count by, instead of the default one. */
+  readonly calendar?: TaskCalendarRef;
 }
 
 /** The ports every task has besides its buttons. */
@@ -65,8 +69,8 @@ class TaskNode {
       );
     }
     const now = new Date();
-    const { calendar } = taskTimers;
-    const dueAt =
+    const { calendar, pin } = await taskCalendars.open(input.calendar);
+    let dueAt =
       input.dueMs === undefined ? undefined : calendar.add(now, input.dueMs).toISOString();
     const task: FlowTask = {
       id: ctx.stepKey,
@@ -84,13 +88,17 @@ class TaskNode {
       answers: [],
       createdAt: now.toISOString(),
       ...(dueAt === undefined ? {} : { dueAt }),
-      ...this._timersOf(input, now),
+      ...this._timersOf(input, now, calendar),
+      ...(pin === undefined ? {} : { calendar: pin }),
       revision: 1,
     };
     const opened = taskLog.add(task, 'opened');
     if (await taskBook.open(opened)) {
       await taskLog.written(undefined, opened);
       await taskTimers.plan(task);
+    } else {
+      // A step tried again: the deadline is the one the open task keeps, not one counted anew.
+      dueAt = (await taskBook.store.find(task.id))?.dueAt ?? dueAt;
     }
     return {
       wait: {
@@ -104,21 +112,23 @@ class TaskNode {
   }
 
   /** The reminders and escalations of a task opened at `now`. */
-  private _timersOf(input: TaskInput, now: Date): Partial<FlowTask> {
+  private _timersOf(input: TaskInput, now: Date, calendar: TaskCalendar): Partial<FlowTask> {
     const { remindMs, escalations } = input;
     return {
       ...(remindMs === undefined
         ? {}
         : {
             remindMs,
-            nextRemindAt: taskTimers.calendar.add(now, remindMs).toISOString(),
+            nextRemindAt: calendar.add(now, remindMs).toISOString(),
             reminded: 0,
           }),
       ...(escalations === undefined || escalations.length === 0
         ? {}
         : {
             // In the order of their time, so `escalated` counts the ones that came.
-            escalations: [...escalations].sort((a, b) => a.afterMs - b.afterMs),
+            escalations: [...escalations]
+              .sort((a, b) => a.afterMs - b.afterMs)
+              .map((e) => ({ ...e, at: calendar.add(now, e.afterMs).toISOString() })),
             escalated: 0,
           }),
     };
@@ -144,6 +154,19 @@ class TaskNode {
     return undefined;
   }
 
+  /** A `calendar` that names one, or the problem; an expression is looked at in the run. */
+  private _checkCalendar(inputs: Readonly<Record<string, unknown>>): string | undefined {
+    const { calendar } = inputs;
+    if (calendar === undefined || typeof calendar === 'string') {
+      return undefined;
+    }
+    const { name, revision } = (calendar ?? {}) as { name?: unknown; revision?: unknown };
+    const isNamed = typeof name === 'string' && name !== '';
+    return isNamed && (revision === undefined || typeof revision === 'string')
+      ? undefined
+      : 'has a calendar that is not { name, revision? }, both texts';
+  }
+
   /** At least two buttons, none named like a fixed port, someone to answer, a sound quorum. */
   private _check(inputs: Readonly<Record<string, unknown>>, node: NodeJson): string | undefined {
     const buttons = (node.ports ?? []).map((p) => p.name);
@@ -159,7 +182,7 @@ class TaskNode {
     if (!hasAssignees) {
       return 'has no assignees (users, roles or groups)';
     }
-    const timers = this._checkTimers(inputs);
+    const timers = this._checkTimers(inputs) ?? this._checkCalendar(inputs);
     if (timers !== undefined) {
       return timers;
     }

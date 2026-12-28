@@ -1,6 +1,6 @@
 import type { FlowDelayer } from '@leyyo/flow';
 import type { JsonSchemaObject, LocalText } from '@leyyo/flow-types';
-import type { TaskCalendar } from './task-calendar.ts';
+import type { TaskCalendar, TaskCalendarPin, TaskCalendars } from './task-calendar.ts';
 import type { TaskLogKind } from './task-log-kind.ts';
 import type { TaskStatus } from './task-status.ts';
 
@@ -76,11 +76,13 @@ export interface FlowTask {
   /** How many reminders went out. */
   readonly reminded?: number;
   /** Who is added after how long, in order. */
-  readonly escalations?: readonly TaskEscalation[];
+  readonly escalations?: readonly TaskEscalationStep[];
   /** How many escalations happened. */
   readonly escalated?: number;
   /** Which escalations happened, by their index: one whose wake came late still comes. */
   readonly escalatedSteps?: readonly number[];
+  /** The calendar its node named, in the revision it opened with; missing for the default one. */
+  readonly calendar?: TaskCalendarPin;
   /** Who did what to it, oldest first. */
   readonly log?: readonly TaskLogEntry[];
   /** Moves on with every write; a write of another revision fails. */
@@ -91,6 +93,12 @@ export interface FlowTask {
 export interface TaskEscalation {
   readonly afterMs: number;
   readonly assignees: TaskAssignees;
+}
+
+/** An escalation of an open task, with its moment: counted once, when the task opened. */
+export interface TaskEscalationStep extends TaskEscalation {
+  /** When it comes (ISO 8601, UTC). */
+  readonly at: string;
 }
 
 /** An entry of a task's log: when, what, who, and what else it says (the user delegated to). */
@@ -209,9 +217,15 @@ export interface FlowTasks {
   onRemind(callback: (task: FlowTask) => void | Promise<void>): void;
   /**
    * Counts the deadlines, reminders, escalations and snoozes of the tasks opened from now on in
-   * working time (`workdayCalendar(...)`); wall-clock time by default.
+   * working time (`workdayCalendar(...)`); wall-clock time by default. A task whose node names a
+   * `calendar` counts by that one instead (`useCalendars`).
    */
   useCalendar(calendar: TaskCalendar): void;
+  /**
+   * The calendars a task may name (`calendar: { name, revision? }` of its node), by name and
+   * revision. A task keeps the revision it opened with, in the isolation of its run.
+   */
+  useCalendars(calendars: TaskCalendars): void;
   /** Called with a task and an entry of its log once the change is written: for a history. */
   onLogged(callback: (task: FlowTask, entry: TaskLogEntry) => void | Promise<void>): void;
   /** Called with a task when an escalation added its assignees. */
@@ -220,7 +234,8 @@ export interface FlowTasks {
    * "Remind me later": moves the next reminder of an open task by `delayMs` from now; a task
    * without `remindMs` reminds once then.
    * @throws {ValidationError} for a `delayMs` that is not a whole number from 1;
-   * {TaskNotFoundError}; {TaskClosedError}; {TaskNotAssignedError}; {TaskRequesterError}.
+   * {TaskNotFoundError}; {TaskClosedError}; {TaskNotAssignedError}; {TaskRequesterError};
+   * {TaskCalendarUnavailableError} when the calendar the task keeps is gone.
    */
   snooze(id: string, actor: TaskActor, delayMs: number): Promise<FlowTask>;
   /** Forgets the store; only for tests. */

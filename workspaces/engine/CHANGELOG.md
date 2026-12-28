@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.36 (2026-12-28)
+
+a task may name a calendar and keeps the revision it opened with, in the isolation of its run (flow-413)
+
 ## 0.1.35 (2026-12-28)
 
 texts of BlueprintStatus

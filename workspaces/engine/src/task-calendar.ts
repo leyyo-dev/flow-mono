@@ -7,6 +7,46 @@ export interface TaskCalendar {
   add(from: Date, ms: number): Date;
 }
 
+/** Which calendar a task counts by: the `calendar` input of its node. */
+export interface TaskCalendarRef {
+  /** The name the application's calendars know it by: `istanbul-office`. */
+  readonly name: string;
+  /** The revision; without it the one that is current when the task opens. */
+  readonly revision?: string;
+}
+
+/**
+ * The calendar a task keeps from its opening to its end, whatever becomes current later.
+ */
+export interface TaskCalendarPin {
+  readonly name: string;
+  readonly revision: string;
+  /** The isolation values (the tenant) of the run that opened it; the calendar is asked in them. */
+  readonly isolation?: Readonly<Record<string, string>>;
+}
+
+/** A calendar the application found, and the revision it is. */
+export interface TaskCalendarFound {
+  readonly revision: string;
+  readonly calendar: TaskCalendar;
+}
+
+/**
+ * The calendars of the application by name and revision (`flowTasks.useCalendars`).
+ */
+export interface TaskCalendars {
+  /**
+   * The calendar of the name in the revision asked, or in the current one without it; `undefined`
+   * when there is none. It is asked in the isolation of the task's run, so a table of calendars per
+   * tenant answers the tenant's own. A revision never changes once a task may keep it: a change of
+   * the working hours or the holidays is a new revision, and the old ones stay readable while a
+   * task is open. It is asked again for every reminder; cache there when it is slow.
+   */
+  find(
+    ref: TaskCalendarRef,
+  ): TaskCalendarFound | undefined | Promise<TaskCalendarFound | undefined>;
+}
+
 /** The working days and hours of `workdayCalendar`. */
 export interface WorkdayOptions {
   /** The working days, 0 for Sunday to 6 for Saturday; Monday to Friday by default. */

@@ -40,6 +40,7 @@
   "leyyo.flow.engine.StepOutputError": "2.0.0",
   "leyyo.flow.engine.StepTimeoutError": "2.0.0",
   "leyyo.flow.engine.TaskAnsweredError": "2.0.0",
+  "leyyo.flow.engine.TaskCalendarUnavailableError": "2.0.0",
   "leyyo.flow.engine.TaskChangedError": "2.0.0",
   "leyyo.flow.engine.TaskClosedError": "2.0.0",
   "leyyo.flow.engine.TaskLogKind": "2.0.0",

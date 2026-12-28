@@ -428,6 +428,13 @@ adds an entry to its `log` (`opened`, `claimed`, `released`, `delegated`, `answe
 `reminded`, `escalated`, `done`, `expired`, `cancelled`, with the user and a detail), handed to
 `flowTasks.onLogged` once written, for the application's history.
 
+A calendar of its own (flow-413, 2026-12-28): a node may name one (`calendar: { name, revision? }`),
+asked of `flowTasks.useCalendars` in the isolation of the run. The task keeps `{ name, revision,
+isolation }`, so what counts its time later is a value of the task and never a calendar swapped per
+request. The deadline, the first reminder and the escalations (`at`) are kept as moments; only the
+next reminder and a snooze ask for the calendar again. A revision that is gone is an error, never
+another calendar, as a deadline that moved silently is worse than one that fails visibly.
+
 **Port kinds.** Every port has a kind, a literal like a log level; a user interface colours it by
 its kind, so red means the same in every flow. leyyo carries the kind and draws nothing; a port may
 give a colour hint, the kind decides by default.

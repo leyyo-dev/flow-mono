@@ -52,6 +52,7 @@
     "TaskChangedError": "The task {{id}} changed since revision {{revision}}",
     "TaskClosedError": "The task {{id}} is {{status}}",
     "TaskNotAssignedError": "The task {{id}} is not assigned to {{user}}",
+    "TaskCalendarUnavailableError": "The calendar {{name}} is not available in revision {{revision}}",
     "TaskNotFoundError": "The task {{id}} does not exist",
     "TaskRequesterError": "{{user}} asked for the task {{id}} and may not answer it"
   }

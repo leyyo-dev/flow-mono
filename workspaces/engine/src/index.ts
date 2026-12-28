@@ -15,6 +15,7 @@ export { FlowCallLimitError } from './errors/flow-call-limit.error.ts';
 export { MergeIncompleteError } from './errors/merge-incomplete.error.ts';
 export { FlowRunCancelledError } from './errors/flow-run-cancelled.error.ts';
 export { TaskAnsweredError } from './errors/task-answered.error.ts';
+export { TaskCalendarUnavailableError } from './errors/task-calendar-unavailable.error.ts';
 export { TaskChangedError } from './errors/task-changed.error.ts';
 export { TaskClosedError } from './errors/task-closed.error.ts';
 export { TaskNotAssignedError } from './errors/task-not-assigned.error.ts';
@@ -44,7 +45,15 @@ export {
 export type { MemoryTableStore } from './memory-table-store.ts';
 export { TaskStatusItems, type TaskStatus } from './task-status.ts';
 export { TaskLogKindItems, type TaskLogKind } from './task-log-kind.ts';
-export { workdayCalendar, type TaskCalendar, type WorkdayOptions } from './task-calendar.ts';
+export {
+  workdayCalendar,
+  type TaskCalendar,
+  type TaskCalendarFound,
+  type TaskCalendarPin,
+  type TaskCalendarRef,
+  type TaskCalendars,
+  type WorkdayOptions,
+} from './task-calendar.ts';
 export type {
   FlowTask,
   FlowTasks,
@@ -53,6 +62,7 @@ export type {
   TaskAssignees,
   TaskButton,
   TaskEscalation,
+  TaskEscalationStep,
   TaskLogEntry,
   TaskPage,
   TaskStore,

@@ -41,7 +41,7 @@ class RunIsolation {
    * runs as A wherever it goes on, also when the process that goes on with it serves tenant B, and
    * a run without a tenant as none.
    */
-  run<T>(run: FlowRun, work: () => Promise<T>): Promise<T> {
+  run<T>(run: Pick<FlowRun, 'isolation'>, work: () => Promise<T>): Promise<T> {
     const none = Object.keys(this.capture() ?? {}).map((name) => [name, ''] as const);
     const values = { ...Object.fromEntries(none), ...run.isolation };
     return this._isolation === undefined || Object.keys(values).length === 0

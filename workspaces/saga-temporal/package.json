@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-saga-temporal",
-  "version": "0.1.22",
+  "version": "0.1.23",
   "description": "Sagas of @leyyo/flow-saga on Temporal: the same step definitions, with the state, the retries, the waits and the deadlines kept by a Temporal cluster instead of the record store",
   "keywords": [
     "leyyo",
@@ -57,7 +57,7 @@
     "x:type": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@leyyo/core": "^2.0.322",
+    "@leyyo/core": "^2.0.323",
     "@leyyo/cqrs": "^2.0.22",
     "@leyyo/flow-saga": "^2.0.42",
     "@temporalio/activity": "^1.27.0",
@@ -68,9 +68,9 @@
     "@temporalio/workflow": "^1.27.0"
   },
   "devDependencies": {
-    "@leyyo/core": "^2.0.322",
+    "@leyyo/core": "^2.0.323",
     "@leyyo/cqrs": "^2.0.22",
-    "@leyyo/entity": "^2.0.161",
+    "@leyyo/entity": "^2.0.163",
     "@leyyo/flow-saga": "^2.0.42",
     "@leyyo/test": "^2.0.52",
     "@temporalio/activity": "^1.27.0",

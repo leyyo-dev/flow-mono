@@ -2,7 +2,7 @@ import { logger } from '@leyyo/core';
 import { timerDelayer, type FlowDelayer } from '@leyyo/flow';
 import { TaskChangedError } from './errors/task-changed.error.ts';
 import { taskBook } from './task-book.ts';
-import { clockCalendar, type TaskCalendar } from './task-calendar.ts';
+import { taskCalendars } from './task-calendars.ts';
 import { taskLog } from './task-log.ts';
 import type { FlowTask, TaskAssignees } from './task-types.ts';
 import { FQN } from './leyyo/namespace.ts';
@@ -21,8 +21,6 @@ type TaskCallback = (task: FlowTask) => void | Promise<void>;
  * @internal
  */
 class TaskTimers {
-  /** How working time passes for the tasks; wall-clock time by default. */
-  calendar: TaskCalendar = clockCalendar;
   private _delayer: FlowDelayer = timerDelayer((target, at) => this.wake(target, at));
   private readonly _remind: TaskCallback[] = [];
   private readonly _escalate: TaskCallback[] = [];
@@ -43,7 +41,6 @@ class TaskTimers {
     this._delayer = timerDelayer((target, at) => this.wake(target, at));
     this._remind.length = 0;
     this._escalate.length = 0;
-    this.calendar = clockCalendar;
   }
 
   /** Schedules the first reminder and every escalation of a task just opened. */
@@ -51,10 +48,8 @@ class TaskTimers {
     if (task.nextRemindAt !== undefined) {
       await this._delayer.schedule(`${PREFIX}${task.id}:remind`, task.nextRemindAt);
     }
-    const created = new Date(task.createdAt);
     for (const [index, step] of (task.escalations ?? []).entries()) {
-      const at = this.calendar.add(created, step.afterMs).toISOString();
-      await this._delayer.schedule(`${PREFIX}${task.id}:escalate:${String(index)}`, at);
+      await this._delayer.schedule(`${PREFIX}${task.id}:escalate:${String(index)}`, step.at);
     }
   }
 
@@ -73,12 +68,15 @@ class TaskTimers {
     }
     const at = now.toISOString();
     if (task.nextRemindAt !== undefined && task.nextRemindAt <= at) {
-      await this._remindAt(id, at);
+      try {
+        await this._remindAt(id, at);
+      } catch (e) {
+        // Its calendar may be gone: the escalations and the run go on, the next look tries again.
+        log.warn('a late reminder of a task could not be sent; it is tried again', e, { task: id });
+      }
     }
-    const created = new Date(task.createdAt);
     for (const [index, step] of (task.escalations ?? []).entries()) {
-      const isDue = this.calendar.add(created, step.afterMs).toISOString() <= at;
-      if (isDue && task.escalatedSteps?.includes(index) !== true) {
+      if (step.at <= at && task.escalatedSteps?.includes(index) !== true) {
         await this._escalateAt(id, index);
       }
     }
@@ -100,7 +98,7 @@ class TaskTimers {
   }
 
   private async _remindAt(id: string, at: string): Promise<void> {
-    const task = await this._change(id, (t) => {
+    const task = await this._change(id, async (t) => {
       if (t.nextRemindAt === undefined || t.nextRemindAt > at) {
         return undefined;
       }
@@ -108,7 +106,7 @@ class TaskTimers {
       const next =
         t.remindMs === undefined
           ? undefined
-          : this.calendar.add(new Date(at), t.remindMs).toISOString();
+          : (await taskCalendars.of(t)).add(new Date(at), t.remindMs).toISOString();
       const isLast = next === undefined || (t.dueAt !== undefined && next >= t.dueAt);
       const rest = this._without(t, 'nextRemindAt');
       return {
@@ -153,11 +151,11 @@ class TaskTimers {
   /** Reads the open task and writes its change; another write first means another try. */
   private async _change(
     id: string,
-    next: (task: FlowTask) => FlowTask | undefined,
+    next: (task: FlowTask) => FlowTask | undefined | Promise<FlowTask | undefined>,
   ): Promise<FlowTask | undefined> {
     for (let attempt = 1; attempt <= TRIES; attempt++) {
       const task = await taskBook.store.find(id);
-      const changed = task?.status === 'open' ? next(task) : undefined;
+      const changed = task?.status === 'open' ? await next(task) : undefined;
       if (changed === undefined) {
         return undefined;
       }

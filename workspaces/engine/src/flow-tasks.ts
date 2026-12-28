@@ -13,7 +13,8 @@ import { taskBook } from './task-book.ts';
 import { taskRights } from './task-rights.ts';
 import { taskTimers } from './task-timers.ts';
 import { taskLog } from './task-log.ts';
-import type { TaskCalendar } from './task-calendar.ts';
+import type { TaskCalendar, TaskCalendars } from './task-calendar.ts';
+import { taskCalendars } from './task-calendars.ts';
 import type {
   FlowTask,
   FlowTasks,
@@ -154,7 +155,11 @@ class FlowTasksImpl implements FlowTasks {
   }
 
   useCalendar(calendar: TaskCalendar): void {
-    taskTimers.calendar = calendar;
+    taskCalendars.fallback = calendar;
+  }
+
+  useCalendars(calendars: TaskCalendars): void {
+    taskCalendars.use(calendars);
   }
 
   onLogged(callback: (task: FlowTask, entry: TaskLogEntry) => void | Promise<void>): void {
@@ -190,9 +195,10 @@ class FlowTasksImpl implements FlowTasks {
       throw new TaskClosedError({ id, status: task.status });
     }
     this._mayAct(task, actor);
+    const calendar = await taskCalendars.of(task);
     const snoozed = await taskTimers.snooze(
       taskLog.add(task, 'snoozed', actor.user),
-      taskTimers.calendar.add(new Date(), delayMs).toISOString(),
+      calendar.add(new Date(), delayMs).toISOString(),
     );
     await taskLog.written(task, snoozed);
     return snoozed;
@@ -200,6 +206,7 @@ class FlowTasksImpl implements FlowTasks {
 
   $testReset(): void {
     taskTimers.$testReset();
+    taskCalendars.$testReset();
     taskLog.$testReset();
   }
 

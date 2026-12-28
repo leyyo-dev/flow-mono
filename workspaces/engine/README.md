@@ -501,7 +501,20 @@ await flowTasks.cancel(taskId); // the run goes on by `cancelled`
   a task that leads nowhere: `leyyo.flow.engine.unconnected-port`.
 - `flowTasks.useCalendar(workdayCalendar({ startHour: 9, endHour: 18, utcOffsetMinutes: 180,
 holidays: ['2026-10-29'] }))` counts deadlines, reminders, escalations and snoozes in working
-  time; wall-clock time without it.
+  time; wall-clock time without it. It is the default of every task.
+- A task may name a calendar of its own, `calendar: { name: 'istanbul-office', revision?: '7' }`
+  in its node, answered by `flowTasks.useCalendars({ find: ({ name, revision }) => ... })` with
+  `{ revision, calendar }`. The task keeps the name, the revision it opened with (the current one
+  when none was asked) and the isolation of its run: a new revision changes only the tasks opened
+  after it, and a reminder or a snooze days later, in another process, asks for the same one in the
+  same tenant (flow-t415, flow-t416, flow-t418). The deadline and the escalations are counted once,
+  at the opening.
+  - `TaskCalendar` is one method, `add(from, ms)`: half days, several shifts and daylight saving
+    belong to the application's own calendar (flow-t419); `workdayCalendar` has one offset and
+    whole days.
+  - Never change a revision a task may keep, and keep old revisions while a task is open. A missing
+    one is `TaskCalendarUnavailableError`: a task that opens fails its step, a snooze is refused, a
+    reminder is tried again; its time is never counted by another calendar (flow-t417).
 - Every change of a task adds an entry to its `log` (`{ at, kind, user?, detail? }`;
   `TaskLogKindItems`), handed to `flowTasks.onLogged((task, entry) => history.write(...))` once
   written.
@@ -511,15 +524,16 @@ holidays: ['2026-10-29'] }))` counts deadlines, reminders, escalations and snooz
   those tasks.
 - `TaskStatusItems`: `open`, `done`, `expired`, `cancelled`.
 
-| Error                  | Status | When                                                                         |
-| ---------------------- | ------ | ---------------------------------------------------------------------------- |
-| `TaskNotFoundError`    | 404    | no task has the id                                                           |
-| `TaskClosedError`      | 409    | the task is answered, expired or cancelled                                   |
-| `TaskNotAssignedError` | 403    | the actor is not an assignee, handed the task off, or another one claimed it |
-| `TaskRequesterError`   | 403    | the requester answers their own task (four eyes)                             |
-| `TaskAnsweredError`    | 409    | the actor answered already                                                   |
-| `TaskChangedError`     | 409    | another write of the task came first (tried again 5 times)                   |
-| `ValidationError`      | 422    | an unknown button, data that misses the form or a field                      |
+| Error                          | Status | When                                                                         |
+| ------------------------------ | ------ | ---------------------------------------------------------------------------- |
+| `TaskNotFoundError`            | 404    | no task has the id                                                           |
+| `TaskClosedError`              | 409    | the task is answered, expired or cancelled                                   |
+| `TaskNotAssignedError`         | 403    | the actor is not an assignee, handed the task off, or another one claimed it |
+| `TaskRequesterError`           | 403    | the requester answers their own task (four eyes)                             |
+| `TaskCalendarUnavailableError` | 500    | the calendar a task names is missing, or not in its revision                 |
+| `TaskAnsweredError`            | 409    | the actor answered already                                                   |
+| `TaskChangedError`             | 409    | another write of the task came first (tried again 5 times)                   |
+| `ValidationError`              | 422    | an unknown button, data that misses the form or a field                      |
 
 ## Simulation
 
