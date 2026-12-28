@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.37 (2026-12-28)
+
+a decision table tells which rows it answered from and the version of its table, when asked by explainAs (flow-412)
+
 ## 0.1.36 (2026-12-28)
 
 a task may name a calendar and keeps the revision it opened with, in the isolation of its run (flow-413)

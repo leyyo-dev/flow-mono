@@ -132,4 +132,90 @@ describe('tables', () => {
     const odd = [{ when: { tier: { op: 'near', values: [1] } }, then: {} }];
     assert.match(problemOf({ ...discounts('first'), table: { rows: odd } }), /operator near/);
   });
+
+  test('[flow-t420] explainAs tells the table, the policy and the rows beside outputs that stay the same', async () => {
+    const rowsOf = (hitPolicy: string) => {
+      const { table } = discounts(hitPolicy) as { table: { rows: Record<string, unknown>[] } };
+      const [vip, ...rest] = table.rows;
+      return { hitPolicy, rows: [{ id: 'vip', ...vip }, ...rest] };
+    };
+    const outputOf = async (
+      hitPolicy: string,
+      input: Record<string, unknown>,
+      more: Record<string, unknown> = {},
+    ): Promise<unknown> => {
+      const table = {
+        ...discounts(hitPolicy),
+        table: rowsOf(hitPolicy),
+        explainAs: 'why',
+        ...more,
+      };
+      const run = await flowEngine.start(pricing(table), { input: { country: 'TR', ...input } });
+      return run.outputs['discount'];
+    };
+    const vip = { tier: 'vip', total: 900 };
+    const none = { tier: 'regular', total: 100 };
+    assert.deepEqual(await outputOf('first', vip), {
+      percent: 15,
+      why: { hitPolicy: 'first', rows: [{ index: 0, id: 'vip' }] },
+    });
+    assert.deepEqual(await outputOf('all', vip), {
+      results: [{ percent: 15 }, { percent: 10 }],
+      why: { hitPolicy: 'all', rows: [{ index: 0, id: 'vip' }, { index: 1 }] },
+    });
+    assert.deepEqual(await outputOf('unique', { tier: 'new', total: 100 }), {
+      percent: 5,
+      why: { hitPolicy: 'unique', rows: [{ index: 2 }] },
+    });
+    for (const hitPolicy of ['first', 'all', 'unique']) {
+      assert.deepEqual(await outputOf(hitPolicy, none), { why: { hitPolicy, rows: [] } });
+    }
+    // Without it nothing is added, also for a row with an id.
+    assert.deepEqual(await outputOf('first', vip, { explainAs: undefined }), { percent: 15 });
+    const tables = flowTableStores.attachMemory();
+    await tables.save('velo.shop.Discounts@3', rowsOf('first'));
+    await tables.save('velo.shop.Discounts@4', rowsOf('unique'));
+    assert.deepEqual(await outputOf('first', vip, { table: 'velo.shop.Discounts@3' }), {
+      percent: 15,
+      why: {
+        table: 'velo.shop.Discounts@3',
+        hitPolicy: 'first',
+        rows: [{ index: 0, id: 'vip' }],
+      },
+    });
+    const twice = await flowEngine.start(
+      pricing({ ...discounts('unique'), table: 'velo.shop.Discounts@4' }),
+      { input: { country: 'TR', ...vip } },
+    );
+    assert.equal(twice.status, 'failed');
+    assert.match(String(twice.error?.message), /rows 0, 1/);
+  });
+
+  test('[flow-t421] a field the table answers itself never hides the decision, and an id names one row', async () => {
+    const problemOf = (table: Record<string, unknown>): string => {
+      try {
+        flowEngine.check(pricing(table));
+        return '';
+      } catch (e) {
+        return String((e as DeveloperError).params['problem']);
+      }
+    };
+    assert.match(problemOf({ ...discounts('first'), explainAs: 'percent' }), /as percent/);
+    assert.match(problemOf({ ...discounts('all'), explainAs: 'results' }), /as results/);
+    assert.match(problemOf({ ...discounts('first'), explainAs: 'a.b' }), /field name/);
+    // Below `results` the outputs of the rows are apart from it.
+    assert.equal(problemOf({ ...discounts('all'), explainAs: 'percent' }), '');
+    const rows = [
+      { id: 'a', when: {}, then: {} },
+      { id: 'a', when: {}, then: {} },
+    ];
+    assert.match(problemOf({ ...discounts('first'), table: { rows } }), /id a/);
+    // A table kept by name is read only when the node runs.
+    await flowTableStores.attachMemory().save('velo.shop.Discounts@5', discounts('first')['table']);
+    const run = await flowEngine.start(
+      pricing({ ...discounts('first'), table: 'velo.shop.Discounts@5', explainAs: 'percent' }),
+      { input: { country: 'TR', tier: 'vip', total: 900 } },
+    );
+    assert.deepEqual([run.status, run.error?.name], ['failed', getFqn(DeveloperError)]);
+  });
 });

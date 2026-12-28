@@ -534,6 +534,11 @@ policy, a row on a missing column or an unknown operator. `FlowTableEntity` of `
 keeps the named tables on entities (flow-42, 2026-11-26): `save(ref, table)` with the version in
 the name, a kept version never changing (`leyyo.flow.entity.changed-table`).
 
+A decision tells why (flow-412, 2026-12-28): `explainAs` names one more field of the output, with the
+table's name and version, the hit policy and the rows used (`index`, and `id` when the row has one).
+It is part of the output, so the run keeps it, a simulation shows it and a later node writes it to a
+record. The name is the author's, as any fixed one could be an output of a table already.
+
 ### 4.6 Names (the user, 2026-11-25)
 
 Names are optional wherever a person would otherwise have to invent one; a missing name is made

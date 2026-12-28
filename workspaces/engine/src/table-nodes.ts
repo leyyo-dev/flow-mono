@@ -23,6 +23,8 @@ type TableCell = { readonly op: string; readonly values?: readonly unknown[] } |
 
 /** A row: a cell per column, and the outputs when every cell holds. */
 interface TableRow {
+  /** A name of its own, told by `explainAs`; it stays when rows are added or moved. */
+  readonly id?: string;
   readonly when: Readonly<Record<string, TableCell>>;
   readonly then: Readonly<Record<string, unknown>>;
 }
@@ -38,9 +40,22 @@ interface DecisionTable {
 interface DecisionInput {
   readonly columns?: readonly TableColumn[];
   readonly table?: DecisionTable | string;
+  /** The output field that tells which rows held (`TableDecision`); none without it. */
+  readonly explainAs?: string;
+}
+
+/** Why a decision table answered what it did; no value of a column, as it may be personal. */
+interface TableDecision {
+  /** The table by its name and version; missing for one in the node, which the flow's version has. */
+  readonly table?: string;
+  readonly hitPolicy: string;
+  /** The rows the answer comes from, in the order of the table; empty when none held. */
+  readonly rows: readonly { readonly index: number; readonly id?: string }[];
 }
 
 const POLICIES = ['first', 'unique', 'all'];
+/** A name a reference can read: `{{discount.decision.rows}}`. */
+const FIELD = /^[A-Za-z_]\w*$/;
 
 /**
  * The built-in transform nodes that choose a value by a table (`docs/design.md` 4.5): `Lookup`
@@ -92,28 +107,62 @@ class TableNodes {
   private async _decide(input: DecisionInput): Promise<ConnectorResult<unknown>> {
     const table = await this._tableOf<DecisionTable>(input.table);
     const values = new Map((input.columns ?? []).map((c) => [c.name, c.value]));
-    const hits = table.rows.filter((row) =>
+    const hits = [...table.rows.entries()].filter(([, row]) =>
       Object.entries(row.when).every(
         ([column, cell]) =>
           cell === '-' ||
           conditions.holds({ value: values.get(column), op: cell.op, values: cell.values ?? [] }),
       ),
     );
-    const policy = table.hitPolicy ?? 'first';
-    if (hits.length === 0) {
-      return { port: 'no-match', output: {} };
-    }
-    if (policy === 'unique' && hits.length > 1) {
-      const rows = hits.map((h) => table.rows.indexOf(h)).join(', ');
+    const hitPolicy = table.hitPolicy ?? 'first';
+    if (hitPolicy === 'unique' && hits.length > 1) {
+      const rows = hits.map(([index]) => index).join(', ');
+      const ids = hits.flatMap(([, row]) => (row.id === undefined ? [] : [row.id]));
       throw new DeveloperError(
         'leyyo.flow.engine.ambiguous-table',
         `A unique decision table matched the rows ${rows}`,
-        { rows },
+        {
+          rows,
+          ...(ids.length === 0 ? {} : { ids: ids.join(', ') }),
+          ...(typeof input.table === 'string' ? { table: input.table } : {}),
+        },
       );
     }
-    return policy === 'all'
-      ? { output: { results: hits.map((h) => h.then) } }
-      : { output: hits[0]?.then ?? {} };
+    const used = hitPolicy === 'all' ? hits : hits.slice(0, 1);
+    const decision: TableDecision = {
+      ...(typeof input.table === 'string' ? { table: input.table } : {}),
+      hitPolicy,
+      rows: used.map(([index, row]) => ({
+        index,
+        ...(row.id === undefined ? {} : { id: row.id }),
+      })),
+    };
+    const [first] = used;
+    if (first === undefined) {
+      return { port: 'no-match', output: this._explained({}, input.explainAs, decision) };
+    }
+    const output = hitPolicy === 'all' ? { results: used.map(([, r]) => r.then) } : first[1].then;
+    return { output: this._explained(output, input.explainAs, decision) };
+  }
+
+  /** The output with the decision under `field`; the output as it is without one. */
+  private _explained(
+    output: Readonly<Record<string, unknown>>,
+    field: string | undefined,
+    decision: TableDecision,
+  ): Readonly<Record<string, unknown>> {
+    if (field === undefined) {
+      return output;
+    }
+    if (Object.hasOwn(output, field)) {
+      // A table kept by name is read only now; one in the node was refused by the check.
+      throw new DeveloperError(
+        'leyyo.flow.engine.explain-field-taken',
+        `The decision table answers a field ${field} of its own`,
+        { field, fix: 'Give explainAs a name no row of the table answers.' },
+      );
+    }
+    return { ...output, [field]: decision };
   }
 
   /** A table given in the node, or kept by name. */
@@ -133,13 +182,16 @@ class TableNodes {
     return found as T;
   }
 
-  /** Columns with names, a known hit policy, rows whose cells name columns and known operators. */
+  /** Columns with names, a known hit policy, sound rows and a free field to explain it in. */
   private _checkDecision(inputs: Readonly<Record<string, unknown>>): string | undefined {
     const columns: unknown = inputs['columns'];
     if (!Array.isArray(columns) || columns.length === 0) {
       return 'has no columns';
     }
-    const table = inputs['table'];
+    const { explainAs, table } = inputs;
+    if (explainAs !== undefined && !(typeof explainAs === 'string' && FIELD.test(explainAs))) {
+      return 'has an explainAs that is not a field name (letters, digits and _)';
+    }
     if (typeof table === 'string') {
       return undefined;
     }
@@ -151,7 +203,33 @@ class TableNodes {
       return `has the hit policy ${hitPolicy}; first, unique or all`;
     }
     const names = (columns as readonly TableColumn[]).map((c) => c.name);
-    for (const row of rows ?? []) {
+    return (
+      this._checkRows(rows ?? [], names) ??
+      this._checkExplained(
+        { ...(hitPolicy === undefined ? {} : { hitPolicy }), rows: rows ?? [] },
+        explainAs,
+      )
+    );
+  }
+
+  /** Row ids that name one row each, and an explained field no row answers itself. */
+  private _checkExplained(table: DecisionTable, field: string | undefined): string | undefined {
+    const ids = table.rows.flatMap((r) => (r.id === undefined ? [] : [r.id]));
+    const twice = ids.find((id, index) => ids.indexOf(id) !== index);
+    if (twice !== undefined) {
+      return `has two rows with the id ${twice}`;
+    }
+    const isTaken =
+      field !== undefined &&
+      (table.hitPolicy === 'all'
+        ? field === 'results'
+        : table.rows.some((r) => Object.hasOwn(r.then, field)));
+    return isTaken ? `explains itself as ${field}, a field it answers` : undefined;
+  }
+
+  /** Rows whose cells name columns and known operators. */
+  private _checkRows(rows: readonly TableRow[], names: readonly string[]): string | undefined {
+    for (const row of rows) {
       for (const [column, cell] of Object.entries(row.when)) {
         if (!names.includes(column)) {
           return `has a row on the column ${column}, which it does not have`;

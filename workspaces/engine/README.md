@@ -437,6 +437,13 @@ await flowTableStores.attachMemory().save('velo.tax.Rates@2', rates); // or Flow
 
 - Hit policies: `first` answers the row's `then`; `all` answers `{ results }`; `unique` fails the
   run (`leyyo.flow.engine.ambiguous-table`) when two rows hold. No row: the port `no-match`.
+- `explainAs: 'decision'` adds why it answered that, beside the outputs, which stay as they are:
+  `{ percent: 15, decision: { table: 'velo.shop.Discounts@3', hitPolicy: 'first',
+rows: [{ index: 0, id: 'vip' }] } }`. `rows` are the ones the answer comes from, `index` from 0;
+  `id` is the row's own optional `id`, which stays when rows are added or moved. With `no-match`
+  they are empty. A table in the node has no `table`: the version of the flow is its version. No
+  value of a column is told, as it may be personal (flow-t420). A name the table answers itself, or
+  two rows of one `id`, are refused by the check (flow-t421).
 - The cells take the operators of `If` (`eq`, `in`, `between`, `gte`, `starts`, ... and `not-`).
 - A table named in a node is read from the `TableStore` when the node runs; a missing one is the
   developer error `leyyo.flow.engine.unknown-table`.
