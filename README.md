@@ -18,6 +18,8 @@
 <!-- banner:end -->
 <!-- prettier-ignore-end -->
 
+_State machines and saga workflows with compensating steps._
+
 # @leyyo/flow-mono
 
 Flows of the Leyyo platform: state machines over a document's status, and later the flow engine on top of them
