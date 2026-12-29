@@ -183,7 +183,8 @@ A connector describes itself when it is attached:
   2026-11-25). leyyo carries them and draws nothing.
 
 The built-in logic nodes (if, switch, foreach, while, merge `any` / `all`, wait for a signal,
-delay, retry) describe themselves the same way, so an editor lists them like any connector.
+delay) describe themselves the same way, so an editor lists them like any connector. There is no
+retry node: a step is tried again by the retry policy of its connector (`defaults.retry`).
 
 State and time are attached too; the engine and its logic nodes never keep them themselves:
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.38 (2026-12-29)
+
+docs: no retry node, runs go through a queue, the servers the records tests run on
+
 ## 0.1.37 (2026-12-28)
 
 a decision table tells which rows it answered from and the version of its table, when asked by explainAs (flow-412)

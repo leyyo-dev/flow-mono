@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.21 (2026-12-29)
+
+docs: no retry node, runs go through a queue, the servers the records tests run on
+
 ## 2.0.20 (2026-12-28)
 
 a task may name a calendar and keeps the revision it opened with, in the isolation of its run (flow-413)

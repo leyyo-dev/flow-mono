@@ -28,8 +28,8 @@ Stability: stable — follows semantic versioning from 1.0.
 
 The flow engine. It knows no channel: email, SMS or HTTP are connectors that the application
 attaches, each describing itself for an editor. The runner takes a blueprint and runs it, with waits, signals, leases and
-retries; running the steps of one run on several pods through a queue comes next
-(`docs/design.md` section 4 of the repository).
+retries; with a queue attached (`flowEngine.use({ queue })`) a run is handed to it and the
+application's worker drives its steps on any pod (`docs/design.md` section 4 of the repository).
 
 ## Connectors
 

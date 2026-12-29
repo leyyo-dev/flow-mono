@@ -39,7 +39,8 @@ The runs of `@leyyo/flow-engine` on the system records of `@leyyo/record`: one r
 run in a collection of a record store, so the engine's runs live on every database the entity
 stores run on (PostgreSQL, MySQL, SQL Server, Oracle, MongoDB, Couchbase, Cosmos DB, Firestore,
 DynamoDB) without the meanings of an entity (no cache, events, outbox, history, trash or
-isolation). It replaces `entityRunStore` of `@leyyo/flow-entity` (2026-12-02).
+isolation). Its own tests run on the first six of them; Cosmos DB, Firestore and DynamoDB are not
+run yet ("Testing" below). It replaces `entityRunStore` of `@leyyo/flow-entity` (2026-12-02).
 
 ```bash
 npm install @leyyo/flow-engine @leyyo/flow-records @leyyo/record
