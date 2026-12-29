@@ -24,27 +24,18 @@ Flows of the Leyyo platform: state machines over a document's status, and later 
 
 Workspaces (each versions on its own):
 
-- `workspaces/fsm`: `@leyyo/flow-fsm`, state machines over the status of a document (`x-be-component`).
-
-- `workspaces/saga`: `@leyyo/flow-saga`, sagas with compensating steps, moved from leyyo/saga-mono (`x-be-component`).
-
-- `workspaces/saga-temporal`: `@leyyo/flow-saga-temporal`, the same sagas on Temporal (`x-be-component`).
-
-- `workspaces/entity`: `@leyyo/flow-entity`, a machine on the state field of an entity, timed moves as delayed jobs, and the blueprints, tasks and tables of the engine on entities (`x-be-component`).
-
-- `workspaces/types`: `@leyyo/flow-types`, the JSON shapes of blueprints and connector descriptors (`x-js-component`).
-
-- `workspaces/base`: `@leyyo/flow`, what the sagas and the engine share: the recovery host, the delayer, the queue (`x-be-component`).
-
-- `workspaces/engine`: `@leyyo/flow-engine`, the flow engine: connectors, runs, logic, calls, human tasks, tables, simulation (`x-be-component`).
-
-- `workspaces/records`: `@leyyo/flow-records`, the runs of the engine on the system records of
-  `@leyyo/record`, on any record store (`x-be-component`). It replaced `entityRunStore` of
-  `@leyyo/flow-entity` (2026-12-02); its README says how the runs of 0.x move.
-
-- `workspaces/expression`: `@leyyo/flow-expression`, the `Expression` node on JSONata (`x-be-component`).
-
-- `workspaces/code`: `@leyyo/flow-code`, the `Code` node in QuickJS on WebAssembly, off by default (`x-be-component`).
+| Workspace                                                                                  | Package                                                                                | What it is                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [fsm](https://github.com/leyyo-dev/flow-mono/tree/main/workspaces/fsm)                     | [`@leyyo/flow-fsm`](https://www.npmjs.com/package/@leyyo/flow-fsm)                     | state machines over the status of a document (`x-be-component`).                                                                                                                                                      |
+| [saga](https://github.com/leyyo-dev/flow-mono/tree/main/workspaces/saga)                   | [`@leyyo/flow-saga`](https://www.npmjs.com/package/@leyyo/flow-saga)                   | sagas with compensating steps, moved from leyyo/saga-mono (`x-be-component`).                                                                                                                                         |
+| [saga-temporal](https://github.com/leyyo-dev/flow-mono/tree/main/workspaces/saga-temporal) | [`@leyyo/flow-saga-temporal`](https://www.npmjs.com/package/@leyyo/flow-saga-temporal) | the same sagas on Temporal (`x-be-component`).                                                                                                                                                                        |
+| [entity](https://github.com/leyyo-dev/flow-mono/tree/main/workspaces/entity)               | [`@leyyo/flow-entity`](https://www.npmjs.com/package/@leyyo/flow-entity)               | a machine on the state field of an entity, timed moves as delayed jobs, and the blueprints, tasks and tables of the engine on entities (`x-be-component`).                                                            |
+| [types](https://github.com/leyyo-dev/flow-mono/tree/main/workspaces/types)                 | [`@leyyo/flow-types`](https://www.npmjs.com/package/@leyyo/flow-types)                 | the JSON shapes of blueprints and connector descriptors (`x-js-component`).                                                                                                                                           |
+| [base](https://github.com/leyyo-dev/flow-mono/tree/main/workspaces/base)                   | [`@leyyo/flow`](https://www.npmjs.com/package/@leyyo/flow)                             | what the sagas and the engine share: the recovery host, the delayer, the queue (`x-be-component`).                                                                                                                    |
+| [engine](https://github.com/leyyo-dev/flow-mono/tree/main/workspaces/engine)               | [`@leyyo/flow-engine`](https://www.npmjs.com/package/@leyyo/flow-engine)               | the flow engine: connectors, runs, logic, calls, human tasks, tables, simulation (`x-be-component`).                                                                                                                  |
+| [records](https://github.com/leyyo-dev/flow-mono/tree/main/workspaces/records)             | [`@leyyo/flow-records`](https://www.npmjs.com/package/@leyyo/flow-records)             | the runs of the engine on the system records of `@leyyo/record`, on any record store (`x-be-component`). It replaced `entityRunStore` of `@leyyo/flow-entity` (2026-12-02); its README says how the runs of 0.x move. |
+| [expression](https://github.com/leyyo-dev/flow-mono/tree/main/workspaces/expression)       | [`@leyyo/flow-expression`](https://www.npmjs.com/package/@leyyo/flow-expression)       | the `Expression` node on JSONata (`x-be-component`).                                                                                                                                                                  |
+| [code](https://github.com/leyyo-dev/flow-mono/tree/main/workspaces/code)                   | [`@leyyo/flow-code`](https://www.npmjs.com/package/@leyyo/flow-code)                   | the `Code` node in QuickJS on WebAssembly, off by default (`x-be-component`).                                                                                                                                         |
 
 ## Which one
 
