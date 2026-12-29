@@ -114,8 +114,9 @@ events works by target states as before.
 hours, the bike is free again, the customer's name is taken off it and the app tells the customer.
 A pick-up a minute before the time, or on another pod at the same moment, must not be undone.
 
-**In NestJS.** A cron job that scans for old reservations, or a timer in a queue; the check that
-the bike is still reserved, the revision and the event are the team's code.
+**In NestJS.** A cron job that scans for old reservations, a timer in a queue, or a workflow of
+`@nestjs/workflows` that sleeps two hours. In each, the check that the bike is still reserved, the
+revision and the event are the team's code.
 
 **What Leyyo offers.** The machine says it: `timeouts: { reserved: { after: 'PT2H', to:
 'available', trigger: 'velo.rental.reservation-lapsed' } }`. `after` may be a function of the
@@ -183,8 +184,9 @@ the machine is written once per document (`x-leyyo.stateMachines`), guards and a
 not know any of them: a new channel must not change the engine, and an editor must show each one
 with its form, its ports and its icon.
 
-**In NestJS.** No flow engine; teams embed Node-RED, n8n or Temporal and write their nodes in that
-tool's own way.
+**In NestJS.** `@nestjs/workflows` (1.0.1) runs workflows written in code, whose steps call the
+application's providers; it has no connectors and nothing an editor could show. For flows that are
+drawn, teams embed Node-RED, n8n or another engine and write their nodes in that tool's own way.
 
 **What Leyyo offers.** `flowConnectors.attach({ fqn, version, kind, input, output, ports, secrets,
 sideEffects, look, execute })`. The input and output are DTO classes: `describe()` gives their JSON
@@ -219,7 +221,9 @@ sides.
 bounces, another one when the mail server fails. The steps and their ways are a blueprint drawn in
 an editor, not code.
 
-**In NestJS.** Code per flow, or an embedded engine (n8n, Node-RED) with its own runtime and storage.
+**In NestJS.** `@nestjs/workflows` runs such a process durably in the application's own database,
+but as a class in TypeScript, not as a blueprint: a change of the steps is a deploy. A flow drawn in
+an editor needs an embedded engine (n8n, Node-RED) with its own runtime and storage.
 
 **What Leyyo offers.** `flowEngine.start(blueprint, { input, ctx, settings, secrets })` checks the
 blueprint, runs its nodes along the edges of the ports their connectors answer, fills references
@@ -241,7 +245,8 @@ store. A failed step takes the node's `error` edge with the error's FQN; a loop 
 to the warehouse and the rest to the shop, picks a box by the size, and packs an order only when the
 stock check and the payment check have both answered.
 
-**In NestJS.** Code with `if`s, or the gateways of an embedded engine.
+**In NestJS.** Code: in a workflow of `@nestjs/workflows` the branches are `if`s, and steps side by
+side are joined with `Promise.all`. For a drawn flow, the gateways of an embedded engine.
 
 **What Leyyo offers.** Built-in logic nodes: `If` (branches of conditions with the operators of
 `pag`), `Switch` (cases of values) and `Merge` (`all` waits for every entering edge, `any` goes on
@@ -260,8 +265,10 @@ with the first). Their ports are the node's own, so one `If` has two branches an
 **Situation.** An order paid by bank transfer ships when the money comes; if it does not come
 within three days, the customer gets a reminder. A deploy in the middle must not lose the order.
 
-**In NestJS.** A status column, a cron job that scans it and a webhook handler that updates it,
-or a workflow engine as infrastructure.
+**In NestJS.** `@nestjs/workflows` does this for a workflow in code: `ctx.waitForSignal()` parks the
+instance in the database until the signal comes or its `timeout` passes, `ctx.sleep()` waits a time,
+and another worker goes on with an instance whose process died. Without it, a status column, a cron
+job that scans it and a webhook handler that updates it.
 
 **What Leyyo offers.** A `Wait` node (`signal: 'order-paid'`, `key: '{{$input.orderId}}'`,
 `timeoutMs`) leaves by `default` when `flowEngine.signal('order-paid', orderId, data)` comes, by
@@ -571,10 +578,12 @@ released, in that order; when the payment service is down for a minute, the char
 again, not the whole order undone; and when the pod that drives the order dies in the middle, the
 order must not stay half done.
 
-**In NestJS.** `@nestjs/cqrs` has sagas, but they are RxJS streams that map events to commands in
-memory: no state is kept, nothing undoes completed steps, a dead process forgets the process, and
-retries are the team's code. Teams write a state table and a poller by hand, or run Temporal or a
-workflow engine as infrastructure.
+**In NestJS.** The sagas of `@nestjs/cqrs` are RxJS streams that map events to commands in memory:
+no state is kept and nothing undoes completed steps. `@nestjs/workflows` (1.0.1) covers this case:
+`ctx.step(name, run, { compensate, retry, timeout })` keeps every result in the application's
+database, tries a failed step again, undoes the completed ones in reverse order, and another worker
+takes over an instance whose process died. A step that failed or timed out is not undone itself,
+though its work may have been done, and the events of a run's end stay in the process.
 
 **What Leyyo offers.** `sagas.define` lists the steps; each sends a command through
 `cqrsCommands.send` of `@leyyo/cqrs` (in the process or routed to the owning service) and may have a
@@ -644,8 +653,9 @@ step may run twice after a crash.
 money and ships; if the money does not come, the reservation is released. No order may stay open
 for more than a week, whatever its steps do.
 
-**In NestJS.** A status column, a cron job that scans it, a webhook handler that updates it, and
-the undo written by hand.
+**In NestJS.** `ctx.waitForSignal()` of `@nestjs/workflows` waits with a `timeout` and answers
+`null` when it passes; `ctx.fail()` then undoes the completed steps. The `timeout` of `@Workflow()`
+bounds the whole run and undoes it by itself.
 
 **What Leyyo offers.** A step with `waitFor: { event, key, timeoutMs }` instead of `run`; the
 webhook calls `sagas.signal(event, orderId, data)`. A saga `timeoutMs` bounds the whole run. When a
@@ -695,8 +705,9 @@ answers 422), trying again is useless and the order must be undone; when the pay
 restarting (503) or does not answer in time, the same charge should be tried again a moment later,
 with the same idempotency key, so the card is never charged twice.
 
-**In NestJS.** A saga of `@nestjs/cqrs` maps events to commands; telling a refusal from an outage
-and waiting between tries is code the team writes in every handler.
+**In NestJS.** A step of `@nestjs/workflows` is tried again on every error, with the same
+`idempotencyKey`, unless it throws `NonRetryableStepError` or its `retryIf` says no; telling a 422
+from a 503 is that function, written by the team. A saga of `@nestjs/cqrs` does neither.
 
 **What Leyyo offers.** The class of the error decides: a 4xx error (except 408 and 429) and a
 `DeveloperError` refuse the step; everything else (5xx, a timeout, an error of a library) is a
@@ -719,8 +730,9 @@ into `SagaStepTimeoutError`, which is tried again too. A step may give its own `
 deploy, an out-of-memory). Nobody should have to find the half-done order by hand, and a pod that
 was only slow must not drive the order next to the one that took it over.
 
-**In NestJS.** The in-memory saga of `@nestjs/cqrs` is gone with the process; a team adds a state
-table, a poller and a lock of its own.
+**In NestJS.** `@nestjs/workflows` holds a running instance with a lease; when it runs out, another
+worker claims the instance and replays its journal, and a worker that lost its lease can no longer
+write. The in-memory saga of `@nestjs/cqrs` is gone with the process.
 
 **What Leyyo offers.** A running run holds a lease (`leaseMs` of `SagaSettings`, 60000 by
 default, longer than any step). `FlowHost` of `@leyyo/flow` calls `sagas.recover()` when the application is ready:
@@ -744,8 +756,9 @@ stops at its next write.
 **Situation.** A developer copies a saga to start a new one and forgets to change its FQN, names a
 step with a space, or configures where the runs are kept after the first run was read.
 
-**In NestJS.** A saga is an RxJS stream; nothing checks names, duplicates or the order of the
-setup, and the mistake shows up as a process that never ran.
+**In NestJS.** `@nestjs/workflows` refuses an empty name, two classes of one name and version, and a
+class without `run()` at the start. The steps are code, so a wrong or repeated step name fails the
+instance when it reaches the step. Nothing checks a saga of `@nestjs/cqrs`, an RxJS stream.
 
 **What Leyyo offers.** `sagas.define` refuses, with a `DeveloperError` at import, a second saga of
 the same FQN (`leyyo.flow.saga.duplicate`), an FQN that is not `{namespace}.{Name}` or that uses the
