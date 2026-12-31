@@ -25,7 +25,7 @@ export class FlowTableEntity {
   }
 
   /**
-   * Names the record store and the collection of the tables (`flow_tables` by default).
+   * Names the record store and the collection of the tables (`leyyo_flow_tables` by default).
    * @throws {DeveloperError} `leyyo.flow.entity.configured` when called twice.
    */
   configure(options: EntityTableStorage): this {

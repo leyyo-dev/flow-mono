@@ -7,7 +7,7 @@ import { SagaRun, type SagaRunRecord } from './saga-run.ts';
 export interface SagaStorage {
   /** The record store, by name; `main` when missing. */
   readonly store?: string;
-  /** The collection of the runs; `saga_runs` when missing. */
+  /** The collection of the runs; `leyyo_saga_runs` when missing. */
   readonly collection?: string;
   /**
    * The outbox collection the end events go to, the one the application's `EntityOutbox` reads;
@@ -21,7 +21,7 @@ class SagaRunRepo extends Repo<SagaRunRecord> {
   constructor(storage: SagaStorage) {
     super(SagaRun, {
       ...(storage.store === undefined ? {} : { store: storage.store }),
-      collection: storage.collection ?? 'saga_runs',
+      collection: storage.collection ?? 'leyyo_saga_runs',
       ...(storage.outboxCollection === undefined
         ? {}
         : { outboxCollection: storage.outboxCollection }),

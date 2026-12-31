@@ -661,8 +661,8 @@ describe('definitions', () => {
   });
 
   test('[saga-t30] the run store is attached with its setup before the repository of the runs is made', () => {
-    SagaRunEntity.create().configure({ collection: 'order_saga_runs' }).attach();
-    assert.equal(sagas.runs.storage.collection, 'order_saga_runs');
+    SagaRunEntity.create().configure({ collection: 'order_leyyo_saga_runs' }).attach();
+    assert.equal(sagas.runs.storage.collection, 'order_leyyo_saga_runs');
     // One store, main: a second one and another name are refused.
     assert.equal(
       testTool.codeOf(() => {
@@ -1344,7 +1344,10 @@ describe('replies of queued commands', () => {
       assert.equal(await sagas.reply({ jobId: 'job-nobody', result: 1 }), 0);
       const kept = async (): Promise<number> =>
         (
-          await recordStores.get().collection('saga_runs_replies').find({ isConsistent: true })
+          await recordStores
+            .get()
+            .collection('leyyo_saga_runs_replies')
+            .find({ isConsistent: true })
         ).filter((r) => r.key.includes('job-nobody')).length;
       assert.equal(await kept(), 1);
       await sagas.recover(new Date(Date.now() + 86_400_000));

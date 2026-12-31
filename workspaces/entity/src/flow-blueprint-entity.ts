@@ -5,7 +5,7 @@ import { SetupOptions } from './setup-options.ts';
 /**
  * The setup of the blueprint store of the flow engine on entities:
  * `FlowBlueprintEntity.create().configure({ store: 'main' }).attach()`; then the engine keeps the
- * blueprints of its runs in that record store (`flow_blueprints`), where `flowBlueprints` keeps
+ * blueprints of its runs in that record store (`leyyo_flow_blueprints`), where `flowBlueprints` keeps
  * their drafts and status. The engine runs on the blueprint store `main` (`flowBlueprintStores`).
  */
 export class FlowBlueprintEntity {
@@ -21,7 +21,7 @@ export class FlowBlueprintEntity {
   }
 
   /**
-   * Names the record store and the collection of the blueprints (`flow_blueprints` by default).
+   * Names the record store and the collection of the blueprints (`leyyo_flow_blueprints` by default).
    * @throws {DeveloperError} `leyyo.flow.entity.configured` when called twice.
    */
   configure(options: EntityFlowStorage): this {

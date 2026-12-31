@@ -20,7 +20,7 @@ import { FQN } from './leyyo/namespace.ts';
 export interface EntityFlowStorage {
   /** The record store, by name; `main` when missing. */
   readonly store?: string;
-  /** The collection of the blueprints; `flow_blueprints` when missing. */
+  /** The collection of the blueprints; `leyyo_flow_blueprints` when missing. */
   readonly blueprints?: string;
 }
 
@@ -63,7 +63,7 @@ class BlueprintRecordRepo extends Repo<FlowBlueprintRecord> {
   constructor(storage: EntityFlowStorage) {
     super(FlowBlueprintRecord, {
       ...(storage.store === undefined ? {} : { store: storage.store }),
-      collection: storage.blueprints ?? 'flow_blueprints',
+      collection: storage.blueprints ?? 'leyyo_flow_blueprints',
       ids: 'given',
       leyyoOwned: true,
     });

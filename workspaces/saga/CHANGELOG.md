@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.48 (2027-01-01)
+
+The collections of the flows and the sagas start with leyyo_
+
 ## 2.0.47 (2026-12-31)
 
 The outbox of the repositories is leyyo_broker_outbox

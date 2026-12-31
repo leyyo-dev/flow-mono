@@ -22,7 +22,7 @@ import { FQN } from './leyyo/namespace.ts';
 export interface EntityTaskStorage {
   /** The record store, by name; `main` when missing. */
   readonly store?: string;
-  /** The collection of the tasks; `flow_tasks` when missing. */
+  /** The collection of the tasks; `leyyo_flow_tasks` when missing. */
   readonly tasks?: string;
 }
 
@@ -67,7 +67,7 @@ class TaskRecordRepo extends Repo<FlowTaskRecord> {
   constructor(storage: EntityTaskStorage) {
     super(FlowTaskRecord, {
       ...(storage.store === undefined ? {} : { store: storage.store }),
-      collection: storage.tasks ?? 'flow_tasks',
+      collection: storage.tasks ?? 'leyyo_flow_tasks',
       ids: 'given',
       leyyoOwned: true,
     });

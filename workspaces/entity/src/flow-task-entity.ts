@@ -5,7 +5,7 @@ import { SetupOptions } from './setup-options.ts';
 /**
  * The setup of the store of the human tasks on entities:
  * `FlowTaskEntity.create().configure({ store: 'main' }).attach()`; then `flowTasks` and the `Task`
- * node keep the tasks in that record store (`flow_tasks`). They run on the task store `main`
+ * node keep the tasks in that record store (`leyyo_flow_tasks`). They run on the task store `main`
  * (`flowTaskStores`).
  */
 export class FlowTaskEntity {
@@ -21,7 +21,7 @@ export class FlowTaskEntity {
   }
 
   /**
-   * Names the record store and the collection of the tasks (`flow_tasks` by default).
+   * Names the record store and the collection of the tasks (`leyyo_flow_tasks` by default).
    * @throws {DeveloperError} `leyyo.flow.entity.configured` when called twice.
    */
   configure(options: EntityTaskStorage): this {

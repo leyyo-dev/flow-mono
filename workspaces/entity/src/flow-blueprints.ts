@@ -20,7 +20,7 @@ export interface KeptBlueprint {
 /**
  * The life of the versions of flows on entities: drafts, published and archived versions, kept
  * where the blueprint store `main` keeps them (`FlowBlueprintEntity.create().configure({ store,
- * blueprints }).attach()`), else in `flow_blueprints` of the record store `main`.
+ * blueprints }).attach()`), else in `leyyo_flow_blueprints` of the record store `main`.
  */
 export interface FlowBlueprints {
   /**

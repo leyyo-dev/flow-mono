@@ -7,7 +7,7 @@ import { FQN } from './leyyo/namespace.ts';
 export interface EntityTableStorage {
   /** The record store, by name; `main` when missing. */
   readonly store?: string;
-  /** The collection of the tables; `flow_tables` when missing. */
+  /** The collection of the tables; `leyyo_flow_tables` when missing. */
   readonly tables?: string;
 }
 
@@ -25,7 +25,7 @@ class TableRecordRepo extends Repo<FlowTableRecord> {
   constructor(storage: EntityTableStorage) {
     super(FlowTableRecord, {
       ...(storage.store === undefined ? {} : { store: storage.store }),
-      collection: storage.tables ?? 'flow_tables',
+      collection: storage.tables ?? 'leyyo_flow_tables',
       ids: 'given',
       leyyoOwned: true,
     });

@@ -39,7 +39,7 @@ class EarlyReplyRepo extends Repo<SagaEarlyReply> {
   constructor() {
     super(SagaEarlyReply, {
       ...(runStore.storage.store === undefined ? {} : { store: runStore.storage.store }),
-      collection: `${runStore.storage.collection ?? 'saga_runs'}_replies`,
+      collection: `${runStore.storage.collection ?? 'leyyo_saga_runs'}_replies`,
       ids: 'given',
       leyyoOwned: true,
     });

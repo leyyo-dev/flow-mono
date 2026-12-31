@@ -118,7 +118,7 @@ import { FlowRunRecords } from '@leyyo/flow-records';
 
 // System records: leyyo_flow_runs, leyyo_flow_run_signals.
 FlowRunRecords.create().configure({ store: 'main' }).attach();
-// Collection flow_blueprints; `blueprints` in configure to change it.
+// Collection leyyo_flow_blueprints; `blueprints` in configure to change it.
 FlowBlueprintEntity.create().configure({ store: 'main' }).attach();
 flowEngine.use({
   delayer: delayedDelayer('leyyo.flow.engine', (id, at) => flowEngine.wake(id, new Date(at))),
@@ -157,7 +157,7 @@ flowEngine.use({
 ```ts
 import { FlowTableEntity } from '@leyyo/flow-entity';
 
-// Collection flow_tables; `tables` in configure to change it.
+// Collection leyyo_flow_tables; `tables` in configure to change it.
 const tables = FlowTableEntity.create().configure({ store: 'main' }).attach();
 await tables.save('velo.tax.Rates@2', { TR: 0.2, NL: 0.21 });
 // Lookup and DecisionTable read `table: 'velo.tax.Rates@2'` from the table store `main`.
@@ -173,7 +173,7 @@ await tables.save('velo.tax.Rates@2', { TR: 0.2, NL: 0.21 });
 ```ts
 import { FlowTaskEntity } from '@leyyo/flow-entity';
 
-// Collection flow_tasks; `tasks` in configure to change it. flowTasks runs on it.
+// Collection leyyo_flow_tasks; `tasks` in configure to change it. flowTasks runs on it.
 FlowTaskEntity.create().configure({ store: 'main' }).attach();
 ```
 
@@ -194,7 +194,7 @@ every tenant.
 ```ts
 import { flowBlueprints } from '@leyyo/flow-entity';
 
-// Kept where the blueprint store `main` of FlowBlueprintEntity keeps them, else in flow_blueprints.
+// Kept where the blueprint store `main` of FlowBlueprintEntity keeps them, else in leyyo_flow_blueprints.
 await flowBlueprints.saveDraft(blueprint); // again and again while it is a draft
 await flowBlueprints.publish('velo.shop.OnOrder@2'); // checked; its triggers listen
 await flowBlueprints.archive('velo.shop.OnOrder@1'); // its triggers stop; its runs go on

@@ -724,15 +724,15 @@ the mapping of every `RunStore` method.
   the engine alone, once per step, read by id, by a signal and by the recovery, never shown or
   edited as records. The blueprints (drafted, published and archived by people, `flowBlueprints`),
   the human tasks (an inbox per person with pages and rights, `FlowTaskEntity`) and the named
-  tables (edited by people) are data of the application and stay entities; their collections keep
-  their names (`flow_blueprints`, `flow_tasks`, `flow_tables`).
+  tables (edited by people) are data of the application and stay entities, in the collections
+  `leyyo_flow_blueprints`, `leyyo_flow_tasks` and `leyyo_flow_tables`.
 - **The saga runs stay entities.** Their last write carries the end event to the outbox in the
   same transaction (section 5.6), which the record layer has on purpose not; `sagas.runs` is a
   repository the application lists and closes failed runs with (`closedAt`, `closeNote`); and
   `leyyo run entity.schema` makes their collection. Moving them would part the end event from the
-  run (two writes that can split) or need the layer to write into the outbox. So `saga_runs` and
-  `saga_runs_replies` keep their names until the layer has a transactional outbox, or the user
-  decides otherwise (todo entity-681 of leyyo/common-mono).
+  run (two writes that can split) or need the layer to write into the outbox. Their
+  collections are `leyyo_saga_runs` and `leyyo_saga_runs_replies`: every fixed name of leyyo starts
+  with `leyyo_` (the user, 2027-01-01).
 - **Names.** The namespace `flow`: `leyyo_flow_runs` and `leyyo_flow_run_signals` (the prefix
   `RECORD_TABLE_PREFIX`). The old collection was unprefixed (`flow_runs`).
 - **A run's record** is the `FlowRun` in JSON, with its own `revision` (the engine's counter) and
@@ -965,7 +965,7 @@ Decided while building (Claude, 2026-11-18; the user may change them):
 
 ### 5.4 The run record
 
-`leyyo.flow.saga.SagaRun` (`softDelete: false`, ids given by the driver), collection `saga_runs` of the
+`leyyo.flow.saga.SagaRun` (`softDelete: false`, ids given by the driver), collection `leyyo_saga_runs` of the
 store `main` unless `sagas.configure` says otherwise. It stays an entity, not a system record of
 `@leyyo/record`, because of its end event in the outbox (section 4.10):
 
