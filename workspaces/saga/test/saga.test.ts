@@ -223,13 +223,13 @@ function definePlaceOrder(timeoutMs?: number): Saga<PlaceOrderData> {
 async function outbox(): Promise<OutboxEvent[]> {
   const records = await recordStores
     .get()
-    .collection('outbox')
+    .collection('leyyo_broker_outbox')
     .find({ orderBy: [{ path: 'createdAt', direction: 'asc' }], isConsistent: true });
   return records.map((r) => r.value as unknown as OutboxEvent);
 }
 
 async function clearOutbox(): Promise<void> {
-  const col = recordStores.get().collection('outbox');
+  const col = recordStores.get().collection('leyyo_broker_outbox');
   for (const r of await col.find({ isConsistent: true })) {
     await col.remove(r.key);
   }

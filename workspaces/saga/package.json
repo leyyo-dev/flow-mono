@@ -1,6 +1,6 @@
 {
   "name": "@leyyo/flow-saga",
-  "version": "2.0.46",
+  "version": "2.0.47",
   "description": "Sagas of the Leyyo platform: a business process over several services, step by step through commands of @leyyo/cqrs, with compensating steps in reverse order on a failure, its state in an entity record and its end events in the outbox",
   "keywords": [
     "leyyo",
@@ -60,14 +60,14 @@
   "peerDependencies": {
     "@leyyo/core": "^2.0.323",
     "@leyyo/cqrs": "^2.0.22",
-    "@leyyo/entity": "^2.0.163",
+    "@leyyo/entity": "^2.0.171",
     "@leyyo/flow": "^0.1.0",
     "@leyyo/util-retry": "^2.0.15"
   },
   "devDependencies": {
     "@leyyo/core": "^2.0.323",
     "@leyyo/cqrs": "^2.0.22",
-    "@leyyo/entity": "^2.0.163",
+    "@leyyo/entity": "^2.0.171",
     "@leyyo/flow": "^0.1.0",
     "@leyyo/record": "^0.1.30",
     "@leyyo/util-retry": "^2.0.15"

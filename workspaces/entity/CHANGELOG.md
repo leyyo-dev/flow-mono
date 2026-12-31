@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.38 (2026-12-31)
+
+The outbox of the repositories is leyyo_broker_outbox
+
 ## 0.1.37 (2026-12-28)
 
 a task may name a calendar and keeps the revision it opened with, in the isolation of its run (flow-413)

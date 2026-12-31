@@ -11,7 +11,7 @@ export interface SagaStorage {
   readonly collection?: string;
   /**
    * The outbox collection the end events go to, the one the application's `EntityOutbox` reads;
-   * `outbox` when missing.
+   * `leyyo_broker_outbox` when missing.
    */
   readonly outboxCollection?: string;
 }

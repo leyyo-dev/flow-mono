@@ -9,7 +9,8 @@ export type SagaRunEntityOptions = SagaStorage;
  * The setup of the run store of the sagas on a record store (`docs/stores.md` of
  * leyyo/common-mono): `SagaRunEntity.create().configure({ store: 'orders' }).attach()`. The sagas
  * keep their runs in one store, `main`; without one attached they use the record store `main`, the
- * collection `saga_runs` and the outbox `outbox`.
+ * collection `saga_runs` and the outbox
+ * `leyyo_broker_outbox`.
  */
 export class SagaRunEntity {
   private _options: SagaRunEntityOptions | undefined;

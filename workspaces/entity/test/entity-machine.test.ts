@@ -86,7 +86,7 @@ const bike = (batteryPercent = 80): Promise<RentalBike> => {
 async function events(): Promise<OutboxEvent[]> {
   const records = await recordStores
     .get()
-    .collection('outbox')
+    .collection('leyyo_broker_outbox')
     .find({ orderBy: [{ path: 'createdAt', direction: 'asc' }], isConsistent: true });
   return records
     .map((r) => r.value as unknown as OutboxEvent)
@@ -117,7 +117,7 @@ afterEach(async () => {
   entityMachines.$testReset();
   delayedJobs.$testReset();
   finished.length = 0;
-  const outbox = recordStores.get().collection('outbox');
+  const outbox = recordStores.get().collection('leyyo_broker_outbox');
   for (const r of await outbox.find({ isConsistent: true })) {
     await outbox.remove(r.key);
   }

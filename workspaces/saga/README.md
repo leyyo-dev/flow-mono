@@ -277,7 +277,7 @@ the next one and behind its compensation; a step longer than `leaseMs` was sent 
 pod; a run was taken over without end; and a result that could not be kept sent its command again.
 
 Where the runs live: `SagaRunEntity.create().configure({ store, collection, outboxCollection }).attach()`
-before the application starts (`main`, `saga_runs`, `outbox` by default, also without the setup).
+before the application starts (`main`, `saga_runs`, `leyyo_broker_outbox` by default, also without the setup).
 The sagas keep their runs in one store, `main`: every pod finds, takes over and recovers a run
 there, so another name is `leyyo.flow.saga.unknown-store` and a second `main`
 `leyyo.flow.saga.name-taken` (saga-t30, saga-t60). The record store it names carries the
