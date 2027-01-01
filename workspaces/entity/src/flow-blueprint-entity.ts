@@ -1,5 +1,9 @@
 import { flowBlueprintStores, type BlueprintStore } from '@leyyo/flow-engine';
-import { entityBlueprintStore, type EntityFlowStorage } from './entity-blueprint-store.ts';
+import {
+  entityBlueprintStore,
+  prepareBlueprints,
+  type EntityFlowStorage,
+} from './entity-blueprint-store.ts';
 import { SetupOptions } from './setup-options.ts';
 
 /**
@@ -30,11 +34,16 @@ export class FlowBlueprintEntity {
   }
 
   /**
-   * Adds the store to `flowBlueprintStores` under the setup's name and answers it.
+   * Adds the store to `flowBlueprintStores` under the setup's name and answers it. Its collection
+   * is known to `leyyo run entity.schema` from here on.
    * @throws {DeveloperError} `leyyo.flow.entity.not-configured` without `configure`, and the
-   * errors of `flowBlueprintStores.attach`.
+   * errors of `flowBlueprintStores.attach`; `leyyo.flow.entity.second-place` when the blueprints are
+   * kept in another store or collection already.
    */
   attach(): BlueprintStore {
-    return flowBlueprintStores.attach(this._name, entityBlueprintStore(this._options.get()));
+    const options = this._options.get();
+    const store = flowBlueprintStores.attach(this._name, entityBlueprintStore(options));
+    prepareBlueprints(options);
+    return store;
   }
 }

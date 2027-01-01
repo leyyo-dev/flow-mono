@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.40 (2027-01-02)
+
+The setups of blueprints, tasks and named tables make their repositories as they attach, so the start and entity.schema make the collections; a second place for the same records is refused
+
 ## 0.1.39 (2027-01-01)
 
 The collections of the flows and the sagas start with leyyo_

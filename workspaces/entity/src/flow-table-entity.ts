@@ -1,6 +1,7 @@
 import { flowTableStores } from '@leyyo/flow-engine';
 import {
   entityTableStore,
+  prepareTables,
   type EntityTableStorage,
   type EntityTableStore,
 } from './entity-table-store.ts';
@@ -34,13 +35,17 @@ export class FlowTableEntity {
   }
 
   /**
-   * Adds the store to `flowTableStores` under the setup's name and answers it.
+   * Adds the store to `flowTableStores` under the setup's name and answers it. Its collection is
+   * known to `leyyo run entity.schema` from here on.
    * @throws {DeveloperError} `leyyo.flow.entity.not-configured` without `configure`, and the
-   * errors of `flowTableStores.attach`.
+   * errors of `flowTableStores.attach`; `leyyo.flow.entity.second-place` when the tables are kept in
+   * another store or collection already.
    */
   attach(): EntityTableStore {
-    const store = entityTableStore(this._options.get());
+    const options = this._options.get();
+    const store = entityTableStore(options);
     flowTableStores.attach(this._name, store);
+    prepareTables(options);
     return store;
   }
 }

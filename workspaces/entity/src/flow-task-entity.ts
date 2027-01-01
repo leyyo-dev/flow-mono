@@ -1,5 +1,5 @@
 import { flowTaskStores, type TaskStore } from '@leyyo/flow-engine';
-import { entityTaskStore, type EntityTaskStorage } from './entity-task-store.ts';
+import { entityTaskStore, prepareTasks, type EntityTaskStorage } from './entity-task-store.ts';
 import { SetupOptions } from './setup-options.ts';
 
 /**
@@ -30,11 +30,16 @@ export class FlowTaskEntity {
   }
 
   /**
-   * Adds the store to `flowTaskStores` under the setup's name and answers it.
+   * Adds the store to `flowTaskStores` under the setup's name and answers it. Its collection is
+   * known to `leyyo run entity.schema` from here on.
    * @throws {DeveloperError} `leyyo.flow.entity.not-configured` without `configure`, and the
-   * errors of `flowTaskStores.attach`.
+   * errors of `flowTaskStores.attach`; `leyyo.flow.entity.second-place` when the tasks are kept in
+   * another store or collection already.
    */
   attach(): TaskStore {
-    return flowTaskStores.attach(this._name, entityTaskStore(this._options.get()));
+    const options = this._options.get();
+    const store = flowTaskStores.attach(this._name, entityTaskStore(options));
+    prepareTasks(options);
+    return store;
   }
 }

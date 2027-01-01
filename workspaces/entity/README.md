@@ -134,7 +134,9 @@ flowEngine.use({
   `create(name = 'main')`, `configure(storage)` once (`leyyo.flow.entity.configured` the second
   time) and `attach()`, which hands the store to the registry of its kind in `@leyyo/flow-engine`
   (`flowBlueprintStores`, `flowTableStores`, `flowTaskStores`) and answers it; `attach()` without
-  `configure` is `leyyo.flow.entity.not-configured`.
+  `configure` is `leyyo.flow.entity.not-configured`. `attach()` also makes the repository, so
+  `leyyo run entity.schema` and the start plan the collection (flow-t424). Setups of one kind keep
+  their records in one place: another store or collection is `leyyo.flow.entity.second-place`.
 - A blueprint is kept by its reference (`fqn@version`) as it was saved first; one the engine
   saves itself is `published`.
 - A run of a draft goes on with the draft as it was at its start (flow-t363): its contents are kept as

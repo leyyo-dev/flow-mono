@@ -1,7 +1,8 @@
 import { DeveloperError, Field } from '@leyyo/core';
-import { Entity, Repo, repositories, UniqueConflictError } from '@leyyo/entity';
+import { Entity, UniqueConflictError, type Repo } from '@leyyo/entity';
 import type { TableStore } from '@leyyo/flow-engine';
 import { FQN } from './leyyo/namespace.ts';
+import { ownedRepo, prepareOwnedRepo } from './owned-repo.ts';
 
 /** Where the named tables of the flows are kept on entities. */
 export interface EntityTableStorage {
@@ -21,15 +22,9 @@ export class FlowTableRecord {
   table!: unknown;
 }
 
-class TableRecordRepo extends Repo<FlowTableRecord> {
-  constructor(storage: EntityTableStorage) {
-    super(FlowTableRecord, {
-      ...(storage.store === undefined ? {} : { store: storage.store }),
-      collection: storage.tables ?? 'leyyo_flow_tables',
-      ids: 'given',
-      leyyoOwned: true,
-    });
-  }
+/** The record store and the collection of the named tables. */
+function placeOf(storage: EntityTableStorage): { store?: string | undefined; collection: string } {
+  return { store: storage.store, collection: storage.tables ?? 'leyyo_flow_tables' };
 }
 
 /** The named tables on entities, and their saving. */
@@ -92,8 +87,17 @@ class EntityTableStoreImpl implements EntityTableStore {
   }
 
   private _repo(): Repo {
-    return repositories.find(FlowTableRecord) ?? new TableRecordRepo(this._storage);
+    return ownedRepo(FlowTableRecord, placeOf(this._storage));
   }
+}
+
+/**
+ * Makes the repository of the named tables, so the schema step plans its collection.
+ * @throws {DeveloperError} `leyyo.flow.entity.second-place` when they are kept elsewhere already.
+ * @internal
+ */
+export function prepareTables(storage: EntityTableStorage): void {
+  prepareOwnedRepo(FlowTableRecord, placeOf(storage));
 }
 
 /**

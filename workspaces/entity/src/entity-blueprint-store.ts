@@ -4,14 +4,15 @@ import {
   Entity,
   Filterable,
   Sortable,
-  Repo,
   repositories,
   UniqueConflictError,
   type EntityDocument,
+  type Repo,
 } from '@leyyo/entity';
 import { flowBlueprintStores, type BlueprintStore } from '@leyyo/flow-engine';
 import type { BlueprintJson } from '@leyyo/flow-types';
 import { FQN } from './leyyo/namespace.ts';
+import { ownedRepo, prepareOwnedRepo } from './owned-repo.ts';
 
 /**
  * Where the engine's blueprints are kept on entities. The runs are system records of
@@ -57,17 +58,6 @@ export class FlowBlueprintRecord {
   /** The samples of the simulations of the version (`flowBlueprints.saveSamples`). */
   @Field('unknown')
   samples?: unknown;
-}
-
-class BlueprintRecordRepo extends Repo<FlowBlueprintRecord> {
-  constructor(storage: EntityFlowStorage) {
-    super(FlowBlueprintRecord, {
-      ...(storage.store === undefined ? {} : { store: storage.store }),
-      collection: storage.blueprints ?? 'leyyo_flow_blueprints',
-      ids: 'given',
-      leyyoOwned: true,
-    });
-  }
 }
 
 /** The blueprints of the engine on entities; a published version is kept as it was saved first. */
@@ -187,12 +177,26 @@ class EntityBlueprintStore implements BlueprintStore {
   }
 }
 
+/** The record store and the collection of the blueprints. */
+function placeOf(storage: EntityFlowStorage): { store?: string | undefined; collection: string } {
+  return { store: storage.store, collection: storage.blueprints ?? 'leyyo_flow_blueprints' };
+}
+
 /**
- * The repository of the blueprints, made at its first use.
+ * The repository of the blueprints: made by `FlowBlueprintEntity`, else at its first use.
  * @internal
  */
 export function blueprintRepo(storage: EntityFlowStorage): Repo {
-  return repositories.find(FlowBlueprintRecord) ?? new BlueprintRecordRepo(storage);
+  return ownedRepo(FlowBlueprintRecord, placeOf(storage));
+}
+
+/**
+ * Makes the repository of the blueprints, so the schema step plans its collection.
+ * @throws {DeveloperError} `leyyo.flow.entity.second-place` when they are kept elsewhere already.
+ * @internal
+ */
+export function prepareBlueprints(storage: EntityFlowStorage): void {
+  prepareOwnedRepo(FlowBlueprintRecord, placeOf(storage));
 }
 
 /**

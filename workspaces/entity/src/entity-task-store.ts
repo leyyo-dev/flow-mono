@@ -2,10 +2,9 @@ import { Field } from '@leyyo/core';
 import {
   Entity,
   Filterable,
-  Repo,
-  repositories,
   RevisionConflictError,
   type EntityDocument,
+  type Repo,
 } from '@leyyo/entity';
 import {
   flowTasks,
@@ -17,6 +16,7 @@ import {
 } from '@leyyo/flow-engine';
 import { entityRunIsolation } from './entity-run-isolation.ts';
 import { FQN } from './leyyo/namespace.ts';
+import { ownedRepo, prepareOwnedRepo } from './owned-repo.ts';
 
 /** Where the human tasks are kept on entities. */
 export interface EntityTaskStorage {
@@ -63,15 +63,9 @@ export class FlowTaskRecord {
   isolationKey!: string;
 }
 
-class TaskRecordRepo extends Repo<FlowTaskRecord> {
-  constructor(storage: EntityTaskStorage) {
-    super(FlowTaskRecord, {
-      ...(storage.store === undefined ? {} : { store: storage.store }),
-      collection: storage.tasks ?? 'leyyo_flow_tasks',
-      ids: 'given',
-      leyyoOwned: true,
-    });
-  }
+/** The record store and the collection of the human tasks. */
+function placeOf(storage: EntityTaskStorage): { store?: string | undefined; collection: string } {
+  return { store: storage.store, collection: storage.tasks ?? 'leyyo_flow_tasks' };
 }
 
 /**
@@ -215,8 +209,17 @@ class EntityTaskStore implements TaskStore {
   }
 
   private _repo(): Repo {
-    return repositories.find(FlowTaskRecord) ?? new TaskRecordRepo(this._storage);
+    return ownedRepo(FlowTaskRecord, placeOf(this._storage));
   }
+}
+
+/**
+ * Makes the repository of the human tasks, so the schema step plans its collection.
+ * @throws {DeveloperError} `leyyo.flow.entity.second-place` when they are kept elsewhere already.
+ * @internal
+ */
+export function prepareTasks(storage: EntityTaskStorage): void {
+  prepareOwnedRepo(FlowTaskRecord, placeOf(storage));
 }
 
 /**
